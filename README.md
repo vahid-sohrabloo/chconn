@@ -359,15 +359,21 @@ A field type maps to a column when:
 
 - it matches the `chtype` directly (`uint64` → `UInt64`, `*string` → `Nullable(String)`, ...).
   This includes `bool` on `UInt8` (written as 0/1) and chconn's own `types.DateTime`,
-  `types.Date` and `types.Date32` on their chtype, or
+  `types.Date` and `types.Date32` on their chtype. On a `Nullable` or
+  `LowCardinality(Nullable(...))` column, `*T` writes `nil` as NULL; a plain `T` is
+  never NULL and reads NULL back as the zero value. Array and Map elements still
+  need `*T`, or
 - it is a named type whose underlying type matches. chgen then casts in both
   directions: `type Flag int8` with `chtype:"Int8"` writes `int8(m.Flag)` and reads
   `Flag(...)`. Pointers and slices of named types (`*Flag`, `[]Flag`) are not cast;
   use `chconv` for them, or
 - it has a `chconv` tag. `chconv:"Func"` writes `Func(m.X)` with a package-level
   func that takes one argument; `chconv:".Method"` writes `m.X.Method()`. The
-  result type must match the `chtype`. `Read` cannot invert a conversion, so it
-  leaves these fields zero.
+  result type must match the `chtype`. `Read` cannot invert a func or method, so
+  it leaves these fields zero. `chconv:"Type"` names a type instead: a `float32`
+  field with `chtype:"Int32" chconv:"int32"` writes `int32(m.X)` and reads
+  `float32(...)`. These are Go conversions, so they can lose data: `1.9` is
+  written as `1`, and an out-of-range value wraps.
 
 `charrlen:"N"` on an Array field is the expected number of elements per row:
 `SetWriteBufferSize(n)` also presizes the inner column to `n * N`.

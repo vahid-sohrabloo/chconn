@@ -45,3 +45,13 @@ type CastModel struct {
 	Opt   ConvOpt[int] `db:"opt" chtype:"Int8"`
 	Code  int8         `db:"code" chtype:"LowCardinality(String)" chconv:"codeOf"`
 }
+
+// PlainModel covers plain Go types on Nullable columns, which are never NULL,
+// and a chconv type conversion.
+type PlainModel struct {
+	Count   uint16  `db:"count" chtype:"Nullable(UInt16)"`
+	Name    string  `db:"name" chtype:"LowCardinality(Nullable(String))"`
+	Code    [2]byte `db:"code" chtype:"LowCardinality(Nullable(FixedString(2)))"`
+	Seen    bool    `db:"seen" chtype:"Nullable(UInt8)"`
+	ScrollY float32 `db:"scroll_y" chtype:"Int32" chconv:"int32"`
+}
