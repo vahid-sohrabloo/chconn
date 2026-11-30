@@ -39,12 +39,10 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 		chType = strings.TrimSpace(args[comma+1:])
 	}
 
-	// Handle Nullable wrapper: goType must be *T.
+	// Handle Nullable wrapper: goType *T writes nil as NULL; a plain T is
+	// never NULL and reads NULL back as the zero value.
 	if strings.HasPrefix(chType, "Nullable(") && strings.HasSuffix(chType, ")") {
-		if !strings.HasPrefix(goType, "*") {
-			return colInfo{}, fmt.Errorf("incompatible: Go type %q is not a pointer for Nullable chtype %q", goType, chType)
-		}
-		innerGoType := goType[1:]
+		innerGoType, isPtr := strings.CutPrefix(goType, "*")
 		innerChType := chType[len("Nullable(") : len(chType)-1]
 		inner, err := colMapping(innerGoType, innerChType)
 		if err != nil {
@@ -55,6 +53,9 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 			isNullable:   true,
 			appendMethod: "AppendP",
 			rowMethod:    "RowP",
+		}
+		if !isPtr {
+			ci.appendMethod, ci.rowMethod = "Append", "Row"
 		}
 		// Determine the nullable field type and constructor based on inner
 		if inner.isNullable {
@@ -97,8 +98,10 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 		}
 		// Array(Nullable(T)): inner is nullable → ArrayNullable
 		if inner.isNullable {
-			// innerGoType is *T, strip the * to get T
-			elemType := innerGoType[1:]
+			elemType, isPtr := strings.CutPrefix(innerGoType, "*")
+			if !isPtr {
+				return colInfo{}, fmt.Errorf("incompatible: Go element type %q is not a pointer for %q", innerGoType, chType)
+			}
 			return colInfo{
 				fieldType:    fmt.Sprintf("*column.ArrayNullable[%s]", elemType),
 				constructor:  inner.constructor + ".Array()",
@@ -224,8 +227,10 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 		}
 		// Map(K, Nullable(V)): value is nullable → MapNullable
 		if valInfo.isNullable {
-			// valGoType is *V, strip the * to get V
-			innerValGoType := valGoType[1:]
+			innerValGoType, isPtr := strings.CutPrefix(valGoType, "*")
+			if !isPtr {
+				return colInfo{}, fmt.Errorf("incompatible: map value type %q is not a pointer for %q", valGoType, chType)
+			}
 			return colInfo{
 				fieldType:    fmt.Sprintf("*column.MapNullable[%s, %s]", keyGoType, innerValGoType),
 				constructor:  fmt.Sprintf("column.NewMapNullable[%s, %s](%s, %s)", keyGoType, innerValGoType, innerConstructor(keyInfo.constructor), innerConstructor(valInfo.constructor)), //nolint:lll
@@ -250,22 +255,23 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 
 	// LowCardinality(Nullable(T)): strip LC, detect Nullable, build LCNullable chain.
 	if isLC && strings.HasPrefix(chType, "Nullable(") && strings.HasSuffix(chType, ")") {
-		if !strings.HasPrefix(goType, "*") {
-			return colInfo{}, fmt.Errorf("incompatible: Go type %q is not a pointer for LowCardinality(Nullable(...)) chtype", goType)
-		}
-		innerGoType := goType[1:]
+		innerGoType, isPtr := strings.CutPrefix(goType, "*")
 		innerChType := chType[len("Nullable(") : len(chType)-1]
 		inner, err := baseColMapping(innerGoType, innerChType)
 		if err != nil {
 			return colInfo{}, err
 		}
-		return colInfo{
+		ci := colInfo{
 			fieldType:    fmt.Sprintf("*column.LowCardinalityNullable[%s]", innerGoType),
 			constructor:  inner.constructor + ".LowCardinality().Nullable()",
 			isNullable:   true,
 			appendMethod: "AppendP",
 			rowMethod:    "RowP",
-		}, nil
+		}
+		if !isPtr {
+			ci.appendMethod, ci.rowMethod = "Append", "Row"
+		}
+		return ci, nil
 	}
 
 	// Now handle the base types.

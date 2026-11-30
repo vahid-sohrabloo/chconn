@@ -187,3 +187,98 @@ func (t *CastModelColumns) InsertQuery(table string) string {
 func (t *CastModelColumns) NumRows() int {
 	return t.Byte.NumRow()
 }
+
+// PlainModelColumns holds the columns for reading/writing PlainModel rows.
+type PlainModelColumns struct {
+	Count   *column.BaseNullable[uint16]
+	Name    *column.LowCardinalityNullable[string]
+	Code    *column.LowCardinalityNullable[[2]byte]
+	Seen    *column.BaseNullable[bool]
+	ScrollY *column.Base[int32]
+}
+
+// NewPlainModelColumns creates a new PlainModelColumns with all columns initialized.
+func NewPlainModelColumns() *PlainModelColumns {
+	t := &PlainModelColumns{
+		Count:   column.New[uint16]().Nullable(),
+		Name:    column.NewString().LowCardinality().Nullable(),
+		Code:    column.New[[2]byte]().LowCardinality().Nullable(),
+		Seen:    column.New[bool]().SetStrict(false).Nullable(),
+		ScrollY: column.New[int32](),
+	}
+	t.Count.SetName([]byte("count"))
+	t.Count.SetType([]byte("Nullable(UInt16)"))
+	t.Name.SetName([]byte("name"))
+	t.Name.SetType([]byte("LowCardinality(Nullable(String))"))
+	t.Code.SetName([]byte("code"))
+	t.Code.SetType([]byte("LowCardinality(Nullable(FixedString(2)))"))
+	t.Seen.SetName([]byte("seen"))
+	t.Seen.SetType([]byte("Nullable(UInt8)"))
+	t.ScrollY.SetName([]byte("scroll_y"))
+	t.ScrollY.SetType([]byte("Int32"))
+	return t
+}
+
+// Columns returns the list of ColumnCore for use with SelectStmt.
+func (t *PlainModelColumns) Columns() []column.ColumnCore {
+	return []column.ColumnCore{
+		t.Count,
+		t.Name,
+		t.Code,
+		t.Seen,
+		t.ScrollY,
+	}
+}
+
+// Write appends a single PlainModel row to all columns.
+func (t *PlainModelColumns) Write(m *PlainModel) {
+	t.Count.Append(m.Count)
+	t.Name.Append(m.Name)
+	t.Code.Append(m.Code)
+	t.Seen.Append(m.Seen)
+	t.ScrollY.Append(int32(m.ScrollY))
+}
+
+// Read reads a single row at index row from all columns.
+func (t *PlainModelColumns) Read(row int) PlainModel {
+	return PlainModel{
+		Count:   t.Count.Row(row),
+		Name:    t.Name.Row(row),
+		Code:    t.Code.Row(row),
+		Seen:    t.Seen.Row(row),
+		ScrollY: float32(t.ScrollY.Row(row)),
+	}
+}
+
+// SetWriteBufferSize sets the write buffer size on all columns.
+func (t *PlainModelColumns) SetWriteBufferSize(n int) {
+	t.Count.SetWriteBufferSize(n)
+	t.Name.SetWriteBufferSize(n)
+	t.Code.SetWriteBufferSize(n)
+	t.Seen.SetWriteBufferSize(n)
+	t.ScrollY.SetWriteBufferSize(n)
+}
+
+// Reset resets all columns to empty.
+func (t *PlainModelColumns) Reset() {
+	t.Count.Reset()
+	t.Name.Reset()
+	t.Code.Reset()
+	t.Seen.Reset()
+	t.ScrollY.Reset()
+}
+
+// ColumnNames returns a comma-separated list of column names for use in SELECT queries.
+func (t *PlainModelColumns) ColumnNames() string {
+	return "count, name, code, seen, scroll_y"
+}
+
+// InsertQuery returns the INSERT INTO query for the given table.
+func (t *PlainModelColumns) InsertQuery(table string) string {
+	return "INSERT INTO " + table + " (count, name, code, seen, scroll_y) VALUES"
+}
+
+// NumRows returns the number of rows written.
+func (t *PlainModelColumns) NumRows() int {
+	return t.Count.NumRow()
+}

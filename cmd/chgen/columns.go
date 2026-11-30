@@ -293,9 +293,22 @@ func (r *resolver) mapType(t types.Type, goType, chType string) (mapped, error) 
 	return mapped{}, err
 }
 
+// lookupTypeName returns the type named name in the package or the universe.
+func (r *resolver) lookupTypeName(name string) (*types.TypeName, bool) {
+	if tn, ok := r.pkg.Types.Scope().Lookup(name).(*types.TypeName); ok {
+		return tn, true
+	}
+	tn, ok := types.Universe.Lookup(name).(*types.TypeName)
+	return tn, ok
+}
+
 // mapConv resolves a chconv tag: "Func" calls a package-level func with the
-// field value; ".Method" calls a method on the field value.
+// field value; ".Method" calls a method on the field value; "Type" converts
+// the field value to Type, and Read converts back.
 func (r *resolver) mapConv(t types.Type, goType string, tags fieldTags) (mapped, error) {
+	if tn, ok := r.lookupTypeName(tags.conv); ok {
+		return r.mapTypeConv(t, goType, tn, tags)
+	}
 	var (
 		sig     *types.Signature
 		convFmt string
@@ -340,6 +353,28 @@ func (r *resolver) mapConv(t types.Type, goType string, tags fieldTags) (mapped,
 		return mapped{}, errors.New("chconv: not supported on Tuple or Nested columns")
 	}
 	return mapped{col: m.col, writeFmt: strings.Replace(m.writeFmt, "%s", convFmt, 1)}, nil
+}
+
+// mapTypeConv resolves a chconv tag that names a type: the field converts to
+// it on write and back on read.
+func (r *resolver) mapTypeConv(t types.Type, goType string, tn *types.TypeName, tags fieldTags) (mapped, error) {
+	target := tn.Type()
+	if !types.ConvertibleTo(t, target) || !types.ConvertibleTo(target, t) {
+		return mapped{}, fmt.Errorf("chconv: %s does not convert to %s", goType, tags.conv)
+	}
+	name := types.TypeString(target, r.qual)
+	m, err := r.mapType(target, name, tags.chType)
+	if err != nil {
+		return mapped{}, fmt.Errorf("chconv: %s: %w", tags.conv, err)
+	}
+	if m.col.isTuple || m.col.isNested {
+		return mapped{}, errors.New("chconv: not supported on Tuple or Nested columns")
+	}
+	return mapped{
+		col:      m.col,
+		writeFmt: strings.Replace(m.writeFmt, "%s", name+"(%s)", 1),
+		readFmt:  types.TypeString(t, r.qual) + "(" + m.readFmt + ")",
+	}, nil
 }
 
 // isAnyPlaceholder reports whether t is any or a slice of any. chgen model

@@ -288,11 +288,6 @@ func TestColMapping_Invalid(t *testing.T) {
 		require.Error(t, err)
 		assert.True(t, strings.Contains(err.Error(), "incompatible"), "expected 'incompatible' in error: %v", err)
 	})
-
-	t.Run("int64/Nullable(Int64) missing pointer", func(t *testing.T) {
-		_, err := colMapping("int64", "Nullable(Int64)")
-		require.Error(t, err)
-	})
 }
 
 // TestColMapping_Decimal covers Decimal32/64/128/256 with their chtype variants.
@@ -415,6 +410,42 @@ func TestColMapping_NullableDateTime(t *testing.T) {
 		assert.Equal(t, "*column.DateNullable[types.DateTime64]", info.fieldType)
 		assert.Equal(t, "column.NewDate[types.DateTime64]().Nullable()", info.constructor)
 	})
+}
+
+// TestColMapping_PlainNullable covers a non-pointer Go type on a Nullable
+// column: written with Append, never NULL, read back with Row.
+func TestColMapping_PlainNullable(t *testing.T) {
+	cases := []struct{ goType, chType, fieldType, constructor string }{
+		{"uint16", "Nullable(UInt16)", "*column.BaseNullable[uint16]", "column.New[uint16]().Nullable()"},
+		{"string", "Nullable(String)", "*column.StringNullable[string]", "column.NewString().Nullable()"},
+		{"bool", "Nullable(UInt8)", "*column.BaseNullable[bool]", "column.New[bool]().SetStrict(false).Nullable()"},
+		{"time.Time", "Nullable(DateTime)", "*column.DateNullable[types.DateTime]", "column.NewDate[types.DateTime]().Nullable()"},
+		{"string", "LowCardinality(Nullable(String))", "*column.LowCardinalityNullable[string]",
+			"column.NewString().LowCardinality().Nullable()"},
+		{"[2]byte", "LowCardinality(Nullable(FixedString(2)))", "*column.LowCardinalityNullable[[2]byte]",
+			"column.New[[2]byte]().LowCardinality().Nullable()"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.goType+"/"+tc.chType, func(t *testing.T) {
+			info, err := colMapping(tc.goType, tc.chType)
+			require.NoError(t, err)
+			assert.Equal(t, tc.fieldType, info.fieldType)
+			assert.Equal(t, tc.constructor, info.constructor)
+			assert.True(t, info.isNullable)
+			assert.Equal(t, "Append", info.appendMethod)
+			assert.Equal(t, "Row", info.rowMethod)
+		})
+	}
+
+	for _, tc := range []struct{ goType, chType string }{
+		{"[]int64", "Array(Nullable(Int64))"},
+		{"map[string]int64", "Map(String, Nullable(Int64))"},
+	} {
+		t.Run(tc.goType+"/"+tc.chType, func(t *testing.T) {
+			_, err := colMapping(tc.goType, tc.chType)
+			require.ErrorContains(t, err, "is not a pointer")
+		})
+	}
 }
 
 // TestColMapping_ArrayNullable covers []*int64/Array(Nullable(Int64)).

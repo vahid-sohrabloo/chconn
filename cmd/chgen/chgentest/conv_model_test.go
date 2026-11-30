@@ -64,3 +64,17 @@ func TestCastModel_Write(t *testing.T) {
 	assert.Equal(t, int8(3), cols.Opt.Row(0))
 	assert.Equal(t, 1, cols.Code.NumRow())
 }
+
+func TestPlainModel_WriteRead(t *testing.T) {
+	t.Parallel()
+	cols := NewPlainModelColumns()
+	want := PlainModel{Count: 3, Name: "us", Code: [2]byte{'d', 'e'}, Seen: true, ScrollY: 120}
+	cols.Write(&want)
+	cols.Write(&PlainModel{ScrollY: 1.9})
+
+	assert.Equal(t, want, cols.Read(0))
+	assert.Equal(t, PlainModel{ScrollY: 1}, cols.Read(1))
+	assert.False(t, cols.Count.RowIsNil(1))
+	assert.False(t, cols.Name.RowIsNil(1))
+	assert.Equal(t, []int32{120, 1}, cols.ScrollY.Data())
+}
