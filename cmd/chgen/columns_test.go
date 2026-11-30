@@ -85,6 +85,7 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		{"conv_mismatch.go", "ConvMismatch.V: chconv: toString returns string: incompatible"},
 		{"conv_no_method.go", "ConvNoMethod.V: chconv: int8 has no method Nope"},
 		{"conv_type.go", "ConvType.V: chconv: string does not convert to int32"},
+		{"conv_type_one_way.go", "ConvTypeOneWay.V: chconv: int32 does not convert to string"},
 		{"embedded.go", "Embedded: embedded field OneElem cannot be a column"},
 		{"multi_name.go", "MultiName: fields A, B share one tag"},
 		{"dup_db.go", `DupDB.B: db name "a" is already used by A`},

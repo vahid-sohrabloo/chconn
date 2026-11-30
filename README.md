@@ -372,7 +372,8 @@ A field type maps to a column when:
   result type must match the `chtype`. `Read` cannot invert a func or method, so
   it leaves these fields zero. `chconv:"Type"` names a type instead: a `float32`
   field with `chtype:"Int32" chconv:"int32"` writes `int32(m.X)` and reads
-  `float32(...)`.
+  `float32(...)`. These are Go conversions, so they can lose data: `1.9` is
+  written as `1`, and an out-of-range value wraps.
 
 `charrlen:"N"` on an Array field is the expected number of elements per row:
 `SetWriteBufferSize(n)` also presizes the inner column to `n * N`.
