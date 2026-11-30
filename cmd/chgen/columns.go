@@ -359,8 +359,11 @@ func (r *resolver) mapConv(t types.Type, goType string, tags fieldTags) (mapped,
 // it on write and back on read.
 func (r *resolver) mapTypeConv(t types.Type, goType string, tn *types.TypeName, tags fieldTags) (mapped, error) {
 	target := tn.Type()
-	if !types.ConvertibleTo(t, target) || !types.ConvertibleTo(target, t) {
+	if !types.ConvertibleTo(t, target) {
 		return mapped{}, fmt.Errorf("chconv: %s does not convert to %s", goType, tags.conv)
+	}
+	if !types.ConvertibleTo(target, t) {
+		return mapped{}, fmt.Errorf("chconv: %s does not convert back to %s", tags.conv, goType)
 	}
 	name := types.TypeString(target, r.qual)
 	m, err := r.mapType(target, name, tags.chType)
