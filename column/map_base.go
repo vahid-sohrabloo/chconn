@@ -395,6 +395,9 @@ func (c *MapBase) ReadRaw(num int) error {
 	if err != nil {
 		return fmt.Errorf("map: read value column: %w", err)
 	}
+	if k, v := c.keyColumn.NumRow(), c.valueColumn.NumRow(); k != c.TotalRows() || v != c.TotalRows() {
+		return fmt.Errorf("map: the offsets claim %d entries, the key and value columns have %d and %d", c.TotalRows(), k, v)
+	}
 	if c.resetHook != nil {
 		c.resetHook()
 	}

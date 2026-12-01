@@ -315,3 +315,19 @@ func TestReadBlockColumnsOffsetsGoDown(t *testing.T) {
 		t.Fatalf("want an error for offsets that go down, got %v", err)
 	}
 }
+
+func TestReadBlockColumnsOffsetsBeyondLowCardinality(t *testing.T) {
+	c := column.NewArray[string](column.NewString().LowCardinality())
+	c.SetName([]byte("a"))
+	c.SetType([]byte("Array(LowCardinality(String))"))
+	c.Append([]string{"x"})
+	b := oneColumnBlock(t, c, func(d []byte) []byte {
+		// The offset says 1<<40 values; the LowCardinality column holds its own count of keys, 1.
+		binary.LittleEndian.PutUint64(d, 1<<40)
+		return d
+	})
+	_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
+	if err == nil {
+		t.Fatal("want an error for an offset beyond the LowCardinality keys")
+	}
+}

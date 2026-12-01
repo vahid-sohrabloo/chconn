@@ -303,6 +303,9 @@ func (c *ArrayBase) ReadRaw(num int) error {
 	if err != nil {
 		return fmt.Errorf("array: read data column: %w", err)
 	}
+	if n := c.dataColumn.NumRow(); n != c.TotalRows() {
+		return fmt.Errorf("array: the offsets claim %d values, the data column has %d", c.TotalRows(), n)
+	}
 
 	if c.resetHook != nil {
 		c.resetHook()
