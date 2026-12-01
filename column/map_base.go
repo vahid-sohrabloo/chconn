@@ -381,6 +381,9 @@ func (c *MapBase) ReadRaw(num int) error {
 	if err != nil {
 		return fmt.Errorf("map: read offset column: %w", err)
 	}
+	if err := checkOffsets(c.offsetColumn.values); err != nil {
+		return fmt.Errorf("map: %w", err)
+	}
 	c.offset = uint64(c.TotalRows())
 
 	err = c.keyColumn.ReadRaw(c.TotalRows())

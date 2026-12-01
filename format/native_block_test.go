@@ -298,3 +298,20 @@ func TestReadBlockColumnsHugeCount(t *testing.T) {
 		}
 	}
 }
+
+func TestReadBlockColumnsOffsetsGoDown(t *testing.T) {
+	c := column.NewArray[float64](column.New[float64]())
+	c.SetName([]byte("a"))
+	c.SetType([]byte("Array(Float64)"))
+	c.Append([]float64{1.5, 2.5, 3.5})
+	c.Append([]float64{})
+	b := oneColumnBlock(t, c, func(d []byte) []byte {
+		// The offsets are 3, 3. With 1<<40, 3 the first row would reach far past the 3 values read.
+		binary.LittleEndian.PutUint64(d, 1<<40)
+		return d
+	})
+	_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "is below the offset before it") {
+		t.Fatalf("want an error for offsets that go down, got %v", err)
+	}
+}
