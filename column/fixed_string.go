@@ -394,6 +394,9 @@ func (c *FixedString) ReadRaw(num int) error {
 		c.numRow = totalRowsRead
 	}
 
+	if err := c.r.CheckLen(c.numRow, c.size); err != nil {
+		return fmt.Errorf("read data: %w", err)
+	}
 	c.vals = helper.ResetSlice(c.vals, c.numRow*c.size, false)
 	if c.numRow > 0 {
 		if _, err := c.r.Read(c.vals); err != nil {

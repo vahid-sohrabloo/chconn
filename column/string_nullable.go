@@ -358,6 +358,9 @@ func (c *StringNullable[T]) ReadRaw(num int) error {
 }
 
 func (c *StringNullable[T]) readBuffer() error {
+	if err := c.r.CheckLen(c.numRow, 1); err != nil {
+		return fmt.Errorf("read nullable data: %w", err)
+	}
 	c.values = helper.ResetSlice(c.values, c.numRow, false)
 	_, err := c.r.Read(c.values)
 	if err != nil {

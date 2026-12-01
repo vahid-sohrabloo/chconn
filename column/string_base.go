@@ -502,6 +502,9 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 		p.start = len(c.vals)
 		p.end = len(c.vals) + int(l)
 		if l > 0 {
+			if err := c.r.CheckLen(int(l), 1); err != nil {
+				return fmt.Errorf("error read string: %w", err)
+			}
 			c.vals = append(c.vals, make([]byte, l)...)
 			if _, err := c.r.Read(c.vals[p.start:p.end]); err != nil {
 				return fmt.Errorf("error read string: %w", err)

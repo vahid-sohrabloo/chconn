@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -223,6 +224,77 @@ func TestReadBlockColumnsTruncatedBlock(t *testing.T) {
 		_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(full[:cut]), nil, nil)
 		if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
 			t.Fatalf("cut at %d of %d: want io.ErrUnexpectedEOF, got %v", cut, len(full), err)
+		}
+	}
+}
+
+// oneColumnBlock writes a one-column block and returns it with the column data
+// replaced by patch(data).
+func oneColumnBlock(t *testing.T, col column.ColumnCore, patch func(data []byte) []byte) []byte {
+	t.Helper()
+	var block, data bytes.Buffer
+	if err := NewNativeWriter(&block).WriteBlock(col); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := col.WriteTo(&data); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasSuffix(block.Bytes(), data.Bytes()) {
+		t.Fatal("block does not end with the column data")
+	}
+	head := block.Bytes()[:block.Len()-data.Len()]
+	return append(slices.Clone(head), patch(slices.Clone(data.Bytes()))...)
+}
+
+func TestReadBlockColumnsHugeCount(t *testing.T) {
+	for _, count := range []uint64{1 << 26, 1 << 62} {
+		rows := func() []byte {
+			b := binary.AppendUvarint(binary.AppendUvarint(nil, 1), count)
+			var buf bytes.Buffer
+			if err := NewNativeWriter(&buf).WriteBlock(floatCol("f", 1.5)); err != nil {
+				t.Fatal(err)
+			}
+			return append(b, buf.Bytes()[2:]...)
+		}
+		str := func() []byte {
+			return oneColumnBlock(t, strCol("s", "abc"), func(d []byte) []byte {
+				return append(binary.AppendUvarint(nil, count), d[1:]...)
+			})
+		}
+		arr := func() []byte {
+			c := column.NewArray[float64](column.New[float64]())
+			c.SetName([]byte("a"))
+			c.SetType([]byte("Array(Float64)"))
+			c.Append([]float64{1.5})
+			return oneColumnBlock(t, c, func(d []byte) []byte {
+				binary.LittleEndian.PutUint64(d, count)
+				return d
+			})
+		}
+		lcDict := func() []byte {
+			c := column.NewString().LowCardinality()
+			c.SetName([]byte("lc"))
+			c.SetType([]byte("LowCardinality(String)"))
+			c.Append("x")
+			return oneColumnBlock(t, c, func(d []byte) []byte {
+				binary.LittleEndian.PutUint64(d[8:], count)
+				return d
+			})
+		}
+		for name, build := range map[string]func() []byte{
+			"rows": rows, "string length": str, "array offset": arr, "lc dictionary": lcDict,
+		} {
+			b := build()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
+			runtime.ReadMemStats(&after)
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("%s %d: want io.ErrUnexpectedEOF, got %v", name, count, err)
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<20 {
+				t.Fatalf("%s %d: allocated %d bytes for a %d byte block", name, count, alloc, len(b))
+			}
 		}
 	}
 }

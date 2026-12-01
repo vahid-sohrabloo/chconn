@@ -280,6 +280,9 @@ func (c *Base[T]) ReadRaw(num int) error {
 }
 
 func (c *Base[T]) readBuffer() error {
+	if err := c.r.CheckLen(c.numRow, c.size); err != nil {
+		return err
+	}
 	// Reset the values slice to the correct length
 	c.values = helper.ResetSlice(c.values, c.numRow, true)
 	if c.numRow > 0 {
