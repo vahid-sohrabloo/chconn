@@ -392,23 +392,28 @@ func TestReadBlockColumnsOffsetAboveMaxInt(t *testing.T) {
 }
 
 func TestReadBlockColumnsMemberRowCount(t *testing.T) {
-	for name, b := range map[string][]byte{
+	for _, tc := range []struct {
+		name string
+		b    []byte
+	}{
 		// The LowCardinality member holds 0 keys for the 1 value of the offset.
-		"tuple member": rawBlock(1, "Array(Tuple(Float64, LowCardinality(String)))",
-			u64(1), u64(1), u64(math.Float64bits(1.5)), lcData([]string{"x"}, 0)),
+		{"tuple member", rawBlock(1, "Array(Tuple(Float64, LowCardinality(String)))",
+			u64(1), u64(1), u64(math.Float64bits(1.5)), lcData([]string{"x"}, 0))},
 		// The one row is of the LowCardinality variant, which holds 0 keys.
-		"variant member": rawBlock(1, "Variant(Float64, LowCardinality(String))",
-			u64(0), u64(1), []byte{1}, lcData([]string{"x"}, 0)),
+		{"variant member", rawBlock(1, "Variant(Float64, LowCardinality(String))",
+			u64(0), u64(1), []byte{1}, lcData([]string{"x"}, 0))},
 		// The typed path's LowCardinality column holds 0 keys for the 1 row.
-		"json typed path": rawBlock(1, "JSON(a LowCardinality(String))",
-			u64(0), []byte{0, 0}, u64(1), lcData([]string{"", "x"}, 0), u64(0)),
+		{"json typed path", rawBlock(1, "JSON(a LowCardinality(String))",
+			u64(0), []byte{0, 0}, u64(1), lcData([]string{"", "x"}, 0), u64(0))},
 		// Discriminator 7 names no variant.
-		"variant discriminator": rawBlock(1, "Variant(Float64, LowCardinality(String))",
-			u64(0), u64(1), []byte{7}),
+		{"variant discriminator", rawBlock(1, "Variant(Float64, LowCardinality(String))",
+			u64(0), u64(1), []byte{7})},
 	} {
-		if err := readEveryRow(b); !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", name, err)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if err := readEveryRow(tc.b); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("want io.ErrUnexpectedEOF, got %v", err)
+			}
+		})
 	}
 }
 
@@ -451,50 +456,64 @@ func TestReadBlockIntoTruncatedBlock(t *testing.T) {
 
 func TestReadBlockColumnsHugeHeaderCount(t *testing.T) {
 	for _, count := range []uint64{1 << 26, 1 << 62} {
-		for name, b := range map[string][]byte{
+		for _, tc := range []struct {
+			name string
+			b    []byte
+		}{
 			// Serialization version 2, then the count of dynamic paths.
-			"json dynamic paths": rawBlock(1, "JSON", u64(2), binary.AppendUvarint(nil, count)),
+			{"json dynamic paths", rawBlock(1, "JSON", u64(2), binary.AppendUvarint(nil, count))},
 			// Serialization version 0, no dynamic paths, then 8 bytes of shared data per row.
-			"json v1 shared data": rawBlock(count, "JSON", u64(0), []byte{0, 0}),
+			{"json v1 shared data", rawBlock(count, "JSON", u64(0), []byte{0, 0})},
 			// Serialization version 1, no max types, one type, then the length of its name.
-			"dynamic type name": rawBlock(1, "Dynamic", u64(1), []byte{0, 1}, binary.AppendUvarint(nil, count)),
+			{"dynamic type name", rawBlock(1, "Dynamic", u64(1), []byte{0, 1}, binary.AppendUvarint(nil, count))},
 		} {
-			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
-			err := readEveryRow(b)
-			runtime.ReadMemStats(&after)
-			if !errors.Is(err, io.ErrUnexpectedEOF) {
-				t.Fatalf("%s %d: want io.ErrUnexpectedEOF, got %v", name, count, err)
-			}
-			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<20 {
-				t.Fatalf("%s %d: allocated %d bytes for a %d byte block", name, count, alloc, len(b))
-			}
+			t.Run(fmt.Sprintf("%s %d", tc.name, count), func(t *testing.T) {
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				err := readEveryRow(tc.b)
+				runtime.ReadMemStats(&after)
+				if !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatalf("want io.ErrUnexpectedEOF, got %v", err)
+				}
+				if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<20 {
+					t.Fatalf("allocated %d bytes for a %d byte block", alloc, len(tc.b))
+				}
+			})
 		}
 	}
 }
 
 func TestReadBlockColumnsKeyBeyondDictionary(t *testing.T) {
-	for chType, data := range map[string][]byte{
-		"LowCardinality(String)": lcData([]string{"x"}, 1, 5),
+	for _, tc := range []struct {
+		chType string
+		data   []byte
+	}{
+		{"LowCardinality(String)", lcData([]string{"x"}, 1, 5)},
 		// Key 0 is NULL, key 1 is "x".
-		"LowCardinality(Nullable(String))": lcData([]string{"", "x"}, 1, 2),
+		{"LowCardinality(Nullable(String))", lcData([]string{"", "x"}, 1, 2)},
 	} {
-		err := readEveryRow(rawBlock(1, chType, u64(1), data))
-		if !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", chType, err)
-		}
+		t.Run(tc.chType, func(t *testing.T) {
+			if err := readEveryRow(rawBlock(1, tc.chType, u64(1), tc.data)); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("want io.ErrUnexpectedEOF, got %v", err)
+			}
+		})
 	}
 }
 
 func TestReadBlockColumnsLengthAboveMaxInt(t *testing.T) {
-	for name, b := range map[string][]byte{
-		"column name":   binary.AppendUvarint([]byte{1, 1}, 1<<63),
-		"string":        rawBlock(1, "String", binary.AppendUvarint(nil, 1<<63)),
-		"lc dictionary": rawBlock(1, "LowCardinality(String)", u64(1), u64(1<<9), u64(1<<63)),
+	for _, tc := range []struct {
+		name string
+		b    []byte
+	}{
+		{"column name", binary.AppendUvarint([]byte{1, 1}, 1<<63)},
+		{"string", rawBlock(1, "String", binary.AppendUvarint(nil, 1<<63))},
+		{"lc dictionary", rawBlock(1, "LowCardinality(String)", u64(1), u64(1<<9), u64(1<<63))},
 	} {
-		if err := readEveryRow(b); !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", name, err)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if err := readEveryRow(tc.b); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("want io.ErrUnexpectedEOF, got %v", err)
+			}
+		})
 	}
 }
 
