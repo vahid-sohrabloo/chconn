@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"runtime"
 	"slices"
 	"strings"
@@ -349,6 +350,18 @@ func u64(v uint64) []byte {
 	return binary.LittleEndian.AppendUint64(nil, v)
 }
 
+// lcData returns LowCardinality(String) data with UInt8 keys: the dictionary,
+// the count of keys it claims, then the keys.
+func lcData(dict []string, numKeys uint64, keys ...byte) []byte {
+	b := u64(1 << 9) // UInt8 keys, with additional keys
+	b = binary.LittleEndian.AppendUint64(b, uint64(len(dict)))
+	for _, v := range dict {
+		b = append(binary.AppendUvarint(b, uint64(len(v))), v...)
+	}
+	b = binary.LittleEndian.AppendUint64(b, numKeys)
+	return append(b, keys...)
+}
+
 // readEveryRow reads one block from b and every row of every column it
 // returns, and turns a panic into an error.
 func readEveryRow(b []byte) (err error) {
@@ -374,6 +387,24 @@ func TestReadBlockColumnsOffsetAboveMaxInt(t *testing.T) {
 		err := readEveryRow(rawBlock(1, chType, u64(1<<63)))
 		if !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", chType, err)
+		}
+	}
+}
+
+func TestReadBlockColumnsMemberRowCount(t *testing.T) {
+	for name, b := range map[string][]byte{
+		// The LowCardinality member holds 0 keys for the 1 value of the offset.
+		"tuple member": rawBlock(1, "Array(Tuple(Float64, LowCardinality(String)))",
+			u64(1), u64(1), u64(math.Float64bits(1.5)), lcData([]string{"x"}, 0)),
+		// The one row is of the LowCardinality variant, which holds 0 keys.
+		"variant member": rawBlock(1, "Variant(Float64, LowCardinality(String))",
+			u64(0), u64(1), []byte{1}, lcData([]string{"x"}, 0)),
+		// Discriminator 7 names no variant.
+		"variant discriminator": rawBlock(1, "Variant(Float64, LowCardinality(String))",
+			u64(0), u64(1), []byte{7}),
+	} {
+		if err := readEveryRow(b); err == nil || strings.HasPrefix(err.Error(), "panic") {
+			t.Fatalf("%s: want an error, got %v", name, err)
 		}
 	}
 }

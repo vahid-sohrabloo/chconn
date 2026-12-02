@@ -92,10 +92,20 @@ func (c *Variant) ReadRaw(num int) error {
 		return fmt.Errorf("Variant: read discriminators column: %w", err)
 	}
 	c.rebuildPositions()
+	// Discriminator 255 is NULL; the others name a column.
+	first := min(len(c.columns), 255)
+	for d, n := range c.discriminatorCounts[first:255] {
+		if n > 0 {
+			return fmt.Errorf("Variant: discriminator %d names none of the %d columns", first+d, len(c.columns))
+		}
+	}
 	for i, col := range c.columns {
 		err := col.ReadRaw(c.discriminatorCounts[i])
 		if err != nil {
 			return fmt.Errorf("Variant: read column index %d: %w", i, err)
+		}
+		if n := col.NumRow(); n != c.discriminatorCounts[i] {
+			return fmt.Errorf("Variant: column index %d has %d rows, want %d", i, n, c.discriminatorCounts[i])
 		}
 	}
 	return nil
