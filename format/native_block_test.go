@@ -494,6 +494,15 @@ func TestReadBlockColumnsLengthAboveMaxInt(t *testing.T) {
 	}
 }
 
+func TestReadBlockColumnsNullableErrorPrefix(t *testing.T) {
+	for _, chType := range []string{"Nullable(UInt64)", "Nullable(String)", "Nullable(Date)", "Nullable(Nothing)"} {
+		err := readEveryRow(rawBlock(1, chType))
+		if !errors.Is(err, io.ErrUnexpectedEOF) || strings.Count(err.Error(), "read nullable data") != 1 {
+			t.Fatalf("%s: want one read nullable data prefix, got %v", chType, err)
+		}
+	}
+}
+
 // bufferedLen reads from Reader but its Len is the bytes buffered so far, not
 // the bytes left in the input.
 type bufferedLen struct{ io.Reader }

@@ -342,7 +342,7 @@ func (c *BaseNullable[T]) ReadRaw(num int) error {
 
 func (c *BaseNullable[T]) readBuffer() error {
 	if err := c.r.CheckLen(c.numRow, 1); err != nil {
-		return fmt.Errorf("read nullable data: %w", err)
+		return err
 	}
 	c.values = helper.ResetSlice(c.values, c.numRow, false)
 	_, err := c.r.Read(c.values)
