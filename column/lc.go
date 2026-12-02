@@ -313,6 +313,9 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 		return fmt.Errorf("error reading serialization type: %w", err)
 	}
 	intType := int(serializationType & 0xf)
+	if intType > 2 {
+		return fmt.Errorf("unsupported key type %d", intType)
+	}
 
 	dictionarySize, err := c.r.Uint64()
 	if err != nil {

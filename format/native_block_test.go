@@ -547,3 +547,11 @@ func TestReadBlockColumnsMalformedType(t *testing.T) {
 		})
 	}
 }
+
+func TestReadBlockColumnsUnknownKeyType(t *testing.T) {
+	// Key type 7 is not one of UInt8, UInt16, UInt32 and UInt64.
+	b := rawBlock(1, "LowCardinality(String)", u64(1), u64(1<<9|7), u64(1), []byte{1, 'x'}, u64(1), []byte{0})
+	if err := readEveryRow(b); err == nil || strings.HasPrefix(err.Error(), "panic") {
+		t.Fatalf("want an error, got %v", err)
+	}
+}
