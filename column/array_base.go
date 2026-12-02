@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"strings"
 
@@ -449,10 +450,14 @@ func (c *ArrayBase) writeBinaryDataTo(w *readerwriter.Writer) {
 
 // checkOffsets returns an error when the offsets of an Array or Map go down. Row i holds the values
 // between offsets i-1 and i, and only the last offset bounds the data that is read, so an offset
-// above it would make a row read or allocate past the data.
+// above it would make a row read or allocate past the data. An offset above math.MaxInt claims
+// more values than any data holds.
 func checkOffsets(offsets []uint64) error {
 	var last uint64
 	for i, o := range offsets {
+		if o > math.MaxInt {
+			return fmt.Errorf("offset %d of row %d is above the largest int: %w", o, i, io.ErrUnexpectedEOF)
+		}
 		if o < last {
 			return fmt.Errorf("offset %d of row %d is below the offset before it (%d)", o, i, last)
 		}

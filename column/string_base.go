@@ -490,6 +490,10 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 		}
 		c.numRow = totalRowsRead
 	}
+	// Each value takes at least the byte of its length.
+	if err := c.r.CheckLen(c.numRow, 1); err != nil {
+		return fmt.Errorf("error read string: %w", err)
+	}
 
 	var p stringPos
 	for i := 0; i < c.numRow; i++ {

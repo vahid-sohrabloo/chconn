@@ -369,6 +369,15 @@ func readEveryRow(b []byte) (err error) {
 	return nil
 }
 
+func TestReadBlockColumnsOffsetAboveMaxInt(t *testing.T) {
+	for _, chType := range []string{"Array(String)", "Array(Tuple(String))", "Map(String, String)"} {
+		err := readEveryRow(rawBlock(1, chType, u64(1<<63)))
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", chType, err)
+		}
+	}
+}
+
 func TestReadBlockColumnsLengthAboveMaxInt(t *testing.T) {
 	for name, b := range map[string][]byte{
 		"column name":   binary.AppendUvarint([]byte{1, 1}, 1<<63),
