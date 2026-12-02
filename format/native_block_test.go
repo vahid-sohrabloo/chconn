@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -224,5 +227,292 @@ func TestReadBlockColumnsTruncatedBlock(t *testing.T) {
 		if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
 			t.Fatalf("cut at %d of %d: want io.ErrUnexpectedEOF, got %v", cut, len(full), err)
 		}
+	}
+}
+
+// oneColumnBlock writes a one-column block and returns it with the column data
+// replaced by patch(data).
+func oneColumnBlock(t *testing.T, col column.ColumnCore, patch func(data []byte) []byte) []byte {
+	t.Helper()
+	var block, data bytes.Buffer
+	if err := NewNativeWriter(&block).WriteBlock(col); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := col.WriteTo(&data); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasSuffix(block.Bytes(), data.Bytes()) {
+		t.Fatal("block does not end with the column data")
+	}
+	head := block.Bytes()[:block.Len()-data.Len()]
+	return append(slices.Clone(head), patch(slices.Clone(data.Bytes()))...)
+}
+
+func TestReadBlockColumnsHugeCount(t *testing.T) {
+	for _, count := range []uint64{1 << 26, 1 << 62} {
+		rows := func() []byte {
+			b := binary.AppendUvarint(binary.AppendUvarint(nil, 1), count)
+			var buf bytes.Buffer
+			if err := NewNativeWriter(&buf).WriteBlock(floatCol("f", 1.5)); err != nil {
+				t.Fatal(err)
+			}
+			return append(b, buf.Bytes()[2:]...)
+		}
+		str := func() []byte {
+			return oneColumnBlock(t, strCol("s", "abc"), func(d []byte) []byte {
+				return append(binary.AppendUvarint(nil, count), d[1:]...)
+			})
+		}
+		arr := func() []byte {
+			c := column.NewArray[float64](column.New[float64]())
+			c.SetName([]byte("a"))
+			c.SetType([]byte("Array(Float64)"))
+			c.Append([]float64{1.5})
+			return oneColumnBlock(t, c, func(d []byte) []byte {
+				binary.LittleEndian.PutUint64(d, count)
+				return d
+			})
+		}
+		lcDict := func() []byte {
+			c := column.NewString().LowCardinality()
+			c.SetName([]byte("lc"))
+			c.SetType([]byte("LowCardinality(String)"))
+			c.Append("x")
+			return oneColumnBlock(t, c, func(d []byte) []byte {
+				binary.LittleEndian.PutUint64(d[8:], count)
+				return d
+			})
+		}
+		for name, build := range map[string]func() []byte{
+			"rows": rows, "string length": str, "array offset": arr, "lc dictionary": lcDict,
+		} {
+			b := build()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
+			runtime.ReadMemStats(&after)
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("%s %d: want io.ErrUnexpectedEOF, got %v", name, count, err)
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<20 {
+				t.Fatalf("%s %d: allocated %d bytes for a %d byte block", name, count, alloc, len(b))
+			}
+		}
+	}
+}
+
+func TestReadBlockColumnsOffsetsGoDown(t *testing.T) {
+	c := column.NewArray[float64](column.New[float64]())
+	c.SetName([]byte("a"))
+	c.SetType([]byte("Array(Float64)"))
+	c.Append([]float64{1.5, 2.5, 3.5})
+	c.Append([]float64{})
+	b := oneColumnBlock(t, c, func(d []byte) []byte {
+		// The offsets are 3, 3. With 1<<40, 3 the first row would reach far past the 3 values read.
+		binary.LittleEndian.PutUint64(d, 1<<40)
+		return d
+	})
+	_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "is below the offset before it") {
+		t.Fatalf("want an error for offsets that go down, got %v", err)
+	}
+}
+
+func TestReadBlockColumnsOffsetsBeyondLowCardinality(t *testing.T) {
+	c := column.NewArray[string](column.NewString().LowCardinality())
+	c.SetName([]byte("a"))
+	c.SetType([]byte("Array(LowCardinality(String))"))
+	c.Append([]string{"x"})
+	b := oneColumnBlock(t, c, func(d []byte) []byte {
+		// The offset says 1<<40 values; the LowCardinality column holds its own count of keys, 1.
+		binary.LittleEndian.PutUint64(d, 1<<40)
+		return d
+	})
+	_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
+	if err == nil {
+		t.Fatal("want an error for an offset beyond the LowCardinality keys")
+	}
+}
+
+// rawBlock returns a block of one column of type chType with numRows rows,
+// whose header and data are the given bytes, as is.
+func rawBlock(numRows uint64, chType string, data ...[]byte) []byte {
+	b := binary.AppendUvarint(binary.AppendUvarint(nil, 1), numRows)
+	b = append(binary.AppendUvarint(b, 1), 'c')
+	b = append(binary.AppendUvarint(b, uint64(len(chType))), chType...)
+	for _, d := range data {
+		b = append(b, d...)
+	}
+	return b
+}
+
+func u64(v uint64) []byte {
+	return binary.LittleEndian.AppendUint64(nil, v)
+}
+
+// lcData returns LowCardinality(String) data with UInt8 keys: the dictionary,
+// the count of keys it claims, then the keys.
+func lcData(dict []string, numKeys uint64, keys ...byte) []byte {
+	b := u64(1 << 9) // UInt8 keys, with additional keys
+	b = binary.LittleEndian.AppendUint64(b, uint64(len(dict)))
+	for _, v := range dict {
+		b = append(binary.AppendUvarint(b, uint64(len(v))), v...)
+	}
+	b = binary.LittleEndian.AppendUint64(b, numKeys)
+	return append(b, keys...)
+}
+
+// readEveryRow reads one block from b and every row of every column it
+// returns, and turns a panic into an error.
+func readEveryRow(b []byte) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v", p)
+		}
+	}()
+	numRows, cols, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
+	if err != nil {
+		return err
+	}
+	for _, c := range cols {
+		for row := range numRows {
+			c.RowAny(row)
+		}
+	}
+	return nil
+}
+
+func TestReadBlockColumnsOffsetAboveMaxInt(t *testing.T) {
+	for _, chType := range []string{"Array(String)", "Array(Tuple(String))", "Map(String, String)"} {
+		err := readEveryRow(rawBlock(1, chType, u64(1<<63)))
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", chType, err)
+		}
+	}
+}
+
+func TestReadBlockColumnsMemberRowCount(t *testing.T) {
+	for name, b := range map[string][]byte{
+		// The LowCardinality member holds 0 keys for the 1 value of the offset.
+		"tuple member": rawBlock(1, "Array(Tuple(Float64, LowCardinality(String)))",
+			u64(1), u64(1), u64(math.Float64bits(1.5)), lcData([]string{"x"}, 0)),
+		// The one row is of the LowCardinality variant, which holds 0 keys.
+		"variant member": rawBlock(1, "Variant(Float64, LowCardinality(String))",
+			u64(0), u64(1), []byte{1}, lcData([]string{"x"}, 0)),
+		// Discriminator 7 names no variant.
+		"variant discriminator": rawBlock(1, "Variant(Float64, LowCardinality(String))",
+			u64(0), u64(1), []byte{7}),
+	} {
+		if err := readEveryRow(b); err == nil || strings.HasPrefix(err.Error(), "panic") {
+			t.Fatalf("%s: want an error, got %v", name, err)
+		}
+	}
+}
+
+func TestReadBlockColumnsColumnRowCount(t *testing.T) {
+	// The LowCardinality column holds 0 keys for the 1 row of the block.
+	b := rawBlock(1, "LowCardinality(String)", u64(1), lcData([]string{"x"}, 0))
+	if err := readEveryRow(b); err == nil || strings.HasPrefix(err.Error(), "panic") {
+		t.Fatalf("want an error, got %v", err)
+	}
+	col, err := column.ColumnByType([]byte("LowCardinality(String)"), 0, false, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewNativeReader().ReadBlockInto(bytes.NewReader(b), nil, col); err == nil {
+		t.Fatal("ReadBlockInto: want an error")
+	}
+}
+
+func TestReadBlockIntoTruncatedBlock(t *testing.T) {
+	var buf bytes.Buffer
+	mixedBlock(t, NewNativeWriter(&buf), 0)
+	full := buf.Bytes()
+	cols, err := NewNativeReader().ReadBlock(bytes.NewReader(full), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cut := range []int{1, 3, len(full) / 2, len(full) - 1} {
+		err := NewNativeReader().ReadBlockInto(bytes.NewReader(full[:cut]), nil, cols...)
+		if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			t.Fatalf("cut at %d of %d: want io.ErrUnexpectedEOF, got %v", cut, len(full), err)
+		}
+	}
+	b := rawBlock(1<<63, "Float64")
+	err = NewNativeReader().ReadBlockInto(bytes.NewReader(b), nil, floatCol("c"))
+	if err == nil || !strings.Contains(err.Error(), "implausible row count") {
+		t.Fatalf("want an implausible row count, got %v", err)
+	}
+}
+
+func TestReadBlockColumnsHugeHeaderCount(t *testing.T) {
+	for _, count := range []uint64{1 << 26, 1 << 62} {
+		for name, b := range map[string][]byte{
+			// Serialization version 2, then the count of dynamic paths.
+			"json dynamic paths": rawBlock(1, "JSON", u64(2), binary.AppendUvarint(nil, count)),
+			// Serialization version 0, no dynamic paths, then 8 bytes of shared data per row.
+			"json v1 shared data": rawBlock(count, "JSON", u64(0), []byte{0, 0}),
+			// Serialization version 1, no max types, one type, then the length of its name.
+			"dynamic type name": rawBlock(1, "Dynamic", u64(1), []byte{0, 1}, binary.AppendUvarint(nil, count)),
+		} {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			err := readEveryRow(b)
+			runtime.ReadMemStats(&after)
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("%s %d: want io.ErrUnexpectedEOF, got %v", name, count, err)
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<20 {
+				t.Fatalf("%s %d: allocated %d bytes for a %d byte block", name, count, alloc, len(b))
+			}
+		}
+	}
+}
+
+func TestReadBlockColumnsKeyBeyondDictionary(t *testing.T) {
+	for chType, data := range map[string][]byte{
+		"LowCardinality(String)": lcData([]string{"x"}, 1, 5),
+		// Key 0 is NULL, key 1 is "x".
+		"LowCardinality(Nullable(String))": lcData([]string{"", "x"}, 1, 2),
+	} {
+		err := readEveryRow(rawBlock(1, chType, u64(1), data))
+		if err == nil || strings.HasPrefix(err.Error(), "panic") {
+			t.Fatalf("%s: want an error, got %v", chType, err)
+		}
+	}
+}
+
+func TestReadBlockColumnsLengthAboveMaxInt(t *testing.T) {
+	for name, b := range map[string][]byte{
+		"column name":   binary.AppendUvarint([]byte{1, 1}, 1<<63),
+		"string":        rawBlock(1, "String", binary.AppendUvarint(nil, 1<<63)),
+		"lc dictionary": rawBlock(1, "LowCardinality(String)", u64(1), u64(1<<9), u64(1<<63)),
+	} {
+		if err := readEveryRow(b); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", name, err)
+		}
+	}
+}
+
+func TestReadBlockColumnsNullableErrorPrefix(t *testing.T) {
+	for _, chType := range []string{"Nullable(UInt64)", "Nullable(String)", "Nullable(Date)", "Nullable(Nothing)"} {
+		err := readEveryRow(rawBlock(1, chType))
+		if !errors.Is(err, io.ErrUnexpectedEOF) || strings.Count(err.Error(), "read nullable data") != 1 {
+			t.Fatalf("%s: want one read nullable data prefix, got %v", chType, err)
+		}
+	}
+}
+
+// bufferedLen reads from Reader but its Len is the bytes buffered so far, not
+// the bytes left in the input.
+type bufferedLen struct{ io.Reader }
+
+func (bufferedLen) Len() int { return 0 }
+
+func TestReadBlockColumnsReaderWithLen(t *testing.T) {
+	var buf bytes.Buffer
+	mixedBlock(t, NewNativeWriter(&buf), 0)
+	if _, _, err := NewNativeReader().ReadBlockColumns(bufferedLen{&buf}, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 }

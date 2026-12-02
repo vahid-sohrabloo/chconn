@@ -484,11 +484,15 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 	c.numRow = num
 
 	if c.columnHeader.IsSparse {
-		totalRowsRead, err := c.readSparse()
+		totalRowsRead, err := c.readSparse(num)
 		if err != nil {
 			return fmt.Errorf("read sparse: %w", err)
 		}
 		c.numRow = totalRowsRead
+	}
+	// Each value takes at least the byte of its length.
+	if err := c.r.CheckLen(c.numRow, 1); err != nil {
+		return fmt.Errorf("error read string: %w", err)
 	}
 
 	var p stringPos
@@ -502,6 +506,9 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 		p.start = len(c.vals)
 		p.end = len(c.vals) + int(l)
 		if l > 0 {
+			if err := c.r.CheckLen(int(l), 1); err != nil {
+				return fmt.Errorf("error read string: %w", err)
+			}
 			c.vals = append(c.vals, make([]byte, l)...)
 			if _, err := c.r.Read(c.vals[p.start:p.end]); err != nil {
 				return fmt.Errorf("error read string: %w", err)
@@ -591,6 +598,10 @@ func (c *StringBase[T]) writeBinaryDataTo(w *readerwriter.Writer) {
 func (c *StringBase[T]) ReadFromBytes(num int, data []byte) (int, error) {
 	if num < 0 {
 		return 0, fmt.Errorf("string column %q: ReadFromBytes: num must be >= 0, got %d", c.columnHeader.Name, num)
+	}
+	// Each value takes at least the byte of its length.
+	if num > len(data) {
+		return 0, fmt.Errorf("string column %q: %d rows do not fit %d bytes", c.columnHeader.Name, num, len(data))
 	}
 	c.Reset()
 	// Preallocate pos to num: avoids the log2(n) append growth + memmove on a

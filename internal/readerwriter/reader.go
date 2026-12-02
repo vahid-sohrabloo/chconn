@@ -1,6 +1,7 @@
 package readerwriter
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -32,6 +33,33 @@ func (r *Reader) SetCompress(c bool) {
 		return
 	}
 	r.input = r.mainReader
+}
+
+// CheckLen returns an error wrapping io.ErrUnexpectedEOF when n items of size
+// bytes do not fit in the bytes left in the input, so a corrupt count fails
+// before it is allocated. A negative n, such as a count above math.MaxInt
+// converted to int, never fits. Only an uncompressed *bytes.Reader or
+// *bytes.Buffer input is checked against its bytes left; others allow any n >= 0.
+func (r *Reader) CheckLen(n, size int) error {
+	if n < 0 {
+		return fmt.Errorf("invalid length %d: %w", n, io.ErrUnexpectedEOF)
+	}
+	if n == 0 || size <= 0 {
+		return nil
+	}
+	var left int
+	switch in := r.input.(type) {
+	case *bytes.Reader:
+		left = in.Len()
+	case *bytes.Buffer:
+		left = in.Len()
+	default:
+		return nil
+	}
+	if n > left/size {
+		return fmt.Errorf("%d items of %d bytes exceed the %d bytes left: %w", n, size, left, io.ErrUnexpectedEOF)
+	}
+	return nil
 }
 
 // Uvarint read variable uint64 value
@@ -66,6 +94,9 @@ func (r *Reader) Uint64() (uint64, error) {
 
 // FixedString read FixedString value
 func (r *Reader) FixedString(strlen int) ([]byte, error) {
+	if err := r.CheckLen(strlen, 1); err != nil {
+		return nil, err
+	}
 	buf := make([]byte, strlen)
 
 	_, err := io.ReadFull(r, buf)
@@ -90,6 +121,9 @@ func (r *Reader) ByteString() ([]byte, error) {
 	if strLen == 0 {
 		return []byte{}, nil
 	}
+	if err := r.CheckLen(int(strLen), 1); err != nil {
+		return nil, err
+	}
 	buf := make([]byte, strLen)
 
 	_, err = r.Read(buf)
@@ -107,6 +141,9 @@ func (r *Reader) ReadBytes(input []byte) ([]byte, error) {
 	}
 	if strLen == 0 {
 		return input, nil
+	}
+	if err := r.CheckLen(int(strLen), 1); err != nil {
+		return input, fmt.Errorf("read string: %w", err)
 	}
 	if cap(input) < int(strLen) {
 		input = make([]byte, strLen)

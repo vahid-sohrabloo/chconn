@@ -156,7 +156,7 @@ func (c *column) AppendErr() error {
 	return c.appendErr
 }
 
-func (c *column) readSparse() (int, error) {
+func (c *column) readSparse(num int) (int, error) {
 	const EndOfGranuleFlag uint64 = 1 << 62
 
 	c.sparseIndexes = c.sparseIndexes[:0]
@@ -173,6 +173,10 @@ func (c *column) readSparse() (int, error) {
 		groupSize &= ^EndOfGranuleFlag
 
 		c.itemsTotalSparse += groupSize + 1
+		// The groups cover the num rows, and one more past the last.
+		if c.itemsTotalSparse > uint64(num)+1 {
+			return 0, fmt.Errorf("sparse groups cover more than the %d rows", num)
+		}
 		if !endOfGranule {
 			nonDefaultItems++
 			c.sparseIndexes = append(c.sparseIndexes, c.itemsTotalSparse)

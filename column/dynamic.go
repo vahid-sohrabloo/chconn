@@ -163,6 +163,9 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 		if err != nil {
 			return fmt.Errorf("dynamic: read variant type len: %w", err)
 		}
+		if err := r.CheckLen(int(strLen), 1); err != nil {
+			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
+		}
 		if len(c.columnsType) <= int(i) {
 			c.columnsType = append(c.columnsType, make([]byte, strLen))
 		} else {

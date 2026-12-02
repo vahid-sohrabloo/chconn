@@ -363,6 +363,11 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 		}
 	}
 	c.indices.readInt(&c.keys)
+	for row, k := range c.keys {
+		if int(k) >= len(c.readDict) {
+			return fmt.Errorf("key %d of row %d is beyond the %d dictionary values", k, row, len(c.readDict))
+		}
+	}
 	return nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"strings"
 
@@ -295,10 +296,16 @@ func (c *ArrayBase) ReadRaw(num int) error {
 	if err != nil {
 		return fmt.Errorf("array: read offset column: %w", err)
 	}
+	if err := checkOffsets(c.offsetColumn.values); err != nil {
+		return fmt.Errorf("array: %w", err)
+	}
 	c.offset = uint64(c.TotalRows())
 	err = c.dataColumn.ReadRaw(c.TotalRows())
 	if err != nil {
 		return fmt.Errorf("array: read data column: %w", err)
+	}
+	if n := c.dataColumn.NumRow(); n != c.TotalRows() {
+		return fmt.Errorf("array: the offsets claim %d values, the data column has %d", c.TotalRows(), n)
 	}
 
 	if c.resetHook != nil {
@@ -439,4 +446,22 @@ func (c *ArrayBase) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 func (c *ArrayBase) writeBinaryDataTo(w *readerwriter.Writer) {
 	w.Uint8(uint8(helper.BinaryTypeIndexArray))
 	c.dataColumn.writeBinaryDataTo(w)
+}
+
+// checkOffsets returns an error when the offsets of an Array or Map go down. Row i holds the values
+// between offsets i-1 and i, and only the last offset bounds the data that is read, so an offset
+// above it would make a row read or allocate past the data. An offset above math.MaxInt claims
+// more values than any data holds.
+func checkOffsets(offsets []uint64) error {
+	var last uint64
+	for i, o := range offsets {
+		if o > math.MaxInt {
+			return fmt.Errorf("offset %d of row %d is above the largest int: %w", o, i, io.ErrUnexpectedEOF)
+		}
+		if o < last {
+			return fmt.Errorf("offset %d of row %d is below the offset before it (%d)", o, i, last)
+		}
+		last = o
+	}
+	return nil
 }

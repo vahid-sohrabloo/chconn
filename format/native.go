@@ -212,6 +212,9 @@ func (n *NativeReader) ReadBlockColumns(
 			if err := col.ReadRaw(int(numRows)); err != nil {
 				return 0, nil, fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
+			if got := col.NumRow(); got != int(numRows) {
+				return 0, nil, fmt.Errorf("native: column %q has %d rows, the block %d", string(name), got, numRows)
+			}
 		}
 
 		if keep == nil || keep(string(name), string(chType)) {
@@ -233,6 +236,8 @@ func midBlock(err error) error {
 
 // ReadBlockInto reads one block into pre-existing columns.
 // The column names and types from the stream must match the provided columns.
+// Returns io.EOF when no more data is available, and io.ErrUnexpectedEOF when
+// the data ends inside a block.
 func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo, columns ...column.ColumnCore) error {
 	if serverInfo == nil {
 		serverInfo = shared.EmptyServerInfo()
@@ -255,18 +260,21 @@ func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo,
 
 	numRows, err := reader.Uvarint()
 	if err != nil {
-		return fmt.Errorf("native: read num rows: %w", err)
+		return fmt.Errorf("native: read num rows: %w", midBlock(err))
+	}
+	if numRows > math.MaxInt {
+		return fmt.Errorf("native: implausible row count %d", numRows)
 	}
 
 	for i, col := range columns {
 		name, err := reader.ByteString()
 		if err != nil {
-			return fmt.Errorf("native: read column %d name: %w", i, err)
+			return fmt.Errorf("native: read column %d name: %w", i, midBlock(err))
 		}
 
 		chType, err := reader.ByteString()
 		if err != nil {
-			return fmt.Errorf("native: read column %d type: %w", i, err)
+			return fmt.Errorf("native: read column %d type: %w", i, midBlock(err))
 		}
 
 		if err := col.SetColumnHeader(column.ColumnHeader{
@@ -277,12 +285,15 @@ func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo,
 		}
 
 		if err := col.ReadHeader(reader, serverInfo); err != nil {
-			return fmt.Errorf("native: read header for column %q: %w", string(name), err)
+			return fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
 		}
 
 		if numRows > 0 {
 			if err := col.ReadRaw(int(numRows)); err != nil {
-				return fmt.Errorf("native: read data for column %q: %w", string(name), err)
+				return fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
+			}
+			if got := col.NumRow(); got != int(numRows) {
+				return fmt.Errorf("native: column %q has %d rows, the block %d", string(name), got, numRows)
 			}
 		}
 	}

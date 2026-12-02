@@ -354,6 +354,9 @@ func (c *DateNullable[T]) ReadRaw(num int) error {
 }
 
 func (c *DateNullable[T]) readBuffer() error {
+	if err := c.r.CheckLen(c.numRow, 1); err != nil {
+		return err
+	}
 	c.values = helper.ResetSlice(c.values, c.numRow, false)
 	_, err := c.r.Read(c.values)
 	if err != nil {

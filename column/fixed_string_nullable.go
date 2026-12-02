@@ -308,6 +308,9 @@ func (c *FixedStringNullable) SetWriteBufferSize(row int) {
 // ReadRaw reads raw data from the reader. It runs automatically.
 func (c *FixedStringNullable) ReadRaw(num int) error {
 	c.Reset()
+	if err := c.r.CheckLen(num, 1); err != nil {
+		return fmt.Errorf("read nullable data: %w", err)
+	}
 	c.values = helper.ResetSlice(c.values, num, false)
 	if _, err := c.r.Read(c.values); err != nil {
 		return fmt.Errorf("read nullable data: %w", err)

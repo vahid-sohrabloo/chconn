@@ -252,15 +252,14 @@ func (c *Base[T]) ReadRaw(num int) error {
 	c.numRow = num
 
 	if c.columnHeader.IsSparse {
-		totalRowsRead, err := c.readSparse()
+		totalRowsRead, err := c.readSparse(num)
 		if err != nil {
 			return fmt.Errorf("read sparse: %w", err)
 		}
 		c.numRow = totalRowsRead
 	}
-	err := c.readBuffer()
-	if err != nil {
-		err = fmt.Errorf("read data: %w", err)
+	if err := c.readBuffer(); err != nil {
+		return fmt.Errorf("read data: %w", err)
 	}
 	c.readBufferHook()
 
@@ -276,10 +275,13 @@ func (c *Base[T]) ReadRaw(num int) error {
 		c.numRow = int(c.itemsTotalSparse)
 		c.values = c.sparseData[:c.numRow]
 	}
-	return err
+	return nil
 }
 
 func (c *Base[T]) readBuffer() error {
+	if err := c.r.CheckLen(c.numRow, c.size); err != nil {
+		return err
+	}
 	// Reset the values slice to the correct length
 	c.values = helper.ResetSlice(c.values, c.numRow, true)
 	if c.numRow > 0 {
