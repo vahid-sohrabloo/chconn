@@ -258,9 +258,8 @@ func (c *Base[T]) ReadRaw(num int) error {
 		}
 		c.numRow = totalRowsRead
 	}
-	err := c.readBuffer()
-	if err != nil {
-		err = fmt.Errorf("read data: %w", err)
+	if err := c.readBuffer(); err != nil {
+		return fmt.Errorf("read data: %w", err)
 	}
 	c.readBufferHook()
 
@@ -276,7 +275,7 @@ func (c *Base[T]) ReadRaw(num int) error {
 		c.numRow = int(c.itemsTotalSparse)
 		c.values = c.sparseData[:c.numRow]
 	}
-	return err
+	return nil
 }
 
 func (c *Base[T]) readBuffer() error {
