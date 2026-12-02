@@ -409,6 +409,42 @@ func TestReadBlockColumnsMemberRowCount(t *testing.T) {
 	}
 }
 
+func TestReadBlockColumnsColumnRowCount(t *testing.T) {
+	// The LowCardinality column holds 0 keys for the 1 row of the block.
+	b := rawBlock(1, "LowCardinality(String)", u64(1), lcData([]string{"x"}, 0))
+	if err := readEveryRow(b); err == nil || strings.HasPrefix(err.Error(), "panic") {
+		t.Fatalf("want an error, got %v", err)
+	}
+	col, err := column.ColumnByType([]byte("LowCardinality(String)"), 0, false, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewNativeReader().ReadBlockInto(bytes.NewReader(b), nil, col); err == nil {
+		t.Fatal("ReadBlockInto: want an error")
+	}
+}
+
+func TestReadBlockIntoTruncatedBlock(t *testing.T) {
+	var buf bytes.Buffer
+	mixedBlock(t, NewNativeWriter(&buf), 0)
+	full := buf.Bytes()
+	cols, err := NewNativeReader().ReadBlock(bytes.NewReader(full), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cut := range []int{1, 3, len(full) / 2, len(full) - 1} {
+		err := NewNativeReader().ReadBlockInto(bytes.NewReader(full[:cut]), nil, cols...)
+		if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			t.Fatalf("cut at %d of %d: want io.ErrUnexpectedEOF, got %v", cut, len(full), err)
+		}
+	}
+	b := rawBlock(1<<63, "Float64")
+	err = NewNativeReader().ReadBlockInto(bytes.NewReader(b), nil, floatCol("c"))
+	if err == nil || !strings.Contains(err.Error(), "implausible row count") {
+		t.Fatalf("want an implausible row count, got %v", err)
+	}
+}
+
 func TestReadBlockColumnsLengthAboveMaxInt(t *testing.T) {
 	for name, b := range map[string][]byte{
 		"column name":   binary.AppendUvarint([]byte{1, 1}, 1<<63),
