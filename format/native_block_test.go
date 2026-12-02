@@ -469,6 +469,19 @@ func TestReadBlockColumnsHugeHeaderCount(t *testing.T) {
 	}
 }
 
+func TestReadBlockColumnsKeyBeyondDictionary(t *testing.T) {
+	for chType, data := range map[string][]byte{
+		"LowCardinality(String)": lcData([]string{"x"}, 1, 5),
+		// Key 0 is NULL, key 1 is "x".
+		"LowCardinality(Nullable(String))": lcData([]string{"", "x"}, 1, 2),
+	} {
+		err := readEveryRow(rawBlock(1, chType, u64(1), data))
+		if err == nil || strings.HasPrefix(err.Error(), "panic") {
+			t.Fatalf("%s: want an error, got %v", chType, err)
+		}
+	}
+}
+
 func TestReadBlockColumnsLengthAboveMaxInt(t *testing.T) {
 	for name, b := range map[string][]byte{
 		"column name":   binary.AppendUvarint([]byte{1, 1}, 1<<63),
