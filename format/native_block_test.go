@@ -399,6 +399,9 @@ func TestReadBlockColumnsMemberRowCount(t *testing.T) {
 		// The one row is of the LowCardinality variant, which holds 0 keys.
 		"variant member": rawBlock(1, "Variant(Float64, LowCardinality(String))",
 			u64(0), u64(1), []byte{1}, lcData([]string{"x"}, 0)),
+		// The typed path's LowCardinality column holds 0 keys for the 1 row.
+		"json typed path": rawBlock(1, "JSON(a LowCardinality(String))",
+			u64(0), []byte{0, 0}, u64(1), lcData([]string{"", "x"}, 0), u64(0)),
 		// Discriminator 7 names no variant.
 		"variant discriminator": rawBlock(1, "Variant(Float64, LowCardinality(String))",
 			u64(0), u64(1), []byte{7}),

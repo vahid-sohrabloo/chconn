@@ -310,11 +310,17 @@ func (c *JSON) ReadRaw(num int) error {
 			if err := col.ReadRaw(num); err != nil {
 				return fmt.Errorf("json: read typed data for path %q: %w", c.typedPaths[i], err)
 			}
+			if n := col.NumRow(); n != num {
+				return fmt.Errorf("json: typed path %q has %d rows, want %d", c.typedPaths[i], n, num)
+			}
 		}
 		// Then dynamic columns
 		for i, col := range c.dynamicColumns {
 			if err := col.ReadRaw(num); err != nil {
 				return fmt.Errorf("json: read dynamic data for path %q: %w", c.dynamicPaths[i], err)
+			}
+			if n := col.NumRow(); n != num {
+				return fmt.Errorf("json: dynamic path %q has %d rows, want %d", c.dynamicPaths[i], n, num)
 			}
 		}
 		// Read shared data
@@ -331,6 +337,9 @@ func (c *JSON) ReadRaw(num int) error {
 			// V2/V3: SharedData is a Map(String, String) column
 			if err := c.sharedData.ReadRaw(num); err != nil {
 				return fmt.Errorf("json: read shared data column: %w", err)
+			}
+			if n := c.sharedData.NumRow(); n != num {
+				return fmt.Errorf("json: shared data has %d rows, want %d", n, num)
 			}
 		}
 		return nil
