@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -46,6 +47,25 @@ func TestSparseReadValuesCutShort(t *testing.T) {
 	for _, chType := range []string{"UInt64", "String", "FixedString(2)"} {
 		if err := readSparseRows(chType, 3, data); err == nil || strings.HasPrefix(err.Error(), "panic") {
 			t.Fatalf("%s: want an error, got %v", chType, err)
+		}
+	}
+}
+
+func TestSparseReadMoreRowsThanTheBlock(t *testing.T) {
+	for _, defaults := range []uint64{1 << 26, 1 << 61} {
+		// All rows hold the default, and there are far more of them than the 3 rows read.
+		data := binary.AppendUvarint(nil, endOfGranule|defaults)
+		for _, chType := range []string{"UInt64", "String", "FixedString(2)"} {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			err := readSparseRows(chType, 3, data)
+			runtime.ReadMemStats(&after)
+			if err == nil || strings.HasPrefix(err.Error(), "panic") {
+				t.Fatalf("%s %d: want an error, got %v", chType, defaults, err)
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<20 {
+				t.Fatalf("%s %d: allocated %d bytes for a %d byte column", chType, defaults, alloc, len(data))
+			}
 		}
 	}
 }

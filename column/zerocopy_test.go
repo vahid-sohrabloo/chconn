@@ -3,6 +3,7 @@ package column
 import (
 	"encoding/binary"
 	"math"
+	"runtime"
 	"testing"
 	"unsafe"
 )
@@ -114,6 +115,20 @@ func TestStringReadFromBytes_BadVarint(t *testing.T) {
 	c := NewString()
 	if _, err := c.ReadFromBytes(1, []byte{}); err == nil {
 		t.Fatal("expected bad-varint error on empty buffer, got nil")
+	}
+}
+
+func TestStringReadFromBytes_HugeCount(t *testing.T) {
+	c := NewString()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := c.ReadFromBytes(1<<26, []byte{0})
+	runtime.ReadMemStats(&after)
+	if err == nil {
+		t.Fatal("expected error for more rows than bytes, got nil")
+	}
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<20 {
+		t.Fatalf("allocated %d bytes for 1 byte of data", alloc)
 	}
 }
 

@@ -252,7 +252,7 @@ func (c *Base[T]) ReadRaw(num int) error {
 	c.numRow = num
 
 	if c.columnHeader.IsSparse {
-		totalRowsRead, err := c.readSparse()
+		totalRowsRead, err := c.readSparse(num)
 		if err != nil {
 			return fmt.Errorf("read sparse: %w", err)
 		}

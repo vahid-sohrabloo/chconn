@@ -445,6 +445,30 @@ func TestReadBlockIntoTruncatedBlock(t *testing.T) {
 	}
 }
 
+func TestReadBlockColumnsHugeHeaderCount(t *testing.T) {
+	for _, count := range []uint64{1 << 26, 1 << 62} {
+		for name, b := range map[string][]byte{
+			// Serialization version 2, then the count of dynamic paths.
+			"json dynamic paths": rawBlock(1, "JSON", u64(2), binary.AppendUvarint(nil, count)),
+			// Serialization version 0, no dynamic paths, then 8 bytes of shared data per row.
+			"json v1 shared data": rawBlock(count, "JSON", u64(0), []byte{0, 0}),
+			// Serialization version 1, no max types, one type, then the length of its name.
+			"dynamic type name": rawBlock(1, "Dynamic", u64(1), []byte{0, 1}, binary.AppendUvarint(nil, count)),
+		} {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			err := readEveryRow(b)
+			runtime.ReadMemStats(&after)
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("%s %d: want io.ErrUnexpectedEOF, got %v", name, count, err)
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<20 {
+				t.Fatalf("%s %d: allocated %d bytes for a %d byte block", name, count, alloc, len(b))
+			}
+		}
+	}
+}
+
 func TestReadBlockColumnsLengthAboveMaxInt(t *testing.T) {
 	for name, b := range map[string][]byte{
 		"column name":   binary.AppendUvarint([]byte{1, 1}, 1<<63),

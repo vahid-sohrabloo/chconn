@@ -245,14 +245,15 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 	c.sharedData = nil
 	c.dynamicColumns = c.dynamicColumns[:0]
 
-	// Read dynamic path names
-	dynPathNames := make([]string, totalDynamicPaths)
+	// Read dynamic path names. They are appended, not allocated up front, so a
+	// corrupt count allocates no more than the paths read.
+	var dynPathNames []string
 	for i := range totalDynamicPaths {
 		pathBytes, err := r.ReadBytes(nil)
 		if err != nil {
 			return fmt.Errorf("json: read dynamic path %d: %w", i, err)
 		}
-		dynPathNames[i] = string(pathBytes)
+		dynPathNames = append(dynPathNames, string(pathBytes))
 	}
 
 	// Read typed column headers (state prefix)
@@ -319,6 +320,9 @@ func (c *JSON) ReadRaw(num int) error {
 		// Read shared data
 		if c.serializationVersion == jsonObjectV1SerializationVersion && num > 0 {
 			// V1: SharedData is raw UInt64 per row
+			if err := c.r.CheckLen(num, 8); err != nil {
+				return fmt.Errorf("json: read shared data: %w", err)
+			}
 			sharedDataSize := 8 * num
 			if _, err := c.r.Read(make([]byte, sharedDataSize)); err != nil {
 				return fmt.Errorf("json: read shared data (%d bytes): %w", sharedDataSize, err)
