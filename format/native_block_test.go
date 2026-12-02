@@ -519,3 +519,31 @@ func TestReadBlockColumnsReaderWithLen(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReadBlockColumnsMalformedType(t *testing.T) {
+	for _, chType := range []string{
+		"Variant(,00000000000000", "Variant()", "Tuple(Strin,,0000000)", "Tuple(String,",
+		"Tuple(`a", "Tuple(``)", "SimpleAggregateFunction(sum)", "SimpleAggregateFunction(sum,)",
+	} {
+		t.Run(chType, func(t *testing.T) {
+			if err := readEveryRow(rawBlock(1, chType)); err == nil || strings.HasPrefix(err.Error(), "panic") {
+				t.Fatalf("want an error, got %v", err)
+			}
+			col, err := column.ColumnByType([]byte("Tuple(String, UInt64)"), 0, false, false, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = func() (err error) {
+				defer func() {
+					if p := recover(); p != nil {
+						err = fmt.Errorf("panic: %v", p)
+					}
+				}()
+				return NewNativeReader().ReadBlockInto(bytes.NewReader(rawBlock(1, chType)), nil, col)
+			}()
+			if err == nil || strings.HasPrefix(err.Error(), "panic") {
+				t.Fatalf("ReadBlockInto: want an error, got %v", err)
+			}
+		})
+	}
+}

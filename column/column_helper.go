@@ -226,6 +226,11 @@ func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore,
 //
 //nolint:funlen,gocyclo
 func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZone string) (ColumnCore, error) {
+	// The cases below take the parameters of a type as what is between its
+	// first '(' and its last byte.
+	if bytes.IndexByte(chType, '(') >= 0 && chType[len(chType)-1] != ')' {
+		return nil, fmt.Errorf("invalid type: %s", chType)
+	}
 	switch {
 	case string(chType) == "Bool":
 		c := elemOfBase(New[bool](), arrayLevel, nullable, lc)
@@ -443,7 +448,11 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		c.SetType(chType)
 		return c, nil
 	case bytes.HasPrefix(chType, []byte("SimpleAggregateFunction(")):
-		c, err := ColumnByType(helper.FilterSimpleAggregate(chType), arrayLevel, nullable, lc, serverTimeZone)
+		nested := helper.FilterSimpleAggregate(chType)
+		if nested == nil {
+			return nil, fmt.Errorf("simple aggregate function without a type: %s", chType)
+		}
+		c, err := ColumnByType(nested, arrayLevel, nullable, lc, serverTimeZone)
 		if err != nil {
 			return nil, fmt.Errorf("simple aggregate function invalid type: %w", err)
 		}
@@ -501,6 +510,9 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		columnsVariant, err := helper.TypesInParentheses(chType[helper.LenVariantStr : len(chType)-1])
 		if err != nil {
 			return nil, fmt.Errorf("variant invalid types: %w", err)
+		}
+		if len(columnsVariant) == 0 {
+			return nil, fmt.Errorf("variant without types: %s", chType)
 		}
 		columns := make([]ColumnCore, len(columnsVariant))
 		for i, c := range columnsVariant {
