@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"runtime"
 	"slices"
@@ -329,5 +330,67 @@ func TestReadBlockColumnsOffsetsBeyondLowCardinality(t *testing.T) {
 	_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
 	if err == nil {
 		t.Fatal("want an error for an offset beyond the LowCardinality keys")
+	}
+}
+
+// rawBlock returns a block of one column of type chType with numRows rows,
+// whose header and data are the given bytes, as is.
+func rawBlock(numRows uint64, chType string, data ...[]byte) []byte {
+	b := binary.AppendUvarint(binary.AppendUvarint(nil, 1), numRows)
+	b = append(binary.AppendUvarint(b, 1), 'c')
+	b = append(binary.AppendUvarint(b, uint64(len(chType))), chType...)
+	for _, d := range data {
+		b = append(b, d...)
+	}
+	return b
+}
+
+func u64(v uint64) []byte {
+	return binary.LittleEndian.AppendUint64(nil, v)
+}
+
+// readEveryRow reads one block from b and every row of every column it
+// returns, and turns a panic into an error.
+func readEveryRow(b []byte) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v", p)
+		}
+	}()
+	numRows, cols, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
+	if err != nil {
+		return err
+	}
+	for _, c := range cols {
+		for row := range numRows {
+			c.RowAny(row)
+		}
+	}
+	return nil
+}
+
+func TestReadBlockColumnsLengthAboveMaxInt(t *testing.T) {
+	for name, b := range map[string][]byte{
+		"column name":   binary.AppendUvarint([]byte{1, 1}, 1<<63),
+		"string":        rawBlock(1, "String", binary.AppendUvarint(nil, 1<<63)),
+		"lc dictionary": rawBlock(1, "LowCardinality(String)", u64(1), u64(1<<9), u64(1<<63)),
+	} {
+		if err := readEveryRow(b); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", name, err)
+		}
+	}
+}
+
+// bufferedLen reads from Reader but its Len is the bytes buffered so far, not
+// the bytes left in the input.
+type bufferedLen struct{ io.Reader }
+
+func (bufferedLen) Len() int { return 0 }
+
+func TestReadBlockColumnsReaderWithLen(t *testing.T) {
+	var buf bytes.Buffer
+	mixedBlock(t, NewNativeWriter(&buf), 0)
+	if _, _, err := NewNativeReader().ReadBlockColumns(bufferedLen{&buf}, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 }

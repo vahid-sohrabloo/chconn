@@ -1,6 +1,7 @@
 package readerwriter
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -36,17 +37,26 @@ func (r *Reader) SetCompress(c bool) {
 
 // CheckLen returns an error wrapping io.ErrUnexpectedEOF when n items of size
 // bytes do not fit in the bytes left in the input, so a corrupt count fails
-// before it is allocated. Only an uncompressed input with a Len() int method,
-// such as *bytes.Reader or *bytes.Buffer, is checked; others allow any n >= 0.
+// before it is allocated. A negative n, such as a count above math.MaxInt
+// converted to int, never fits. Only an uncompressed *bytes.Reader or
+// *bytes.Buffer input is checked against its bytes left; others allow any n >= 0.
 func (r *Reader) CheckLen(n, size int) error {
 	if n < 0 {
-		return fmt.Errorf("invalid length %d", n)
+		return fmt.Errorf("invalid length %d: %w", n, io.ErrUnexpectedEOF)
 	}
-	in, ok := r.input.(interface{ Len() int })
-	if !ok || n == 0 || size <= 0 {
+	if n == 0 || size <= 0 {
 		return nil
 	}
-	if left := in.Len(); n > left/size {
+	var left int
+	switch in := r.input.(type) {
+	case *bytes.Reader:
+		left = in.Len()
+	case *bytes.Buffer:
+		left = in.Len()
+	default:
+		return nil
+	}
+	if n > left/size {
 		return fmt.Errorf("%d items of %d bytes exceed the %d bytes left: %w", n, size, left, io.ErrUnexpectedEOF)
 	}
 	return nil
