@@ -305,7 +305,7 @@ func (c *ArrayBase) ReadRaw(num int) error {
 		return fmt.Errorf("array: read data column: %w", err)
 	}
 	if n := c.dataColumn.NumRow(); n != c.TotalRows() {
-		return fmt.Errorf("array: the offsets claim %d values, the data column has %d", c.TotalRows(), n)
+		return fmt.Errorf("array: the offsets claim %d values, the data column has %d: %w", c.TotalRows(), n, io.ErrUnexpectedEOF)
 	}
 
 	if c.resetHook != nil {
@@ -459,7 +459,7 @@ func checkOffsets(offsets []uint64) error {
 			return fmt.Errorf("offset %d of row %d is above the largest int: %w", o, i, io.ErrUnexpectedEOF)
 		}
 		if o < last {
-			return fmt.Errorf("offset %d of row %d is below the offset before it (%d)", o, i, last)
+			return fmt.Errorf("offset %d of row %d is below the offset before it (%d): %w", o, i, last, io.ErrUnexpectedEOF)
 		}
 		last = o
 	}

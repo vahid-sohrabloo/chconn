@@ -313,7 +313,7 @@ func TestReadBlockColumnsOffsetsGoDown(t *testing.T) {
 		return d
 	})
 	_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "is below the offset before it") {
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "is below the offset before it") {
 		t.Fatalf("want an error for offsets that go down, got %v", err)
 	}
 }
@@ -329,8 +329,8 @@ func TestReadBlockColumnsOffsetsBeyondLowCardinality(t *testing.T) {
 		return d
 	})
 	_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
-	if err == nil {
-		t.Fatal("want an error for an offset beyond the LowCardinality keys")
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("want io.ErrUnexpectedEOF for an offset beyond the LowCardinality keys, got %v", err)
 	}
 }
 
@@ -406,8 +406,8 @@ func TestReadBlockColumnsMemberRowCount(t *testing.T) {
 		"variant discriminator": rawBlock(1, "Variant(Float64, LowCardinality(String))",
 			u64(0), u64(1), []byte{7}),
 	} {
-		if err := readEveryRow(b); err == nil || strings.HasPrefix(err.Error(), "panic") {
-			t.Fatalf("%s: want an error, got %v", name, err)
+		if err := readEveryRow(b); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", name, err)
 		}
 	}
 }
@@ -415,15 +415,15 @@ func TestReadBlockColumnsMemberRowCount(t *testing.T) {
 func TestReadBlockColumnsColumnRowCount(t *testing.T) {
 	// The LowCardinality column holds 0 keys for the 1 row of the block.
 	b := rawBlock(1, "LowCardinality(String)", u64(1), lcData([]string{"x"}, 0))
-	if err := readEveryRow(b); err == nil || strings.HasPrefix(err.Error(), "panic") {
-		t.Fatalf("want an error, got %v", err)
+	if err := readEveryRow(b); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("want io.ErrUnexpectedEOF, got %v", err)
 	}
 	col, err := column.ColumnByType([]byte("LowCardinality(String)"), 0, false, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewNativeReader().ReadBlockInto(bytes.NewReader(b), nil, col); err == nil {
-		t.Fatal("ReadBlockInto: want an error")
+	if err := NewNativeReader().ReadBlockInto(bytes.NewReader(b), nil, col); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("ReadBlockInto: want io.ErrUnexpectedEOF, got %v", err)
 	}
 }
 
@@ -479,8 +479,8 @@ func TestReadBlockColumnsKeyBeyondDictionary(t *testing.T) {
 		"LowCardinality(Nullable(String))": lcData([]string{"", "x"}, 1, 2),
 	} {
 		err := readEveryRow(rawBlock(1, chType, u64(1), data))
-		if err == nil || strings.HasPrefix(err.Error(), "panic") {
-			t.Fatalf("%s: want an error, got %v", chType, err)
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", chType, err)
 		}
 	}
 }

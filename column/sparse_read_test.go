@@ -3,9 +3,10 @@ package column
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
@@ -45,8 +46,8 @@ func TestSparseReadValuesCutShort(t *testing.T) {
 	// Row 0 holds a value, rows 1 and 2 the default; the value is missing.
 	data := binary.AppendUvarint(binary.AppendUvarint(nil, 0), endOfGranule|2)
 	for _, chType := range []string{"UInt64", "String", "FixedString(2)"} {
-		if err := readSparseRows(chType, 3, data); err == nil || strings.HasPrefix(err.Error(), "panic") {
-			t.Fatalf("%s: want an error, got %v", chType, err)
+		if err := readSparseRows(chType, 3, data); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("%s: want io.ErrUnexpectedEOF, got %v", chType, err)
 		}
 	}
 }
@@ -60,8 +61,8 @@ func TestSparseReadMoreRowsThanTheBlock(t *testing.T) {
 			runtime.ReadMemStats(&before)
 			err := readSparseRows(chType, 3, data)
 			runtime.ReadMemStats(&after)
-			if err == nil || strings.HasPrefix(err.Error(), "panic") {
-				t.Fatalf("%s %d: want an error, got %v", chType, defaults, err)
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("%s %d: want io.ErrUnexpectedEOF, got %v", chType, defaults, err)
 			}
 			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<20 {
 				t.Fatalf("%s %d: allocated %d bytes for a %d byte column", chType, defaults, alloc, len(data))

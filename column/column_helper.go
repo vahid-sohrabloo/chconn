@@ -175,7 +175,7 @@ func (c *column) readSparse(num int) (int, error) {
 		c.itemsTotalSparse += groupSize + 1
 		// The groups cover the num rows, and one more past the last.
 		if c.itemsTotalSparse > uint64(num)+1 {
-			return 0, fmt.Errorf("sparse groups cover more than the %d rows", num)
+			return 0, fmt.Errorf("sparse groups cover more than the %d rows: %w", num, io.ErrUnexpectedEOF)
 		}
 		if !endOfGranule {
 			nonDefaultItems++

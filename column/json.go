@@ -311,7 +311,7 @@ func (c *JSON) ReadRaw(num int) error {
 				return fmt.Errorf("json: read typed data for path %q: %w", c.typedPaths[i], err)
 			}
 			if n := col.NumRow(); n != num {
-				return fmt.Errorf("json: typed path %q has %d rows, want %d", c.typedPaths[i], n, num)
+				return fmt.Errorf("json: typed path %q has %d rows, want %d: %w", c.typedPaths[i], n, num, io.ErrUnexpectedEOF)
 			}
 		}
 		// Then dynamic columns
@@ -320,7 +320,7 @@ func (c *JSON) ReadRaw(num int) error {
 				return fmt.Errorf("json: read dynamic data for path %q: %w", c.dynamicPaths[i], err)
 			}
 			if n := col.NumRow(); n != num {
-				return fmt.Errorf("json: dynamic path %q has %d rows, want %d", c.dynamicPaths[i], n, num)
+				return fmt.Errorf("json: dynamic path %q has %d rows, want %d: %w", c.dynamicPaths[i], n, num, io.ErrUnexpectedEOF)
 			}
 		}
 		// Read shared data
@@ -339,7 +339,7 @@ func (c *JSON) ReadRaw(num int) error {
 				return fmt.Errorf("json: read shared data column: %w", err)
 			}
 			if n := c.sharedData.NumRow(); n != num {
-				return fmt.Errorf("json: shared data has %d rows, want %d", n, num)
+				return fmt.Errorf("json: shared data has %d rows, want %d: %w", n, num, io.ErrUnexpectedEOF)
 			}
 		}
 		return nil

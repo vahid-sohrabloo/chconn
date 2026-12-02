@@ -136,7 +136,8 @@ func NewNativeReader() *NativeReader {
 
 // ReadBlock reads one Native block from r, returning populated columns.
 // Returns io.EOF when no more data is available, and io.ErrUnexpectedEOF when
-// the data ends inside a block.
+// the data ends inside a block or does not hold what its counts and offsets
+// claim, as in a corrupt block.
 func (n *NativeReader) ReadBlock(r io.Reader, serverInfo *shared.ServerInfo) ([]column.ColumnCore, error) {
 	_, columns, err := n.ReadBlockColumns(r, serverInfo, nil)
 	return columns, err
@@ -147,7 +148,8 @@ func (n *NativeReader) ReadBlock(r io.Reader, serverInfo *shared.ServerInfo) ([]
 // every column. Native does not store column lengths, so a refused column is
 // still decoded, then dropped: only one refused column is held at a time.
 // Returns io.EOF when no more data is available, and io.ErrUnexpectedEOF when
-// the data ends inside a block.
+// the data ends inside a block or does not hold what its counts and offsets
+// claim, as in a corrupt block.
 func (n *NativeReader) ReadBlockColumns(
 	r io.Reader,
 	serverInfo *shared.ServerInfo,
@@ -213,7 +215,7 @@ func (n *NativeReader) ReadBlockColumns(
 				return 0, nil, fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
 			if got := col.NumRow(); got != int(numRows) {
-				return 0, nil, fmt.Errorf("native: column %q has %d rows, the block %d", string(name), got, numRows)
+				return 0, nil, fmt.Errorf("native: column %q has %d rows, the block %d: %w", string(name), got, numRows, io.ErrUnexpectedEOF)
 			}
 		}
 
@@ -237,7 +239,8 @@ func midBlock(err error) error {
 // ReadBlockInto reads one block into pre-existing columns.
 // The column names and types from the stream must match the provided columns.
 // Returns io.EOF when no more data is available, and io.ErrUnexpectedEOF when
-// the data ends inside a block.
+// the data ends inside a block or does not hold what its counts and offsets
+// claim, as in a corrupt block.
 func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo, columns ...column.ColumnCore) error {
 	if serverInfo == nil {
 		serverInfo = shared.EmptyServerInfo()
@@ -293,7 +296,7 @@ func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo,
 				return fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
 			if got := col.NumRow(); got != int(numRows) {
-				return fmt.Errorf("native: column %q has %d rows, the block %d", string(name), got, numRows)
+				return fmt.Errorf("native: column %q has %d rows, the block %d: %w", string(name), got, numRows, io.ErrUnexpectedEOF)
 			}
 		}
 	}
