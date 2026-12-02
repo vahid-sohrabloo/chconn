@@ -215,7 +215,7 @@ func (n *NativeReader) ReadBlockColumns(
 				return 0, nil, fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
 			if got := col.NumRow(); got != int(numRows) {
-				return 0, nil, fmt.Errorf("native: column %q has %d rows, the block %d: %w", string(name), got, numRows, io.ErrUnexpectedEOF)
+				return 0, nil, fmt.Errorf("native: column %q has %d rows, want %d: %w", string(name), got, numRows, io.ErrUnexpectedEOF)
 			}
 		}
 
@@ -296,7 +296,7 @@ func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo,
 				return fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
 			if got := col.NumRow(); got != int(numRows) {
-				return fmt.Errorf("native: column %q has %d rows, the block %d: %w", string(name), got, numRows, io.ErrUnexpectedEOF)
+				return fmt.Errorf("native: column %q has %d rows, want %d: %w", string(name), got, numRows, io.ErrUnexpectedEOF)
 			}
 		}
 	}

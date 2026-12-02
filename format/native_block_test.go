@@ -415,14 +415,15 @@ func TestReadBlockColumnsMemberRowCount(t *testing.T) {
 func TestReadBlockColumnsColumnRowCount(t *testing.T) {
 	// The LowCardinality column holds 0 keys for the 1 row of the block.
 	b := rawBlock(1, "LowCardinality(String)", u64(1), lcData([]string{"x"}, 0))
-	if err := readEveryRow(b); !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("want io.ErrUnexpectedEOF, got %v", err)
+	if err := readEveryRow(b); !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "has 0 rows, want 1") {
+		t.Fatalf("want io.ErrUnexpectedEOF for 0 rows, want 1, got %v", err)
 	}
 	col, err := column.ColumnByType([]byte("LowCardinality(String)"), 0, false, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewNativeReader().ReadBlockInto(bytes.NewReader(b), nil, col); !errors.Is(err, io.ErrUnexpectedEOF) {
+	err = NewNativeReader().ReadBlockInto(bytes.NewReader(b), nil, col)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "has 0 rows, want 1") {
 		t.Fatalf("ReadBlockInto: want io.ErrUnexpectedEOF, got %v", err)
 	}
 }
