@@ -79,7 +79,7 @@ func (c *Tuple) ReadRaw(num int) error {
 			return fmt.Errorf("tuple: read column index %d: %w", i, err)
 		}
 		if n := col.NumRow(); n != num {
-			return fmt.Errorf("tuple: column index %d has %d rows, want %d", i, n, num)
+			return fmt.Errorf("tuple: column index %d has %d rows, want %d: %w", i, n, num, io.ErrUnexpectedEOF)
 		}
 	}
 	return nil

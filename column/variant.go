@@ -96,7 +96,7 @@ func (c *Variant) ReadRaw(num int) error {
 	first := min(len(c.columns), 255)
 	for d, n := range c.discriminatorCounts[first:255] {
 		if n > 0 {
-			return fmt.Errorf("Variant: discriminator %d names none of the %d columns", first+d, len(c.columns))
+			return fmt.Errorf("Variant: discriminator %d names none of the %d columns: %w", first+d, len(c.columns), io.ErrUnexpectedEOF)
 		}
 	}
 	for i, col := range c.columns {
@@ -105,7 +105,7 @@ func (c *Variant) ReadRaw(num int) error {
 			return fmt.Errorf("Variant: read column index %d: %w", i, err)
 		}
 		if n := col.NumRow(); n != c.discriminatorCounts[i] {
-			return fmt.Errorf("Variant: column index %d has %d rows, want %d", i, n, c.discriminatorCounts[i])
+			return fmt.Errorf("Variant: column index %d has %d rows, want %d: %w", i, n, c.discriminatorCounts[i], io.ErrUnexpectedEOF)
 		}
 	}
 	return nil

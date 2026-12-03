@@ -313,6 +313,9 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 		return fmt.Errorf("error reading serialization type: %w", err)
 	}
 	intType := int(serializationType & 0xf)
+	if intType > 2 {
+		return fmt.Errorf("unsupported key type %d", intType)
+	}
 
 	dictionarySize, err := c.r.Uint64()
 	if err != nil {
@@ -365,7 +368,7 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 	c.indices.readInt(&c.keys)
 	for row, k := range c.keys {
 		if int(k) >= len(c.readDict) {
-			return fmt.Errorf("key %d of row %d is beyond the %d dictionary values", k, row, len(c.readDict))
+			return fmt.Errorf("key %d of row %d is beyond the %d dictionary values: %w", k, row, len(c.readDict), io.ErrUnexpectedEOF)
 		}
 	}
 	return nil

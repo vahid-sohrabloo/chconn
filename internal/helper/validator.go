@@ -178,6 +178,9 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 		}
 		if char == ',' {
 			if openFunc == 0 {
+				if cur > i {
+					return nil, fmt.Errorf("missing type between commas in %s", b)
+				}
 				colData, err := SplitNameType(b[cur:i])
 				if err != nil {
 					return nil, err
@@ -197,6 +200,9 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 			continue
 		}
 	}
+	if cur > len(b) {
+		return nil, fmt.Errorf("missing type after the last comma in %s", b)
+	}
 	colData, err := SplitNameType(b[cur:])
 	if err != nil {
 		return nil, err
@@ -205,11 +211,17 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 }
 
 func SplitNameType(b []byte) (ColumnData, error) {
+	if len(b) == 0 {
+		return ColumnData{}, fmt.Errorf("empty type")
+	}
 	// for example: `date f` Array(String)
 	if b[0] == '`' {
 		b = b[1:]
 		for i, char := range b {
-			if char == '`' && b[i-1] != '\\' {
+			if char == '`' && (i == 0 || b[i-1] != '\\') {
+				if i+2 > len(b) {
+					return ColumnData{}, fmt.Errorf("missing type after %s", b)
+				}
 				return ColumnData{
 					Name:   b[:i],
 					ChType: b[i+2:],
@@ -241,8 +253,12 @@ func FilterSimpleAggregate(chType []byte) []byte {
 	chType = chType[SimpleAggregateStrLen:]
 	for i, v := range chType {
 		if v == ',' {
+			if i+2 > len(chType)-1 {
+				return nil
+			}
 			return chType[i+2 : len(chType)-1]
 		}
 	}
-	panic("Cannot found nested type of " + string(chType))
+	// No nested type: a malformed type, as from a corrupt block.
+	return nil
 }

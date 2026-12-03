@@ -1542,9 +1542,8 @@ func TestInvalidDate(t *testing.T) {
 
 func TestInvalidSimpleAggregateFunction(t *testing.T) {
 	m := column.New[int32]()
-	assert.Panics(t, func() {
-		m.SetColumnHeader(column.ColumnHeader{
-			ChType: []byte("SimpleAggregateFunction(sum))"),
-		})
+	err := m.SetColumnHeader(column.ColumnHeader{
+		ChType: []byte("SimpleAggregateFunction(sum))"),
 	})
+	assert.Error(t, err)
 }
