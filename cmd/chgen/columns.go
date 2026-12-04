@@ -247,6 +247,13 @@ type mapped struct {
 func (r *resolver) mapField(field *ast.Field, tags fieldTags) (mapped, error) {
 	goType := typeString(field.Type)
 	t := r.pkg.TypesInfo.TypeOf(field.Type)
+	if !resolved(t) {
+		err := fmt.Errorf("type %s does not resolve", goType)
+		if len(r.typeErrs) > 0 {
+			err = fmt.Errorf("%w: %v", err, r.typeErrs[0])
+		}
+		return mapped{}, err
+	}
 	var (
 		m   mapped
 		err error
@@ -260,6 +267,27 @@ func (r *resolver) mapField(field *ast.Field, tags fieldTags) (mapped, error) {
 		err = fmt.Errorf("%w (the package has type errors: %v)", err, r.typeErrs[0])
 	}
 	return m, err
+}
+
+// resolved reports whether t and the types it is built from type-checked.
+// The package may have type errors, and an invalid type is assignable to
+// another invalid type, so a chconv func could otherwise accept it.
+func resolved(t types.Type) bool {
+	switch u := types.Unalias(t).(type) {
+	case nil:
+		return false
+	case *types.Basic:
+		return u.Kind() != types.Invalid
+	case *types.Pointer:
+		return resolved(u.Elem())
+	case *types.Slice:
+		return resolved(u.Elem())
+	case *types.Array:
+		return resolved(u.Elem())
+	case *types.Map:
+		return resolved(u.Key()) && resolved(u.Elem())
+	}
+	return true
 }
 
 const chconnTypesPath = "github.com/vahid-sohrabloo/chconn/v3/types"
@@ -569,8 +597,8 @@ func columnsName(doc *ast.CommentGroup) (string, error) {
 			continue
 		}
 		name := strings.TrimSpace(rest)
-		if !token.IsIdentifier(name) {
-			return "", fmt.Errorf("chgen:name %q is not a Go identifier", name)
+		if !token.IsIdentifier(name) || name == "_" || name == "init" {
+			return "", fmt.Errorf("chgen:name %q cannot name a type", name)
 		}
 		return name, nil
 	}

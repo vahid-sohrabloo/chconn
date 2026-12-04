@@ -94,7 +94,10 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		{"arrlen_bad.go", `ArrLenBad.V: charrlen "0" is not a positive integer`},
 		{"arrlen_empty.go", "ArrLenEmpty.V: charrlen needs an Array column, not *column.String"},
 		{"arrlen_empty_array.go", `ArrLenEmptyArray.V: charrlen "" is not a positive integer`},
-		{"name_invalid.go", `NameInvalid: chgen:name "1Cols" is not a Go identifier`},
+		{"name_invalid.go", `NameInvalid: chgen:name "1Cols" cannot name a type`},
+		{"name_blank.go", `NameBlank: chgen:name "_" cannot name a type`},
+		{"name_init.go", `NameInit: chgen:name "init" cannot name a type`},
+		{"unresolved_conv.go", "UnresolvedConv.V: type Missing does not resolve: "},
 		{"name_self.go", "NameSelf: chgen:name cannot be the row struct's own name"},
 		{"name_dup.go", "NameDupB: columns struct SharedColumns is already generated for NameDupA"},
 	}
