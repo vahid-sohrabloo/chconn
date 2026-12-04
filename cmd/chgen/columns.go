@@ -678,20 +678,12 @@ func (r *resolver) buildStruct(name, colsName string, st *ast.StructType) (*Stru
 	return s, nil
 }
 
-// generateColumns parses inputFile, finds tagged structs, and writes generated code to outFile.
-func generateColumns(inputFile, outFile string, withIter bool, templateFiles ...string) error {
-	absInput, err := filepath.Abs(inputFile)
-	if err != nil {
-		return fmt.Errorf("resolving input path: %w", err)
-	}
-
-	absOut, err := filepath.Abs(outFile)
-	if err != nil {
-		return fmt.Errorf("resolving output path: %w", err)
-	}
+// loadPackage loads the package of absInput without absOut, the previous
+// output, and returns the type errors it tolerates.
+func loadPackage(absInput, absOut string) (*packages.Package, *ast.File, []packages.Error, error) {
 	clause, err := parser.ParseFile(token.NewFileSet(), absInput, nil, parser.PackageClauseOnly)
 	if err != nil {
-		return fmt.Errorf("parsing input: %w", err)
+		return nil, nil, nil, fmt.Errorf("parsing input: %w", err)
 	}
 
 	cfg := &packages.Config{
@@ -705,10 +697,10 @@ func generateColumns(inputFile, outFile string, withIter bool, templateFiles ...
 
 	pkgs, err := packages.Load(cfg, ".")
 	if err != nil {
-		return fmt.Errorf("loading package: %w", err)
+		return nil, nil, nil, fmt.Errorf("loading package: %w", err)
 	}
 	if len(pkgs) == 0 {
-		return errors.New("no packages found")
+		return nil, nil, nil, errors.New("no packages found")
 	}
 
 	pkg := pkgs[0]
@@ -725,31 +717,27 @@ func generateColumns(inputFile, outFile string, withIter bool, templateFiles ...
 		case packages.ListError:
 			listErr = true
 		default:
-			return fmt.Errorf("package errors: %v", pkg.Errors)
+			return nil, nil, nil, fmt.Errorf("package errors: %v", pkg.Errors)
 		}
 	}
 	if listErr && len(typeErrs) == 0 {
-		return fmt.Errorf("package errors: %v", pkg.Errors)
+		return nil, nil, nil, fmt.Errorf("package errors: %v", pkg.Errors)
 	}
 
-	// Find the syntax file matching absInput
-	var targetFile *ast.File
 	for _, f := range pkg.Syntax {
-		pos := cfg.Fset.Position(f.Pos())
-		if filepath.Clean(pos.Filename) == filepath.Clean(absInput) {
-			targetFile = f
-			break
+		if filepath.Clean(cfg.Fset.Position(f.Pos()).Filename) == filepath.Clean(absInput) {
+			return pkg, f, typeErrs, nil
 		}
 	}
-	if targetFile == nil {
-		return fmt.Errorf("could not find syntax file for %s", absInput)
-	}
+	return nil, nil, nil, fmt.Errorf("could not find syntax file for %s", absInput)
+}
 
-	r := newResolver(pkg, typeErrs)
-	methods := handWrittenMethods(pkg)
+// collectStructs returns the columns model of every tagged struct in file.
+func collectStructs(r *resolver, file *ast.File) ([]*Struct, error) {
+	methods := handWrittenMethods(r.pkg)
 	usedBy := make(map[string]string)
-	file := &File{Package: pkg.Name, WithIter: withIter}
-	for _, decl := range targetFile.Decls {
+	var out []*Struct
+	for _, decl := range file.Decls {
 		gd, ok := decl.(*ast.GenDecl)
 		if !ok {
 			continue
@@ -769,27 +757,49 @@ func generateColumns(inputFile, outFile string, withIter bool, templateFiles ...
 			}
 			colsName, err := columnsName(doc)
 			if err != nil {
-				return fmt.Errorf("%s: %w", ts.Name.Name, err)
+				return nil, fmt.Errorf("%s: %w", ts.Name.Name, err)
 			}
 			s, err := r.buildStruct(ts.Name.Name, colsName, st)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if s == nil {
 				continue
 			}
 			if prev, ok := usedBy[s.ColsName]; ok {
-				return fmt.Errorf("%s: columns struct %s is already generated for %s", s.Name, s.ColsName, prev)
+				return nil, fmt.Errorf("%s: columns struct %s is already generated for %s", s.Name, s.ColsName, prev)
 			}
 			usedBy[s.ColsName] = s.Name
 			s.handWritten = methods[s.ColsName]
-			file.Structs = append(file.Structs, s)
+			out = append(out, s)
 		}
 	}
+	return out, nil
+}
 
-	if len(file.Structs) == 0 {
+// generateColumns parses inputFile, finds tagged structs, and writes generated code to outFile.
+func generateColumns(inputFile, outFile string, withIter bool, templateFiles ...string) error {
+	absInput, err := filepath.Abs(inputFile)
+	if err != nil {
+		return fmt.Errorf("resolving input path: %w", err)
+	}
+	absOut, err := filepath.Abs(outFile)
+	if err != nil {
+		return fmt.Errorf("resolving output path: %w", err)
+	}
+
+	pkg, targetFile, typeErrs, err := loadPackage(absInput, absOut)
+	if err != nil {
+		return err
+	}
+	structs, err := collectStructs(newResolver(pkg, typeErrs), targetFile)
+	if err != nil {
+		return err
+	}
+	if len(structs) == 0 {
 		return errors.New("no structs with db+chtype tags found")
 	}
+	file := &File{Package: pkg.Name, WithIter: withIter, Structs: structs}
 
 	src, err := renderColumns(file, templateFiles)
 	if err != nil {
