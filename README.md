@@ -378,6 +378,29 @@ A field type maps to a column when:
 `charrlen:"N"` on an Array field is the expected number of elements per row:
 `SetWriteBufferSize(n)` also presizes the inner column to `n * N`.
 
+The generated struct is `<Row>Columns`. A `//chgen:name EventColumns` line in
+the row struct's doc comment names it `EventColumns`, with `NewEventColumns`.
+A method the package already declares on the generated struct is not
+generated, so you can write your own `Write` that takes another type:
+
+```go
+//chgen:name EventColumns
+//go:generate go tool chgen columns
+type EventRow struct {
+	ID   uint64 `db:"id" chtype:"UInt64"`
+	Name string `db:"name" chtype:"LowCardinality(String)"`
+}
+
+func (t *EventColumns) Write(e *Event) {
+	t.ID.Append(e.ID)
+	t.Name.Append(e.Name)
+}
+```
+
+chgen never reads the file it writes, and it ignores type errors in code that
+uses the generated struct, so a missing or stale `_columns_gen.go` does not
+block generating it again.
+
 #### Custom templates
 
 `-template file.tmpl` (repeatable) adds Go `text/template` files to the built-in
@@ -397,7 +420,8 @@ func (t *{{.ColsName}}) NumRows() int { return t.{{(index .Fields 0).Name}}.NumR
 `file` receives `Package`, `WithIter` and `Structs`. Every other block receives one
 struct with:
 
-- `Name`, `ColsName`, `Fields`, `HasTupleOrNested`, `ColumnNames`
+- `Name`, `ColsName`, `Fields`, `HasTupleOrNested`, `ColumnNames`, and
+  `Generates "Write"` (false when the package declares that method by hand)
 - per field: `Name`, `GoType`, `DBName`, `ChType`, `FieldType`, `Constructor`,
   `AppendMethod`, `WriteExpr`, `ReadExpr` (empty when it cannot be read back),
   `NeedsStrictFalse` (`Constructor` already calls `SetStrict(false)`), `ArrLen`, `IsTuple`,

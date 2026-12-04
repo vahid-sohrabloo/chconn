@@ -94,6 +94,9 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		{"arrlen_bad.go", `ArrLenBad.V: charrlen "0" is not a positive integer`},
 		{"arrlen_empty.go", "ArrLenEmpty.V: charrlen needs an Array column, not *column.String"},
 		{"arrlen_empty_array.go", `ArrLenEmptyArray.V: charrlen "" is not a positive integer`},
+		{"name_invalid.go", `NameInvalid: chgen:name "1Cols" is not a Go identifier`},
+		{"name_self.go", "NameSelf: chgen:name cannot be the row struct's own name"},
+		{"name_dup.go", "NameDupB: columns struct SharedColumns is already generated for NameDupA"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
@@ -191,4 +194,31 @@ func TestColumnsGenerate_GoTypeFromTypeChecker(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(got), "// GoType Opt: ConvOpt[int]")
 	require.Contains(t, string(got), "// GoType Byte: byte")
+}
+
+func TestColumnsGenerate_NameAndHandWrittenMethod(t *testing.T) {
+	outFile := filepath.Join(t.TempDir(), "out.go")
+	require.NoError(t, generateColumns("testdata/named_model.go", outFile, false))
+
+	got, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+	testSnapshot(t, "testdata/named_model_columns_gen.go.golden", string(got))
+}
+
+func TestColumnsGenerate_IgnoresPreviousOutput(t *testing.T) {
+	dir, err := os.MkdirTemp("testdata", "stale-")
+	require.NoError(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+
+	model, err := os.ReadFile("testdata/named_model.go")
+	require.NoError(t, err)
+	input := filepath.Join(dir, "named_model.go")
+	require.NoError(t, os.WriteFile(input, model, 0o600))
+	outFile := filepath.Join(dir, "named_model_columns_gen.go")
+	require.NoError(t, os.WriteFile(outFile, []byte("package testdata\n\nthis is not Go\n"), 0o600))
+
+	require.NoError(t, generateColumns(input, outFile, false))
+	got, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+	require.Contains(t, string(got), "type EventColumns struct")
 }

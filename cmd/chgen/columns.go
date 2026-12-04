@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/parser"
 	"go/scanner"
 	"go/token"
 	"go/types"
@@ -79,6 +80,14 @@ type Struct struct {
 	Name     string // Go row struct name
 	ColsName string // generated columns struct name
 	Fields   []*Field
+
+	handWritten map[string]bool // methods the package already declares on ColsName
+}
+
+// Generates reports whether chgen writes method on ColsName: false when the
+// package already declares it by hand.
+func (s *Struct) Generates(method string) bool {
+	return !s.handWritten[method]
 }
 
 // HasTupleOrNested reports whether any field is a Tuple or Nested column.
@@ -206,13 +215,15 @@ func lowerFirst(s string) string {
 
 // resolver maps struct fields to columns using the loaded package.
 type resolver struct {
-	pkg  *packages.Package
-	qual types.Qualifier
+	pkg      *packages.Package
+	qual     types.Qualifier
+	typeErrs []packages.Error // tolerated: code outside the row structs may use the generated types
 }
 
-func newResolver(pkg *packages.Package) *resolver {
+func newResolver(pkg *packages.Package, typeErrs []packages.Error) *resolver {
 	return &resolver{
-		pkg: pkg,
+		pkg:      pkg,
+		typeErrs: typeErrs,
 		qual: func(p *types.Package) string {
 			if p == pkg.Types {
 				return ""
@@ -236,10 +247,19 @@ type mapped struct {
 func (r *resolver) mapField(field *ast.Field, tags fieldTags) (mapped, error) {
 	goType := typeString(field.Type)
 	t := r.pkg.TypesInfo.TypeOf(field.Type)
+	var (
+		m   mapped
+		err error
+	)
 	if tags.conv != "" {
-		return r.mapConv(t, goType, tags)
+		m, err = r.mapConv(t, goType, tags)
+	} else {
+		m, err = r.mapType(t, goType, tags.chType)
 	}
-	return r.mapType(t, goType, tags.chType)
+	if err != nil && len(r.typeErrs) > 0 {
+		err = fmt.Errorf("%w (the package has type errors: %v)", err, r.typeErrs[0])
+	}
+	return m, err
 }
 
 const chconnTypesPath = "github.com/vahid-sohrabloo/chconn/v3/types"
@@ -537,10 +557,63 @@ func (r *resolver) resolveSubColumns(f *Field) error {
 	return nil
 }
 
+// columnsName returns the name a //chgen:name directive in doc gives the
+// generated columns struct, or "" when doc has none.
+func columnsName(doc *ast.CommentGroup) (string, error) {
+	if doc == nil {
+		return "", nil
+	}
+	for _, c := range doc.List {
+		rest, ok := strings.CutPrefix(c.Text, "//chgen:name")
+		if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t') {
+			continue
+		}
+		name := strings.TrimSpace(rest)
+		if !token.IsIdentifier(name) {
+			return "", fmt.Errorf("chgen:name %q is not a Go identifier", name)
+		}
+		return name, nil
+	}
+	return "", nil
+}
+
+// handWrittenMethods returns the methods declared in the package per
+// receiver type name.
+func handWrittenMethods(pkg *packages.Package) map[string]map[string]bool {
+	out := make(map[string]map[string]bool)
+	for _, f := range pkg.Syntax {
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || len(fd.Recv.List) != 1 {
+				continue
+			}
+			recv := fd.Recv.List[0].Type
+			if star, ok := recv.(*ast.StarExpr); ok {
+				recv = star.X
+			}
+			id, ok := recv.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			if out[id.Name] == nil {
+				out[id.Name] = make(map[string]bool)
+			}
+			out[id.Name][fd.Name.Name] = true
+		}
+	}
+	return out
+}
+
 // buildStruct returns the columns model for a struct, or nil if it has no
-// column fields.
-func (r *resolver) buildStruct(name string, st *ast.StructType) (*Struct, error) {
-	s := &Struct{Name: name, ColsName: name + "Columns"}
+// column fields. colsName is the generated struct name, "" for the default.
+func (r *resolver) buildStruct(name, colsName string, st *ast.StructType) (*Struct, error) {
+	if colsName == "" {
+		colsName = name + "Columns"
+	}
+	if colsName == name {
+		return nil, fmt.Errorf("%s: chgen:name cannot be the row struct's own name", name)
+	}
+	s := &Struct{Name: name, ColsName: colsName}
 	dbNames := make(map[string]string)
 	for _, field := range st.Fields.List {
 		tags, ok := columnTags(field)
@@ -612,10 +685,22 @@ func generateColumns(inputFile, outFile string, withIter bool, templateFiles ...
 		return fmt.Errorf("resolving input path: %w", err)
 	}
 
+	absOut, err := filepath.Abs(outFile)
+	if err != nil {
+		return fmt.Errorf("resolving output path: %w", err)
+	}
+	clause, err := parser.ParseFile(token.NewFileSet(), absInput, nil, parser.PackageClauseOnly)
+	if err != nil {
+		return fmt.Errorf("parsing input: %w", err)
+	}
+
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo,
 		Fset: token.NewFileSet(),
 		Dir:  filepath.Dir(absInput),
+		// The previous output is replaced, so it is never read: a stale or
+		// broken file must not block regenerating it.
+		Overlay: map[string][]byte{absOut: []byte("package " + clause.Name.Name + "\n")},
 	}
 
 	pkgs, err := packages.Load(cfg, ".")
@@ -627,7 +712,23 @@ func generateColumns(inputFile, outFile string, withIter bool, templateFiles ...
 	}
 
 	pkg := pkgs[0]
-	if len(pkg.Errors) > 0 {
+	// Type errors are expected while the output is replaced: hand-written
+	// code uses the generated types. go list repeats them as a compile
+	// error, so a list error only stops generation when no type error
+	// explains it. A row field that does not resolve still fails to map.
+	var typeErrs []packages.Error
+	listErr := false
+	for _, e := range pkg.Errors {
+		switch e.Kind {
+		case packages.TypeError:
+			typeErrs = append(typeErrs, e)
+		case packages.ListError:
+			listErr = true
+		default:
+			return fmt.Errorf("package errors: %v", pkg.Errors)
+		}
+	}
+	if listErr && len(typeErrs) == 0 {
 		return fmt.Errorf("package errors: %v", pkg.Errors)
 	}
 
@@ -644,7 +745,9 @@ func generateColumns(inputFile, outFile string, withIter bool, templateFiles ...
 		return fmt.Errorf("could not find syntax file for %s", absInput)
 	}
 
-	r := newResolver(pkg)
+	r := newResolver(pkg, typeErrs)
+	methods := handWrittenMethods(pkg)
+	usedBy := make(map[string]string)
 	file := &File{Package: pkg.Name, WithIter: withIter}
 	for _, decl := range targetFile.Decls {
 		gd, ok := decl.(*ast.GenDecl)
@@ -660,13 +763,27 @@ func generateColumns(inputFile, outFile string, withIter bool, templateFiles ...
 			if !ok {
 				continue
 			}
-			s, err := r.buildStruct(ts.Name.Name, st)
+			doc := ts.Doc
+			if doc == nil && !gd.Lparen.IsValid() {
+				doc = gd.Doc
+			}
+			colsName, err := columnsName(doc)
+			if err != nil {
+				return fmt.Errorf("%s: %w", ts.Name.Name, err)
+			}
+			s, err := r.buildStruct(ts.Name.Name, colsName, st)
 			if err != nil {
 				return err
 			}
-			if s != nil {
-				file.Structs = append(file.Structs, s)
+			if s == nil {
+				continue
 			}
+			if prev, ok := usedBy[s.ColsName]; ok {
+				return fmt.Errorf("%s: columns struct %s is already generated for %s", s.Name, s.ColsName, prev)
+			}
+			usedBy[s.ColsName] = s.Name
+			s.handWritten = methods[s.ColsName]
+			file.Structs = append(file.Structs, s)
 		}
 	}
 
