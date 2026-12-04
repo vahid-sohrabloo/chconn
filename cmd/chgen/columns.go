@@ -215,15 +215,23 @@ func lowerFirst(s string) string {
 
 // resolver maps struct fields to columns using the loaded package.
 type resolver struct {
-	pkg      *packages.Package
-	qual     types.Qualifier
-	typeErrs []packages.Error // tolerated: code outside the row structs may use the generated types
+	pkg       *packages.Package
+	qual      types.Qualifier
+	typeErrs  []packages.Error // tolerated: code outside the row structs may use the generated types
+	generated map[string]bool  // file names of generated files in the package
 }
 
 func newResolver(pkg *packages.Package, typeErrs []packages.Error) *resolver {
+	generated := make(map[string]bool)
+	for _, f := range pkg.Syntax {
+		if ast.IsGenerated(f) {
+			generated[pkg.Fset.Position(f.Pos()).Filename] = true
+		}
+	}
 	return &resolver{
-		pkg:      pkg,
-		typeErrs: typeErrs,
+		pkg:       pkg,
+		typeErrs:  typeErrs,
+		generated: generated,
 		qual: func(p *types.Package) string {
 			if p == pkg.Types {
 				return ""
@@ -271,21 +279,31 @@ func (r *resolver) mapField(field *ast.Field, tags fieldTags) (mapped, error) {
 
 // resolved reports whether t and the types it is built from type-checked.
 // The package may have type errors, and an invalid type is assignable to
-// another invalid type, so a chconv func could otherwise accept it.
+// another invalid type or to any, so a chconv func could otherwise accept it.
 func resolved(t types.Type) bool {
+	return resolvedSeen(t, make(map[*types.Named]bool))
+}
+
+func resolvedSeen(t types.Type, seen map[*types.Named]bool) bool {
 	switch u := types.Unalias(t).(type) {
 	case nil:
 		return false
 	case *types.Basic:
 		return u.Kind() != types.Invalid
+	case *types.Named:
+		if seen[u] {
+			return true
+		}
+		seen[u] = true
+		return resolvedSeen(u.Underlying(), seen)
 	case *types.Pointer:
-		return resolved(u.Elem())
+		return resolvedSeen(u.Elem(), seen)
 	case *types.Slice:
-		return resolved(u.Elem())
+		return resolvedSeen(u.Elem(), seen)
 	case *types.Array:
-		return resolved(u.Elem())
+		return resolvedSeen(u.Elem(), seen)
 	case *types.Map:
-		return resolved(u.Key()) && resolved(u.Elem())
+		return resolvedSeen(u.Key(), seen) && resolvedSeen(u.Elem(), seen)
 	}
 	return true
 }
@@ -606,18 +624,22 @@ func columnsName(doc *ast.CommentGroup) (string, error) {
 }
 
 // handWrittenMethods returns the methods declared in the package per
-// receiver type name.
+// receiver type name. Generated files are skipped: their methods are not
+// written by hand.
 func handWrittenMethods(pkg *packages.Package) map[string]map[string]bool {
 	out := make(map[string]map[string]bool)
 	for _, f := range pkg.Syntax {
+		if ast.IsGenerated(f) {
+			continue
+		}
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
 			if !ok || fd.Recv == nil || len(fd.Recv.List) != 1 {
 				continue
 			}
-			recv := fd.Recv.List[0].Type
+			recv := ast.Unparen(fd.Recv.List[0].Type)
 			if star, ok := recv.(*ast.StarExpr); ok {
-				recv = star.X
+				recv = ast.Unparen(star.X)
 			}
 			id, ok := recv.(*ast.Ident)
 			if !ok {
@@ -760,6 +782,22 @@ func loadPackage(absInput, absOut string) (*packages.Package, *ast.File, []packa
 	return nil, nil, nil, fmt.Errorf("could not find syntax file for %s", absInput)
 }
 
+// checkFree returns an error when name, which chgen declares, is already
+// declared by hand in the package or is predeclared. Declarations in
+// generated files, such as an earlier output, do not count.
+func (r *resolver) checkFree(name string) error {
+	if obj := r.pkg.Types.Scope().Lookup(name); obj != nil {
+		pos := r.pkg.Fset.Position(obj.Pos())
+		if !r.generated[pos.Filename] {
+			return fmt.Errorf("%s is already declared at %s", name, pos)
+		}
+	}
+	if types.Universe.Lookup(name) != nil {
+		return fmt.Errorf("%s is a predeclared identifier", name)
+	}
+	return nil
+}
+
 // collectStructs returns the columns model of every tagged struct in file.
 func collectStructs(r *resolver, file *ast.File) ([]*Struct, error) {
 	methods := handWrittenMethods(r.pkg)
@@ -796,6 +834,12 @@ func collectStructs(r *resolver, file *ast.File) ([]*Struct, error) {
 			}
 			if prev, ok := usedBy[s.ColsName]; ok {
 				return nil, fmt.Errorf("%s: columns struct %s is already generated for %s", s.Name, s.ColsName, prev)
+			}
+			if err := r.checkFree(s.ColsName); err != nil {
+				return nil, fmt.Errorf("%s: %w", s.Name, err)
+			}
+			if err := r.checkFree("New" + s.ColsName); err != nil {
+				return nil, fmt.Errorf("%s: %w", s.Name, err)
 			}
 			usedBy[s.ColsName] = s.Name
 			s.handWritten = methods[s.ColsName]

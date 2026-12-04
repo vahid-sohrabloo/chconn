@@ -12,7 +12,7 @@ package {{.Package}}
 {{if .Generates "Reset"}}{{template "reset" .}}{{end}}
 {{if .Generates "ColumnNames"}}{{template "columnNames" .}}{{end}}
 {{if .Generates "InsertQuery"}}{{template "insertQuery" .}}{{end}}
-{{if and $.WithIter (.Generates "Iter")}}{{template "iter" .}}{{end}}
+{{if and $.WithIter (.Generates "Iter") (.Generates "Read")}}{{template "iter" .}}{{end}}
 {{template "extra" .}}
 {{end}}
 {{- end}}

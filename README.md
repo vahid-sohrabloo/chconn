@@ -397,6 +397,11 @@ func (t *EventColumns) Write(e *Event) {
 }
 ```
 
+Methods in generated files (with a `// Code generated` header) do not count as
+hand-written. `Iter` (`--with-iter`) calls the generated `Read`, so it is not
+generated when `Read` is written by hand. The name and its `New...`
+constructor must not be declared by hand elsewhere in the package.
+
 chgen never reads the file it writes, and it ignores type errors in code that
 uses the generated struct, so a missing or stale `_columns_gen.go` does not
 block generating it again.
