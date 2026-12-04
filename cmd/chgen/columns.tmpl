@@ -5,14 +5,14 @@ package {{.Package}}
 {{range .Structs}}
 {{template "struct" .}}
 {{template "constructor" .}}
-{{template "columns" .}}
-{{template "write" .}}
-{{template "read" .}}
-{{template "setWriteBufferSize" .}}
-{{template "reset" .}}
-{{template "columnNames" .}}
-{{template "insertQuery" .}}
-{{if $.WithIter}}{{template "iter" .}}{{end}}
+{{if .Generates "Columns"}}{{template "columns" .}}{{end}}
+{{if .Generates "Write"}}{{template "write" .}}{{end}}
+{{if .Generates "Read"}}{{template "read" .}}{{end}}
+{{if .Generates "SetWriteBufferSize"}}{{template "setWriteBufferSize" .}}{{end}}
+{{if .Generates "Reset"}}{{template "reset" .}}{{end}}
+{{if .Generates "ColumnNames"}}{{template "columnNames" .}}{{end}}
+{{if .Generates "InsertQuery"}}{{template "insertQuery" .}}{{end}}
+{{if and $.WithIter (.Generates "Iter") (.Generates "Read")}}{{template "iter" .}}{{end}}
 {{template "extra" .}}
 {{end}}
 {{- end}}
