@@ -320,14 +320,8 @@ func mapTupleArgs(chType string) (keyChType, valChType string, ok bool) {
 
 // tupleElemTypes returns the element types of Tuple(T1, ...) or Tuple(a T1, ...).
 func tupleElemTypes(chType string) []string {
-	args := chType[len("Tuple(") : len(chType)-1]
 	var elems []string
-	for {
-		comma := findTopLevelComma(args)
-		elem := args
-		if comma >= 0 {
-			elem = args[:comma]
-		}
+	for _, elem := range splitTupleArgs(chType[len("Tuple(") : len(chType)-1]) {
 		elem = strings.TrimSpace(elem)
 		// A named element is "name Type": a quoted name may hold spaces, and a
 		// type has no space before its "(".
@@ -342,11 +336,33 @@ func tupleElemTypes(chType string) []string {
 			elem = strings.TrimSpace(elem[i+1:])
 		}
 		elems = append(elems, elem)
-		if comma < 0 {
-			return elems
-		}
-		args = args[comma+1:]
 	}
+	return elems
+}
+
+// splitTupleArgs splits Tuple arguments at top-level commas outside quoted names.
+func splitTupleArgs(args string) []string {
+	var parts []string
+	var quote byte
+	depth, start := 0, 0
+	for i := range len(args) {
+		switch c := args[i]; {
+		case quote != 0:
+			if c == quote && args[i-1] != '\\' {
+				quote = 0
+			}
+		case c == '`' || c == '"':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case c == ',' && depth == 0:
+			parts = append(parts, args[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, args[start:])
 }
 
 // innerConstructor strips the leading "column." from a constructor expression
