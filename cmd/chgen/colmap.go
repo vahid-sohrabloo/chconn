@@ -326,11 +326,8 @@ func tupleElemTypes(chType string) []string {
 		// A named element is "name Type": a quoted name may hold spaces, and a
 		// type has no space before its "(".
 		if elem != "" && (elem[0] == '`' || elem[0] == '"') {
-			for i := 1; i < len(elem); i++ {
-				if elem[i] == elem[0] && elem[i-1] != '\\' {
-					elem = strings.TrimSpace(elem[i+1:])
-					break
-				}
+			if end := quotedEnd(elem); end > 0 {
+				elem = strings.TrimSpace(elem[end+1:])
 			}
 		} else if i := strings.IndexAny(elem, " ("); i >= 0 && elem[i] == ' ' {
 			elem = strings.TrimSpace(elem[i+1:])
@@ -343,16 +340,15 @@ func tupleElemTypes(chType string) []string {
 // splitTupleArgs splits Tuple arguments at top-level commas outside quoted names and literals.
 func splitTupleArgs(args string) []string {
 	var parts []string
-	var quote byte
 	depth, start := 0, 0
-	for i := range len(args) {
+	for i := 0; i < len(args); i++ {
 		switch c := args[i]; {
-		case quote != 0:
-			if c == quote && args[i-1] != '\\' {
-				quote = 0
-			}
 		case c == '`' || c == '"' || c == '\'':
-			quote = c
+			end := quotedEnd(args[i:])
+			if end < 0 {
+				return append(parts, args[start:])
+			}
+			i += end
 		case c == '(':
 			depth++
 		case c == ')':
@@ -363,6 +359,20 @@ func splitTupleArgs(args string) []string {
 		}
 	}
 	return append(parts, args[start:])
+}
+
+// quotedEnd returns the index of the quote that closes s, which starts with a
+// quote, or -1. A backslash escapes the byte after it.
+func quotedEnd(s string) int {
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case s[0]:
+			return i
+		}
+	}
+	return -1
 }
 
 // innerConstructor strips the leading "column." from a constructor expression
