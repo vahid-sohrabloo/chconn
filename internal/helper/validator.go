@@ -160,19 +160,20 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 	}
 	var columns []ColumnData
 	var openFunc int
-	var hasBacktick bool
+	var quote byte
 	cur := 0
 	for i := 0; i < len(b); i++ {
 		char := b[i]
-		if hasBacktick && char == '\\' {
-			i++
+		if quote != 0 {
+			if char == '\\' {
+				i++
+			} else if char == quote {
+				quote = 0
+			}
 			continue
 		}
-		if char == '`' {
-			hasBacktick = !hasBacktick
-			continue
-		}
-		if hasBacktick {
+		if char == '`' || char == '\'' {
+			quote = char
 			continue
 		}
 		if char == ',' {

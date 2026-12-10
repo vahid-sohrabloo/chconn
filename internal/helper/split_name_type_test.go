@@ -30,3 +30,13 @@ func TestTypesInParenthesesEscapes(t *testing.T) {
 	assert.Equal(t, []string{`a\\`, "b\\`,c"}, names)
 	assert.Equal(t, []string{"Int8", "String"}, chTypes)
 }
+
+func TestTypesInParenthesesLiterals(t *testing.T) {
+	cols, err := TypesInParentheses([]byte(`Enum8('a(' = 1, 'b\'' = 2), Float32`))
+	require.NoError(t, err)
+	var chTypes []string
+	for _, c := range cols {
+		chTypes = append(chTypes, string(c.ChType))
+	}
+	assert.Equal(t, []string{`Enum8('a(' = 1, 'b\'' = 2)`, "Float32"}, chTypes)
+}
