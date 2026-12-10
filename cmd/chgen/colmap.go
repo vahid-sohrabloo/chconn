@@ -340,7 +340,7 @@ func tupleElemTypes(chType string) []string {
 	return elems
 }
 
-// splitTupleArgs splits Tuple arguments at top-level commas outside quoted names.
+// splitTupleArgs splits Tuple arguments at top-level commas outside quoted names and literals.
 func splitTupleArgs(args string) []string {
 	var parts []string
 	var quote byte
@@ -351,7 +351,7 @@ func splitTupleArgs(args string) []string {
 			if c == quote && args[i-1] != '\\' {
 				quote = 0
 			}
-		case c == '`' || c == '"':
+		case c == '`' || c == '"' || c == '\'':
 			quote = c
 		case c == '(':
 			depth++

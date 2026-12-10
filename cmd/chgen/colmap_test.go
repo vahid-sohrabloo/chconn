@@ -244,6 +244,7 @@ func TestTupleElemTypes(t *testing.T) {
 		"Tuple(`first name` String, score Float32)": {"String", "Float32"},
 		`Tuple("first name" String, score Float32)`: {"String", "Float32"},
 		"Tuple(`a,b` String, score Float32)":        {"String", "Float32"},
+		`Tuple(Enum8('a"b' = 1), Float32)`:          {`Enum8('a"b' = 1)`, "Float32"},
 		"Tuple(Decimal(9, 2), x Nullable(Int64))":   {"Decimal(9, 2)", "Nullable(Int64)"},
 	} {
 		assert.Equal(t, want, tupleElemTypes(chType), chType)
