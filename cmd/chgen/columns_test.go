@@ -111,6 +111,10 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 			`needs exactly the untagged fields Col1 to Col2`},
 		{"map_tuple_elem.go", `MapTupleElem.V: map value: IntScore.Col2: incompatible: Go type "int32" cannot map to chtype "Float32"`},
 		{"map_tuple_ptr.go", `MapTuplePtr.V: map value: PtrScore.Col2: *float32 on "Nullable(Float32)" cannot be a typed Tuple element`},
+		{"map_tuple_json.go", `MapTupleJSON.V: map value: JSONScore.Col1: json.RawMessage on "JSON" cannot be a typed Tuple element`},
+		{"map_tuple_json_array.go", `MapTupleJSONArray.V: map value: JSONArrayScore.Col1: []json.RawMessage on "Array(JSON)" ` +
+			`cannot be a typed Tuple element`},
+		{"map_tuple_named.go", `MapTupleNamed.V: map value: NamedTypeScore.Col2: Score on "Float32" cannot be a typed Tuple element`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {

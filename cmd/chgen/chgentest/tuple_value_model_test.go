@@ -31,6 +31,7 @@ func TestIntegration_TupleValueModel(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	conn := getTestConnection(t)
+	t.Cleanup(func() { conn.Close() })
 
 	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS test_chgen_tuple_value"))
 	require.NoError(t, conn.Exec(ctx, `CREATE TABLE test_chgen_tuple_value (

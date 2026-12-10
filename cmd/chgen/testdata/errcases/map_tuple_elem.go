@@ -1,6 +1,5 @@
 package errcases
 
-// IntScore has a Col2 that cannot map to Float32.
 type IntScore struct {
 	Col1 string
 	Col2 int32

@@ -369,8 +369,7 @@ func (r *resolver) mapType(t types.Type, goType, chType string) (mapped, error) 
 	return mapped{}, err
 }
 
-// mapTupleValue maps a Go map on Map(K, Tuple(...)). The value column is a
-// chconn TupleN, built from the fields of the map's value struct.
+// mapTupleValue maps a Go map on Map(K, Tuple(...)) to a Map with a TupleN value column.
 func (r *resolver) mapTupleValue(m *types.Map, keyChType, valChType string) (colInfo, error) {
 	key := types.TypeString(m.Key(), r.qual)
 	keyInfo, err := colMapping(key, keyChType)
@@ -390,9 +389,8 @@ func (r *resolver) mapTupleValue(m *types.Map, keyChType, valChType string) (col
 	}, nil
 }
 
-// tupleConstructor returns the constructor of a chconn TupleN column for elem,
-// named name, on chType. TupleN needs elem's underlying type to be exactly
-// struct{Col1 T1; ...; ColN TN}, with N from 2 to 5.
+// tupleConstructor returns the TupleN constructor for elem. TupleN needs elem's
+// underlying type to be exactly struct{Col1 T1; ...; ColN TN}, N from 2 to 5.
 func (r *resolver) tupleConstructor(elem types.Type, name, chType string) (string, error) {
 	elems := tupleElemTypes(chType)
 	n := len(elems)
@@ -407,16 +405,16 @@ func (r *resolver) tupleConstructor(elem types.Type, name, chType string) (strin
 	for i, elemChType := range elems {
 		f := st.Field(i)
 		goType := types.TypeString(f.Type(), r.qual)
-		ci, err := colMapping(goType, elemChType)
+		m, err := r.mapType(f.Type(), goType, elemChType)
 		if err != nil {
 			return "", fmt.Errorf("%s.%s: %w", name, f.Name(), err)
 		}
-		// TupleN needs a Column[T] of the field's own type, which a pointer,
-		// Tuple or Nested element does not have.
-		if ci.appendMethod != "Append" {
+		// TupleN needs a Column[T] of the field's own type, which a converted,
+		// pointer, JSON, Tuple or Nested element does not have.
+		if m.writeFmt != "%s" || m.col.appendMethod != "Append" || strings.Contains(m.col.constructor, "column.NewJSON()") {
 			return "", fmt.Errorf("%s.%s: %s on %q cannot be a typed Tuple element", name, f.Name(), goType, elemChType)
 		}
-		ctors[i] = ci.constructor
+		ctors[i] = m.col.constructor
 	}
 	return fmt.Sprintf("column.NewTuple%d[%s](%s)", n, name, strings.Join(ctors, ", ")), nil
 }

@@ -289,8 +289,7 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 	return ci, nil
 }
 
-// unwrapSimpleAggregate returns X from SimpleAggregateFunction(func, X) and
-// any other chtype unchanged.
+// unwrapSimpleAggregate returns X from SimpleAggregateFunction(func, X), other chtypes unchanged.
 func unwrapSimpleAggregate(chType string) (string, error) {
 	if !strings.HasPrefix(chType, "SimpleAggregateFunction(") || !strings.HasSuffix(chType, ")") {
 		return chType, nil
@@ -303,8 +302,7 @@ func unwrapSimpleAggregate(chType string) (string, error) {
 	return strings.TrimSpace(args[comma+1:]), nil
 }
 
-// mapTupleArgs returns the key and value chtypes of Map(K, Tuple(...)), also
-// inside SimpleAggregateFunction, and ok=false for any other chtype.
+// mapTupleArgs returns the key and value chtypes of a Map(K, Tuple(...)) chtype.
 func mapTupleArgs(chType string) (keyChType, valChType string, ok bool) {
 	chType, err := unwrapSimpleAggregate(strings.TrimSpace(chType))
 	if err != nil || !strings.HasPrefix(chType, "Map(") || !strings.HasSuffix(chType, ")") {
@@ -331,8 +329,16 @@ func tupleElemTypes(chType string) []string {
 			elem = args[:comma]
 		}
 		elem = strings.TrimSpace(elem)
-		// A named element is "name Type"; a type has no space before its "(".
-		if i := strings.IndexAny(elem, " ("); i >= 0 && elem[i] == ' ' {
+		// A named element is "name Type": a quoted name may hold spaces, and a
+		// type has no space before its "(".
+		if elem != "" && (elem[0] == '`' || elem[0] == '"') {
+			for i := 1; i < len(elem); i++ {
+				if elem[i] == elem[0] && elem[i-1] != '\\' {
+					elem = strings.TrimSpace(elem[i+1:])
+					break
+				}
+			}
+		} else if i := strings.IndexAny(elem, " ("); i >= 0 && elem[i] == ' ' {
 			elem = strings.TrimSpace(elem[i+1:])
 		}
 		elems = append(elems, elem)

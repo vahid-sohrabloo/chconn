@@ -237,6 +237,18 @@ func TestColMapping_Map(t *testing.T) {
 	})
 }
 
+func TestTupleElemTypes(t *testing.T) {
+	for chType, want := range map[string][]string{
+		"Tuple(String, Float32)":                    {"String", "Float32"},
+		"Tuple(id String, score Float32)":           {"String", "Float32"},
+		"Tuple(`first name` String, score Float32)": {"String", "Float32"},
+		`Tuple("first name" String, score Float32)`: {"String", "Float32"},
+		"Tuple(Decimal(9, 2), x Nullable(Int64))":   {"Decimal(9, 2)", "Nullable(Int64)"},
+	} {
+		assert.Equal(t, want, tupleElemTypes(chType), chType)
+	}
+}
+
 // TestColMapping_FixedString covers [2]byte/FixedString(2) and [2]byte/LowCardinality(FixedString(2)).
 func TestColMapping_FixedString(t *testing.T) {
 	t.Run("[2]byte/FixedString(2)", func(t *testing.T) {
