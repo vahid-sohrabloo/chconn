@@ -230,6 +230,28 @@ func TestColMapping_Map(t *testing.T) {
 		assert.Equal(t, "*column.Map[string, uint64]", info.fieldType)
 		assert.Equal(t, "column.NewMap[string, uint64](column.NewString(), column.New[uint64]())", info.constructor)
 	})
+
+	t.Run("map[string]Score/Map(String,Tuple(String,Float32))", func(t *testing.T) {
+		_, err := colMapping("map[string]Score", "Map(String, Tuple(String, Float32))")
+		require.ErrorContains(t, err, `map value: "Tuple(String, Float32)" is not supported`)
+	})
+}
+
+func TestTupleElemTypes(t *testing.T) {
+	for chType, want := range map[string][]string{
+		"Tuple(String, Float32)":                    {"String", "Float32"},
+		"Tuple(id String, score Float32)":           {"String", "Float32"},
+		"Tuple(`first name` String, score Float32)": {"String", "Float32"},
+		`Tuple("first name" String, score Float32)`: {"String", "Float32"},
+		"Tuple(`a,b` String, score Float32)":        {"String", "Float32"},
+		`Tuple(Enum8('a"b' = 1), Float32)`:          {`Enum8('a"b' = 1)`, "Float32"},
+		`Tuple(Enum8('a\\' = 1), Float32)`:          {`Enum8('a\\' = 1)`, "Float32"},
+		"Tuple(`a\\\\` Int8, score Float32)":        {"Int8", "Float32"},
+		"Tuple(`a\\`,b` Int8, score Float32)":       {"Int8", "Float32"},
+		"Tuple(Decimal(9, 2), x Nullable(Int64))":   {"Decimal(9, 2)", "Nullable(Int64)"},
+	} {
+		assert.Equal(t, want, tupleElemTypes(chType), chType)
+	}
 }
 
 // TestColMapping_FixedString covers [2]byte/FixedString(2) and [2]byte/LowCardinality(FixedString(2)).

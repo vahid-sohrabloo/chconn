@@ -30,13 +30,9 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 	chType = strings.TrimSpace(chType)
 
 	// Strip SimpleAggregateFunction(func, X) wrapper first.
-	if strings.HasPrefix(chType, "SimpleAggregateFunction(") && strings.HasSuffix(chType, ")") {
-		args := chType[len("SimpleAggregateFunction(") : len(chType)-1]
-		comma := findTopLevelComma(args)
-		if comma < 0 {
-			return colInfo{}, fmt.Errorf("invalid SimpleAggregateFunction: %q", chType)
-		}
-		chType = strings.TrimSpace(args[comma+1:])
+	chType, err := unwrapSimpleAggregate(chType)
+	if err != nil {
+		return colInfo{}, err
 	}
 
 	// Handle Nullable wrapper: goType *T writes nil as NULL; a plain T is
@@ -225,6 +221,10 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 		if err != nil {
 			return colInfo{}, fmt.Errorf("map value: %w", err)
 		}
+		// The resolver builds a Tuple value from the Go struct (mapTupleValue).
+		if valInfo.isTuple || valInfo.isNested {
+			return colInfo{}, fmt.Errorf("map value: %q is not supported", valChType)
+		}
 		// Map(K, Nullable(V)): value is nullable → MapNullable
 		if valInfo.isNullable {
 			innerValGoType, isPtr := strings.CutPrefix(valGoType, "*")
@@ -287,6 +287,92 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 	}
 
 	return ci, nil
+}
+
+// unwrapSimpleAggregate returns X from SimpleAggregateFunction(func, X), other chtypes unchanged.
+func unwrapSimpleAggregate(chType string) (string, error) {
+	if !strings.HasPrefix(chType, "SimpleAggregateFunction(") || !strings.HasSuffix(chType, ")") {
+		return chType, nil
+	}
+	args := chType[len("SimpleAggregateFunction(") : len(chType)-1]
+	comma := findTopLevelComma(args)
+	if comma < 0 {
+		return "", fmt.Errorf("invalid SimpleAggregateFunction: %q", chType)
+	}
+	return strings.TrimSpace(args[comma+1:]), nil
+}
+
+// mapTupleArgs returns the key and value chtypes of a Map(K, Tuple(...)) chtype.
+func mapTupleArgs(chType string) (keyChType, valChType string, ok bool) {
+	chType, err := unwrapSimpleAggregate(strings.TrimSpace(chType))
+	if err != nil || !strings.HasPrefix(chType, "Map(") || !strings.HasSuffix(chType, ")") {
+		return "", "", false
+	}
+	args := chType[len("Map(") : len(chType)-1]
+	comma := findTopLevelComma(args)
+	if comma < 0 {
+		return "", "", false
+	}
+	keyChType = strings.TrimSpace(args[:comma])
+	valChType = strings.TrimSpace(args[comma+1:])
+	return keyChType, valChType, strings.HasPrefix(valChType, "Tuple(") && strings.HasSuffix(valChType, ")")
+}
+
+// tupleElemTypes returns the element types of Tuple(T1, ...) or Tuple(a T1, ...).
+func tupleElemTypes(chType string) []string {
+	var elems []string
+	for _, elem := range splitTupleArgs(chType[len("Tuple(") : len(chType)-1]) {
+		elem = strings.TrimSpace(elem)
+		// A named element is "name Type": a quoted name may hold spaces, and a
+		// type has no space before its "(".
+		if elem != "" && (elem[0] == '`' || elem[0] == '"') {
+			if end := quotedEnd(elem); end > 0 {
+				elem = strings.TrimSpace(elem[end+1:])
+			}
+		} else if i := strings.IndexAny(elem, " ("); i >= 0 && elem[i] == ' ' {
+			elem = strings.TrimSpace(elem[i+1:])
+		}
+		elems = append(elems, elem)
+	}
+	return elems
+}
+
+// splitTupleArgs splits Tuple arguments at top-level commas outside quoted names and literals.
+func splitTupleArgs(args string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(args); i++ {
+		switch c := args[i]; {
+		case c == '`' || c == '"' || c == '\'':
+			end := quotedEnd(args[i:])
+			if end < 0 {
+				return append(parts, args[start:])
+			}
+			i += end
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case c == ',' && depth == 0:
+			parts = append(parts, args[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, args[start:])
+}
+
+// quotedEnd returns the index of the quote that closes s, which starts with a
+// quote, or -1. A backslash escapes the byte after it.
+func quotedEnd(s string) int {
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case s[0]:
+			return i
+		}
+	}
+	return -1
 }
 
 // innerConstructor strips the leading "column." from a constructor expression

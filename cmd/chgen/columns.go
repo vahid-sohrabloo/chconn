@@ -319,10 +319,23 @@ func pathQual(p *types.Package) string {
 	return p.Path()
 }
 
-// mapType maps a Go type to a column. Order: direct mapping, the type
+// mapType maps a Go type to a column. Order: a map on Map(K, Tuple(...)), direct mapping, the type
 // spelled by package path (import aliases), the canonical name of a basic
 // type (byte, aliases), then a cast through a named type's underlying type.
 func (r *resolver) mapType(t types.Type, goType, chType string) (mapped, error) {
+	if keyChType, valChType, ok := mapTupleArgs(chType); ok {
+		if m, isMap := t.Underlying().(*types.Map); isMap {
+			ci, err := r.mapTupleValue(m, keyChType, valChType)
+			if err != nil {
+				return mapped{}, err
+			}
+			if _, named := types.Unalias(t).(*types.Named); named {
+				return mapped{col: ci, writeFmt: types.TypeString(m, r.qual) + "(%s)", readFmt: types.TypeString(t, r.qual) + "(%s)"}, nil
+			}
+			return mapped{col: ci, writeFmt: "%s", readFmt: "%s"}, nil
+		}
+	}
+
 	ci, err := colMapping(goType, chType)
 	if err == nil {
 		return mapped{col: ci, writeFmt: "%s", readFmt: "%s"}, nil
@@ -357,6 +370,69 @@ func (r *resolver) mapType(t types.Type, goType, chType string) (mapped, error) 
 		return mapped{col: ci, writeFmt: under + "(%s)", readFmt: types.TypeString(t, r.qual) + "(%s)"}, nil
 	}
 	return mapped{}, err
+}
+
+// mapTupleValue maps a Go map on Map(K, Tuple(...)) to a Map with a TupleN value column.
+func (r *resolver) mapTupleValue(m *types.Map, keyChType, valChType string) (colInfo, error) {
+	key := types.TypeString(m.Key(), r.qual)
+	keyInfo, err := colMapping(key, keyChType)
+	if err != nil {
+		return colInfo{}, fmt.Errorf("map key: %w", err)
+	}
+	val := types.TypeString(m.Elem(), r.qual)
+	valCtor, err := r.tupleConstructor(m.Elem(), val, valChType)
+	if err != nil {
+		return colInfo{}, fmt.Errorf("map value: %w", err)
+	}
+	return colInfo{
+		fieldType:    fmt.Sprintf("*column.Map[%s, %s]", key, val),
+		constructor:  fmt.Sprintf("column.NewMap[%s, %s](%s, %s)", key, val, keyInfo.constructor, valCtor),
+		appendMethod: "Append",
+		rowMethod:    "Row",
+	}, nil
+}
+
+// tupleConstructor returns the TupleN constructor for elem. TupleN needs elem's
+// underlying type to be exactly struct{Col1 T1; ...; ColN TN}, N from 2 to 5.
+func (r *resolver) tupleConstructor(elem types.Type, name, chType string) (string, error) {
+	elems := tupleElemTypes(chType)
+	n := len(elems)
+	if n < 2 || n > 5 {
+		return "", fmt.Errorf("chconn's typed Tuple columns take 2 to 5 elements, not %d in %q", n, chType)
+	}
+	st, ok := elem.Underlying().(*types.Struct)
+	if !ok || !colNFields(st, n) {
+		return "", fmt.Errorf("incompatible: %s for %q needs exactly the untagged fields Col1 to Col%d", name, chType, n)
+	}
+	ctors := make([]string, n)
+	for i, elemChType := range elems {
+		f := st.Field(i)
+		goType := types.TypeString(f.Type(), r.qual)
+		m, err := r.mapType(f.Type(), goType, elemChType)
+		if err != nil {
+			return "", fmt.Errorf("%s.%s: %w", name, f.Name(), err)
+		}
+		// TupleN needs a Column[T] of the field's own type, which a converted,
+		// pointer, JSON, Tuple or Nested element does not have.
+		if m.writeFmt != "%s" || m.col.appendMethod != "Append" || strings.Contains(m.col.constructor, "column.NewJSON()") {
+			return "", fmt.Errorf("%s.%s: %s on %q cannot be a typed Tuple element", name, f.Name(), goType, elemChType)
+		}
+		ctors[i] = m.col.constructor
+	}
+	return fmt.Sprintf("column.NewTuple%d[%s](%s)", n, name, strings.Join(ctors, ", ")), nil
+}
+
+// colNFields reports whether st has exactly the untagged fields Col1 to Coln, in order.
+func colNFields(st *types.Struct, n int) bool {
+	if st.NumFields() != n {
+		return false
+	}
+	for i := range n {
+		if f := st.Field(i); f.Name() != "Col"+strconv.Itoa(i+1) || f.Embedded() || st.Tag(i) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // lookupTypeName returns the type named name in the package or the universe.

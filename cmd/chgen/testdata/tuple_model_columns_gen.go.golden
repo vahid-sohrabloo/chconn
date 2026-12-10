@@ -139,6 +139,11 @@ type TupleModelColumns struct {
 	phonesNumberCol   *column.String
 	phonesTypeCol     *column.Base[int8]
 	Phones            *column.ArrayBase
+	Scores            *column.Map[string, TupleScore]
+	Ranks             *column.Map[string, TupleScore]
+	Codes             *column.Map[string, TupleCode]
+	Groups            *column.Map[string, TupleGroup]
+	Defined           *column.Map[string, TupleScore]
 }
 
 // NewTupleModelColumns creates a new TupleModelColumns with all columns initialized.
@@ -151,12 +156,27 @@ func NewTupleModelColumns() *TupleModelColumns {
 	t.phonesNumberCol = column.NewString()
 	t.phonesTypeCol = column.New[int8]()
 	t.Phones = column.NewNested(t.phonesNumberCol, t.phonesTypeCol)
+	t.Scores = column.NewMap[string, TupleScore](column.NewString(), column.NewTuple2[TupleScore](column.NewString(), column.New[float32]()))
+	t.Ranks = column.NewMap[string, TupleScore](column.NewString().LowCardinality(), column.NewTuple2[TupleScore](column.NewString(), column.New[float32]()))
+	t.Codes = column.NewMap[string, TupleCode](column.NewString(), column.NewTuple2[TupleCode](column.New[uint8](), column.New[float32]()))
+	t.Groups = column.NewMap[string, TupleGroup](column.NewString(), column.NewTuple2[TupleGroup](column.NewMap[string, TupleScore](column.NewString(), column.NewTuple2[TupleScore](column.NewString(), column.New[float32]())), column.New[float32]()))
+	t.Defined = column.NewMap[string, TupleScore](column.NewString(), column.NewTuple2[TupleScore](column.NewString(), column.New[float32]()))
 	t.Name.SetName([]byte("name"))
 	t.Name.SetType([]byte("String"))
 	t.Address.SetName([]byte("address"))
 	t.Address.SetType([]byte("Tuple(city String, zip_code Int32)"))
 	t.Phones.SetName([]byte("phones"))
 	t.Phones.SetType([]byte("Nested(number String, type Int8)"))
+	t.Scores.SetName([]byte("scores"))
+	t.Scores.SetType([]byte("SimpleAggregateFunction(maxMap, Map(String, Tuple(String, Float32)))"))
+	t.Ranks.SetName([]byte("ranks"))
+	t.Ranks.SetType([]byte("Map(LowCardinality(String), Tuple(name String, score Float32))"))
+	t.Codes.SetName([]byte("codes"))
+	t.Codes.SetType([]byte("Map(String, Tuple(\"code id\" UInt8, score Float32))"))
+	t.Groups.SetName([]byte("groups"))
+	t.Groups.SetType([]byte("Map(String, Tuple(Map(String, Tuple(String, Float32)), Float32))"))
+	t.Defined.SetName([]byte("defined"))
+	t.Defined.SetType([]byte("Map(String, Tuple(String, Float32))"))
 	return t
 }
 
@@ -166,6 +186,11 @@ func (t *TupleModelColumns) Columns() []column.ColumnCore {
 		t.Name,
 		t.Address,
 		t.Phones,
+		t.Scores,
+		t.Ranks,
+		t.Codes,
+		t.Groups,
+		t.Defined,
 	}
 }
 
@@ -179,6 +204,11 @@ func (t *TupleModelColumns) Write(m *TupleModel) {
 		t.phonesNumberCol.Append(v.Number)
 		t.phonesTypeCol.Append(v.Type)
 	}
+	t.Scores.Append(m.Scores)
+	t.Ranks.Append(m.Ranks)
+	t.Codes.Append(m.Codes)
+	t.Groups.Append(m.Groups)
+	t.Defined.Append(map[string]TupleScore(m.Defined))
 }
 
 // Read reads a single row at index row from all columns.
@@ -190,6 +220,11 @@ func (t *TupleModelColumns) Read(row int) TupleModel {
 			ZipCode: t.addressZipCodeCol.Row(row),
 		},
 		// TODO: Nested Read not yet supported — access sub-columns directly
+		Scores:  t.Scores.Row(row),
+		Ranks:   t.Ranks.Row(row),
+		Codes:   t.Codes.Row(row),
+		Groups:  t.Groups.Row(row),
+		Defined: TupleScores(t.Defined.Row(row)),
 	}
 }
 
@@ -198,6 +233,11 @@ func (t *TupleModelColumns) SetWriteBufferSize(n int) {
 	t.Name.SetWriteBufferSize(n)
 	t.Address.SetWriteBufferSize(n)
 	t.Phones.SetWriteBufferSize(n)
+	t.Scores.SetWriteBufferSize(n)
+	t.Ranks.SetWriteBufferSize(n)
+	t.Codes.SetWriteBufferSize(n)
+	t.Groups.SetWriteBufferSize(n)
+	t.Defined.SetWriteBufferSize(n)
 }
 
 // Reset resets all columns to empty.
@@ -205,14 +245,19 @@ func (t *TupleModelColumns) Reset() {
 	t.Name.Reset()
 	t.Address.Reset()
 	t.Phones.Reset()
+	t.Scores.Reset()
+	t.Ranks.Reset()
+	t.Codes.Reset()
+	t.Groups.Reset()
+	t.Defined.Reset()
 }
 
 // ColumnNames returns a comma-separated list of column names for use in SELECT queries.
 func (t *TupleModelColumns) ColumnNames() string {
-	return "name, address, phones"
+	return "name, address, phones, scores, ranks, codes, groups, defined"
 }
 
 // InsertQuery returns the INSERT INTO query for the given table.
 func (t *TupleModelColumns) InsertQuery(table string) string {
-	return "INSERT INTO " + table + " (name, address, phones) VALUES"
+	return "INSERT INTO " + table + " (name, address, phones, scores, ranks, codes, groups, defined) VALUES"
 }
