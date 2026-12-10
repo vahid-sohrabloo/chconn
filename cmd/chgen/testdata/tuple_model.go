@@ -23,6 +23,13 @@ type TupleCode struct {
 	Col2 float32
 }
 
+type TupleScores map[string]TupleScore
+
+type TupleGroup struct {
+	Col1 map[string]TupleScore
+	Col2 float32
+}
+
 //go:generate go tool chgen columns
 type TupleModel struct {
 	Name    string                `db:"name" chtype:"String"`
@@ -31,4 +38,6 @@ type TupleModel struct {
 	Scores  map[string]TupleScore `db:"scores" chtype:"SimpleAggregateFunction(maxMap, Map(String, Tuple(String, Float32)))"`
 	Ranks   map[string]TupleScore `db:"ranks" chtype:"Map(LowCardinality(String), Tuple(name String, score Float32))"`
 	Codes   map[string]TupleCode  `db:"codes" chtype:"Map(String, Tuple(\"code id\" UInt8, score Float32))"`
+	Groups  map[string]TupleGroup `db:"groups" chtype:"Map(String, Tuple(Map(String, Tuple(String, Float32)), Float32))"`
+	Defined TupleScores           `db:"defined" chtype:"Map(String, Tuple(String, Float32))"`
 }

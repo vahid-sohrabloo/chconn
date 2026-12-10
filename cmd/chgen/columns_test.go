@@ -114,6 +114,8 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		{"map_tuple_json.go", `MapTupleJSON.V: map value: JSONScore.Col1: json.RawMessage on "JSON" cannot be a typed Tuple element`},
 		{"map_tuple_json_array.go", `MapTupleJSONArray.V: map value: JSONArrayScore.Col1: []json.RawMessage on "Array(JSON)" ` +
 			`cannot be a typed Tuple element`},
+		{"map_tuple_named_map.go", `MapTupleNamedMap.V: map value: OuterScore.Col1: InnerScores on "Map(String, Tuple(String, Float32))" ` +
+			`cannot be a typed Tuple element`},
 		{"map_tuple_named.go", `MapTupleNamed.V: map value: NamedTypeScore.Col2: Score on "Float32" cannot be a typed Tuple element`},
 	}
 	for _, tc := range cases {

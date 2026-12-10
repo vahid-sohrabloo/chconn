@@ -329,6 +329,9 @@ func (r *resolver) mapType(t types.Type, goType, chType string) (mapped, error) 
 			if err != nil {
 				return mapped{}, err
 			}
+			if _, named := types.Unalias(t).(*types.Named); named {
+				return mapped{col: ci, writeFmt: types.TypeString(m, r.qual) + "(%s)", readFmt: types.TypeString(t, r.qual) + "(%s)"}, nil
+			}
 			return mapped{col: ci, writeFmt: "%s", readFmt: "%s"}, nil
 		}
 	}
