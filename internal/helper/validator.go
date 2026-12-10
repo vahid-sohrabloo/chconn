@@ -165,9 +165,10 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 	for i := 0; i < len(b); i++ {
 		char := b[i]
 		if quote != 0 {
-			if char == '\\' {
+			switch char {
+			case '\\':
 				i++
-			} else if char == quote {
+			case quote:
 				quote = 0
 			}
 			continue
