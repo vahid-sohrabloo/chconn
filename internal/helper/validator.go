@@ -160,21 +160,20 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 	}
 	var columns []ColumnData
 	var openFunc int
-	var quote byte
+	var hasBacktick bool
 	cur := 0
-	for i := 0; i < len(b); i++ {
-		char := b[i]
-		if quote != 0 {
-			switch char {
-			case '\\':
-				i++
-			case quote:
-				quote = 0
+	for i, char := range b {
+		if char == '`' {
+			if !hasBacktick {
+				hasBacktick = true
+				continue
+			}
+			if b[i-1] != '\\' {
+				hasBacktick = false
 			}
 			continue
 		}
-		if char == '`' || char == '\'' {
-			quote = char
+		if hasBacktick {
 			continue
 		}
 		if char == ',' {
@@ -218,12 +217,8 @@ func SplitNameType(b []byte) (ColumnData, error) {
 	// for example: `date f` Array(String)
 	if b[0] == '`' {
 		b = b[1:]
-		for i := 0; i < len(b); i++ {
-			if b[i] == '\\' {
-				i++
-				continue
-			}
-			if b[i] == '`' {
+		for i, char := range b {
+			if char == '`' && (i == 0 || b[i-1] != '\\') {
 				if i+2 > len(b) {
 					return ColumnData{}, fmt.Errorf("missing type after %s", b)
 				}
