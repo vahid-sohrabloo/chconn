@@ -12,9 +12,18 @@ type TuplePhone struct {
 	Type   int8   `db:"type" chtype:"Int8"`
 }
 
+// TupleScore is a Map's Tuple value: chconn's Tuple2 needs the untagged
+// fields Col1 and Col2.
+type TupleScore struct {
+	Col1 string
+	Col2 float32
+}
+
 //go:generate go tool chgen columns
 type TupleModel struct {
-	Name    string       `db:"name" chtype:"String"`
-	Address TupleAddress `db:"address" chtype:"Tuple(city String, zip_code Int32)"`
-	Phones  []TuplePhone `db:"phones" chtype:"Nested(number String, type Int8)"`
+	Name    string                `db:"name" chtype:"String"`
+	Address TupleAddress          `db:"address" chtype:"Tuple(city String, zip_code Int32)"`
+	Phones  []TuplePhone          `db:"phones" chtype:"Nested(number String, type Int8)"`
+	Scores  map[string]TupleScore `db:"scores" chtype:"SimpleAggregateFunction(maxMap, Map(String, Tuple(String, Float32)))"`
+	Ranks   map[string]TupleScore `db:"ranks" chtype:"Map(LowCardinality(String), Tuple(name String, score Float32))"`
 }

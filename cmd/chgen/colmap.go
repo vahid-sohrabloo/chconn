@@ -30,13 +30,9 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 	chType = strings.TrimSpace(chType)
 
 	// Strip SimpleAggregateFunction(func, X) wrapper first.
-	if strings.HasPrefix(chType, "SimpleAggregateFunction(") && strings.HasSuffix(chType, ")") {
-		args := chType[len("SimpleAggregateFunction(") : len(chType)-1]
-		comma := findTopLevelComma(args)
-		if comma < 0 {
-			return colInfo{}, fmt.Errorf("invalid SimpleAggregateFunction: %q", chType)
-		}
-		chType = strings.TrimSpace(args[comma+1:])
+	chType, err := unwrapSimpleAggregate(chType)
+	if err != nil {
+		return colInfo{}, err
 	}
 
 	// Handle Nullable wrapper: goType *T writes nil as NULL; a plain T is
@@ -225,6 +221,10 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 		if err != nil {
 			return colInfo{}, fmt.Errorf("map value: %w", err)
 		}
+		// The resolver builds a Tuple value from the Go struct (mapTupleValue).
+		if valInfo.isTuple || valInfo.isNested {
+			return colInfo{}, fmt.Errorf("map value: %q is not supported", valChType)
+		}
 		// Map(K, Nullable(V)): value is nullable → MapNullable
 		if valInfo.isNullable {
 			innerValGoType, isPtr := strings.CutPrefix(valGoType, "*")
@@ -287,6 +287,60 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 	}
 
 	return ci, nil
+}
+
+// unwrapSimpleAggregate returns X from SimpleAggregateFunction(func, X) and
+// any other chtype unchanged.
+func unwrapSimpleAggregate(chType string) (string, error) {
+	if !strings.HasPrefix(chType, "SimpleAggregateFunction(") || !strings.HasSuffix(chType, ")") {
+		return chType, nil
+	}
+	args := chType[len("SimpleAggregateFunction(") : len(chType)-1]
+	comma := findTopLevelComma(args)
+	if comma < 0 {
+		return "", fmt.Errorf("invalid SimpleAggregateFunction: %q", chType)
+	}
+	return strings.TrimSpace(args[comma+1:]), nil
+}
+
+// mapTupleArgs returns the key and value chtypes of Map(K, Tuple(...)), also
+// inside SimpleAggregateFunction, and ok=false for any other chtype.
+func mapTupleArgs(chType string) (keyChType, valChType string, ok bool) {
+	chType, err := unwrapSimpleAggregate(strings.TrimSpace(chType))
+	if err != nil || !strings.HasPrefix(chType, "Map(") || !strings.HasSuffix(chType, ")") {
+		return "", "", false
+	}
+	args := chType[len("Map(") : len(chType)-1]
+	comma := findTopLevelComma(args)
+	if comma < 0 {
+		return "", "", false
+	}
+	keyChType = strings.TrimSpace(args[:comma])
+	valChType = strings.TrimSpace(args[comma+1:])
+	return keyChType, valChType, strings.HasPrefix(valChType, "Tuple(") && strings.HasSuffix(valChType, ")")
+}
+
+// tupleElemTypes returns the element types of Tuple(T1, ...) or Tuple(a T1, ...).
+func tupleElemTypes(chType string) []string {
+	args := chType[len("Tuple(") : len(chType)-1]
+	var elems []string
+	for {
+		comma := findTopLevelComma(args)
+		elem := args
+		if comma >= 0 {
+			elem = args[:comma]
+		}
+		elem = strings.TrimSpace(elem)
+		// A named element is "name Type"; a type has no space before its "(".
+		if i := strings.IndexAny(elem, " ("); i >= 0 && elem[i] == ' ' {
+			elem = strings.TrimSpace(elem[i+1:])
+		}
+		elems = append(elems, elem)
+		if comma < 0 {
+			return elems
+		}
+		args = args[comma+1:]
+	}
 }
 
 // innerConstructor strips the leading "column." from a constructor expression

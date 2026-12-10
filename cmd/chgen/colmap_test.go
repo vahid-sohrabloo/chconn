@@ -230,6 +230,11 @@ func TestColMapping_Map(t *testing.T) {
 		assert.Equal(t, "*column.Map[string, uint64]", info.fieldType)
 		assert.Equal(t, "column.NewMap[string, uint64](column.NewString(), column.New[uint64]())", info.constructor)
 	})
+
+	t.Run("map[string]Score/Map(String,Tuple(String,Float32))", func(t *testing.T) {
+		_, err := colMapping("map[string]Score", "Map(String, Tuple(String, Float32))")
+		require.ErrorContains(t, err, `map value: "Tuple(String, Float32)" is not supported`)
+	})
 }
 
 // TestColMapping_FixedString covers [2]byte/FixedString(2) and [2]byte/LowCardinality(FixedString(2)).
