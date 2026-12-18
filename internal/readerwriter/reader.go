@@ -1,6 +1,7 @@
 package readerwriter
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"fmt"
@@ -60,6 +61,30 @@ func (r *Reader) CheckLen(n, size int) error {
 		return fmt.Errorf("%d items of %d bytes exceed the %d bytes left: %w", n, size, left, io.ErrUnexpectedEOF)
 	}
 	return nil
+}
+
+// Buffered returns the bytes the input has already read ahead, without
+// consuming them, or nil when the input can't expose them. The slice is valid
+// until the next read; consume what was used with Discard.
+func (r *Reader) Buffered() []byte {
+	switch in := r.input.(type) {
+	case *bufio.Reader:
+		b, _ := in.Peek(in.Buffered())
+		return b
+	case *compressReader:
+		return in.data[in.pos:]
+	}
+	return nil
+}
+
+// Discard consumes n bytes of those Buffered returned.
+func (r *Reader) Discard(n int) {
+	switch in := r.input.(type) {
+	case *bufio.Reader:
+		_, _ = in.Discard(n)
+	case *compressReader:
+		in.pos += int64(n)
+	}
 }
 
 // Uvarint read variable uint64 value
