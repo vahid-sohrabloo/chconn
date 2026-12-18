@@ -569,6 +569,8 @@ func (c *StringBase[T]) readValue() error {
 			n := min(p.end-start, maxStringChunk)
 			c.vals = slices.Grow(c.vals, n)[:start+n]
 			if _, err := c.r.Read(c.vals[start:]); err != nil {
+				// == on purpose, as io.ReadFull does: the compress reader wraps EOF, and
+				// that must stay an error, not become ErrUnexpectedEOF.
 				if err == io.EOF && start > p.start {
 					err = io.ErrUnexpectedEOF
 				}
