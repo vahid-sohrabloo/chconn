@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"slices"
 
@@ -504,7 +505,9 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 			var p stringPos
 			for i < c.numRow {
 				l, n := binary.Uvarint(buf[off:])
-				if n <= 0 || l > uint64(len(buf)-off-n) {
+				// A non-minimal length (last prefix byte 0) goes through
+				// readValue, which rewrites it minimally as Delete expects.
+				if n <= 0 || (n > 1 && buf[off+n-1] == 0) || l > uint64(len(buf)-off-n) {
 					break
 				}
 				p.start = base + off + n
@@ -551,6 +554,10 @@ func (c *StringBase[T]) readValue() error {
 	l, err := c.r.Uvarint()
 	if err != nil {
 		return fmt.Errorf("error read string len: %w", err)
+	}
+	// int(l) would truncate on 32-bit targets.
+	if l > math.MaxInt {
+		return fmt.Errorf("error read string: invalid length %d: %w", l, io.ErrUnexpectedEOF)
 	}
 	// append length of string to make sure has the same data for write
 	c.vals = binary.AppendUvarint(c.vals, l)

@@ -114,6 +114,37 @@ func TestStringReadRawHugeLength(t *testing.T) {
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }
 
+func TestStringReadRawLengthAboveMaxInt32(t *testing.T) {
+	// on 32-bit targets int(1<<40) is 0, which must not read as an empty string
+	data := binary.AppendUvarint(nil, 1<<40)
+	data = append(data, "abc"...)
+	for name, r := range map[string]*readerwriter.Reader{
+		"bufio16": readerwriter.NewReader(bufio.NewReaderSize(bytes.NewReader(data), 16)),
+		"plain":   plainReader(data),
+	} {
+		_, err := readStrings(r, 1)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF, name)
+	}
+}
+
+func TestStringReadRawNonMinimalLength(t *testing.T) {
+	// "", "a" with a two-byte length prefix (81 00), "b"
+	data := []byte{0x00, 0x81, 0x00, 'a', 0x01, 'b'}
+	for name, r := range map[string]*readerwriter.Reader{
+		"bufio16": readerwriter.NewReader(bufio.NewReaderSize(bytes.NewReader(data), 16)),
+		"plain":   plainReader(data),
+	} {
+		c, err := readStrings(r, 3)
+		require.NoError(t, err, name)
+		require.Equal(t, []string{"", "a", "b"}, c.Data(), name)
+		// vals keeps minimal prefixes, which Delete relies on
+		require.Equal(t, []byte{0x00, 0x01, 'a', 0x01, 'b'}, c.vals, name)
+		c.Delete(1, 2)
+		require.Equal(t, []string{"", "b"}, c.Data(), name)
+		require.Equal(t, []byte{0x00, 0x01, 'b'}, c.vals, name)
+	}
+}
+
 func BenchmarkStringReadRaw(b *testing.B) {
 	const rows = 65536
 	vals := make([]string, rows)
