@@ -495,26 +495,35 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 		return fmt.Errorf("error read string: %w", err)
 	}
 
-	var p stringPos
-	for i := 0; i < c.numRow; i++ {
-		l, err := c.r.Uvarint()
-		if err != nil {
-			return fmt.Errorf("error read string len: %w", err)
-		}
-		// append length of string to make sure has the same data for write
-		c.vals = binary.AppendUvarint(c.vals, l)
-		p.start = len(c.vals)
-		p.end = len(c.vals) + int(l)
-		if l > 0 {
-			if err := c.r.CheckLen(int(l), 1); err != nil {
-				return fmt.Errorf("error read string: %w", err)
+	for i := 0; i < c.numRow; {
+		// Take every whole value already in the read buffer with one copy.
+		// vals keeps the wire bytes, length prefixes included, as Write needs.
+		if buf := c.r.Buffered(); len(buf) > 0 {
+			base := len(c.vals)
+			off := 0
+			var p stringPos
+			for i < c.numRow {
+				l, n := binary.Uvarint(buf[off:])
+				if n <= 0 || l > uint64(len(buf)-off-n) {
+					break
+				}
+				p.start = base + off + n
+				off += n + int(l)
+				p.end = base + off
+				c.pos = append(c.pos, p)
+				i++
 			}
-			c.vals = append(c.vals, make([]byte, l)...)
-			if _, err := c.r.Read(c.vals[p.start:p.end]); err != nil {
-				return fmt.Errorf("error read string: %w", err)
+			if off > 0 {
+				c.vals = append(c.vals, buf[:off]...)
+				c.r.Discard(off)
+				continue
 			}
 		}
-		c.pos = append(c.pos, p)
+		// The next value is not whole in the buffer: read it on its own.
+		if err := c.readValue(); err != nil {
+			return err
+		}
+		i++
 	}
 
 	if c.columnHeader.IsSparse {
@@ -531,6 +540,43 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 		c.pos = helper.ResetSlice(c.pos, bSize, false)
 		copy(c.pos, c.sparseDataPos)
 	}
+	return nil
+}
+
+// maxStringChunk bounds how far vals grows ahead of the bytes read.
+const maxStringChunk = 1 << 20
+
+// readValue reads one length-prefixed value into vals.
+func (c *StringBase[T]) readValue() error {
+	l, err := c.r.Uvarint()
+	if err != nil {
+		return fmt.Errorf("error read string len: %w", err)
+	}
+	// append length of string to make sure has the same data for write
+	c.vals = binary.AppendUvarint(c.vals, l)
+	p := stringPos{start: len(c.vals), end: len(c.vals) + int(l)}
+	if l > 0 {
+		if err := c.r.CheckLen(int(l), 1); err != nil {
+			return fmt.Errorf("error read string: %w", err)
+		}
+		if p.end < p.start {
+			return fmt.Errorf("error read string: invalid length %d: %w", l, io.ErrUnexpectedEOF)
+		}
+		// Grow as the bytes arrive, so a corrupt length can't allocate
+		// more than the input holds.
+		for len(c.vals) < p.end {
+			start := len(c.vals)
+			n := min(p.end-start, maxStringChunk)
+			c.vals = slices.Grow(c.vals, n)[:start+n]
+			if _, err := c.r.Read(c.vals[start:]); err != nil {
+				if err == io.EOF && start > p.start {
+					err = io.ErrUnexpectedEOF
+				}
+				return fmt.Errorf("error read string: %w", err)
+			}
+		}
+	}
+	c.pos = append(c.pos, p)
 	return nil
 }
 
