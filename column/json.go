@@ -206,6 +206,10 @@ func (c *JSON) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo)
 	}
 }
 
+// maxJSONDynamicPaths is the server's hard limit on max_dynamic_paths.
+const maxJSONDynamicPaths = 10000
+
+//nolint:gocyclo
 func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
 	// V1 (version 0) has an extra max_dynamic_paths field before the path count
 	if c.serializationVersion == jsonObjectV1SerializationVersion {
@@ -232,6 +236,9 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 	totalDynamicPaths, err := r.Uvarint()
 	if err != nil {
 		return fmt.Errorf("json: read dynamic path count: %w", err)
+	}
+	if totalDynamicPaths > maxJSONDynamicPaths {
+		return fmt.Errorf("json: header names %d dynamic paths, more than %d: %w", totalDynamicPaths, maxJSONDynamicPaths, io.ErrUnexpectedEOF)
 	}
 
 	// Clear dynamic state

@@ -1,8 +1,10 @@
 package column
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -58,4 +60,49 @@ func TestDynamicReadHeaderNotDynamic(t *testing.T) {
 		err := c.ReadHeader(readerwriter.NewReader(bytes.NewReader(dynamicHeaderBytes(2, 0))), &shared.ServerInfo{})
 		require.ErrorContains(t, err, "not a Dynamic type")
 	})
+}
+
+// streamReader hides the input's length from Reader.CheckLen, as a network
+// connection does.
+func streamReader(b []byte) *readerwriter.Reader {
+	return readerwriter.NewReader(bufio.NewReader(bytes.NewReader(b)))
+}
+
+func TestDynamicReadHeaderHugeTypeName(t *testing.T) {
+	for _, n := range []uint64{maxDynamicTypeNameLen + 1, 1 << 62} {
+		b := u64Bytes(2)
+		b = binary.AppendUvarint(b, 1) // one type
+		b = binary.AppendUvarint(b, n) // the length of its name
+		c := NewDynamic()
+		require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
+		require.NotPanics(t, func() {
+			err := c.ReadHeader(streamReader(b), &shared.ServerInfo{})
+			require.ErrorContains(t, err, "type name length")
+		})
+	}
+}
+
+func TestDynamicReadHeaderTooManyTypes(t *testing.T) {
+	b := u64Bytes(2)
+	b = binary.AppendUvarint(b, 300)
+	for i := range 300 {
+		b = binary.AppendUvarint(b, uint64(len(fmt.Sprintf("FixedString(%d)", i+1))))
+		b = fmt.Appendf(b, "FixedString(%d)", i+1)
+	}
+	b = append(b, u64Bytes(0)...)
+	c := NewDynamic()
+	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
+	require.NotPanics(t, func() {
+		err := c.ReadHeader(streamReader(b), &shared.ServerInfo{})
+		require.ErrorContains(t, err, "300 types")
+	})
+}
+
+func TestJSONReadHeaderTooManyDynamicPaths(t *testing.T) {
+	b := u64Bytes(jsonObjectV2SerializationVersion)
+	b = binary.AppendUvarint(b, maxJSONDynamicPaths+1)
+	c := NewJSON()
+	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("JSON")}))
+	err := c.ReadHeader(streamReader(b), &shared.ServerInfo{})
+	require.ErrorContains(t, err, "10001 dynamic paths")
 }
