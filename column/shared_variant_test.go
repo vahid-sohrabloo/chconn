@@ -170,7 +170,7 @@ func TestSharedVariantRowAndScanErrors(t *testing.T) {
 func TestSharedVariantToJSON(t *testing.T) {
 	for _, tc := range []struct{ hex, want string }{
 		{"07 fb", `-5`},
-		{"22 03 0500000000000000", `"5"`}, // Interval(Second)
+		{"22 03 0500000000000000", `"5"`}, // an Interval of seconds
 		{"34 03 0500000000000000", `"5"`}, // Time64(3)
 		{"0a 0500000000000000", `"5"`},    // Int64
 		{"15 05 68656c6c6f", `"hello"`},
