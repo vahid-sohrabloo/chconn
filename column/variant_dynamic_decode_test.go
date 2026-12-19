@@ -31,7 +31,7 @@ func TestVariantReadHeaderDiscriminatorsMode(t *testing.T) {
 
 	c = newCol()
 	err := c.ReadHeader(readerwriter.NewReader(bytes.NewReader(u64Bytes(1))), &shared.ServerInfo{})
-	require.EqualError(t, err, "Variant: compact discriminators are not supported; set use_compact_variant_discriminators_in_merge_tree=0")
+	require.EqualError(t, err, "Variant: compact discriminators mode is not supported (servers send the basic mode in Native)")
 
 	c = newCol()
 	err = c.ReadHeader(readerwriter.NewReader(bytes.NewReader(u64Bytes(7))), &shared.ServerInfo{})

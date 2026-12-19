@@ -127,7 +127,7 @@ func (c *Variant) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	case 0:
 	case 1:
 		//nolint:err113
-		return fmt.Errorf("Variant: compact discriminators are not supported; set use_compact_variant_discriminators_in_merge_tree=0")
+		return fmt.Errorf("Variant: compact discriminators mode is not supported (servers send the basic mode in Native)")
 	default:
 		//nolint:err113
 		return fmt.Errorf("Variant: unknown discriminators mode %d", mode)
