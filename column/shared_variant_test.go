@@ -1,8 +1,10 @@
 package column
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/hex"
-	"net"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
@@ -29,8 +31,10 @@ var sharedVariantCases = []struct {
 }{
 	{"Int8", "07 fb", int8(-5)},
 	{"String", "15 05 68656c6c6f", "hello"},
-	{"IPv6", "29 20010db8000000000000000000000001", net.ParseIP("2001:db8::1")},
-	{"IPv4", "28 04030201", net.IPv4(1, 2, 3, 4).To4()},
+	{"IPv6", "29 20010db8000000000000000000000001", types.IPv6FromAddr(netip.MustParseAddr("2001:db8::1"))},
+	{"IPv4", "28 04030201", types.IPv4FromAddr(netip.MustParseAddr("1.2.3.4"))},
+	{"UUID", "1d efcdab8967452301efcdab8967452301",
+		types.UUIDFromBigEndian([16]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef})},
 	{"Array(String)", "1e 15 02 0161 026263", []any{"a", "bc"}},
 	{"Array(Nullable(Int32))", "1e 23 09 02 01 00 03000000", []any{nil, int32(3)}},
 	{"Array(Array(UInt8))", "1e 1e 01 02 01 01 00", []any{[]any{uint8(1)}, []any{}}},
@@ -121,8 +125,8 @@ func TestSharedVariantDecodeInvalid(t *testing.T) {
 		{"huge array", "1e 01 ffffffffffffffff7f", "elements"},
 		{"array over bytes", "1e 01 05 01 02", "elements"},
 		// Arrays of Nothing take no bytes per element; the element budget stops them.
-		{"Nothing array", "1e 00 ffffff07", "elements"},
-		{"nested Nothing arrays", "1e 1e 00 04 808020 808020 808020 808020", "elements"},
+		{"Nothing array", "1e 00 ffffff07", "more values than"},
+		{"nested Nothing arrays", "1e 1e 00 04 808020 808020 808020 808020", "more values than"},
 		{"huge map", "27 15 15 ffffffffffffffff7f", "elements"},
 		{"huge string", "15 ffffffffffffffff7f", "string"},
 		{"deep type", deep, "depth"},
@@ -179,4 +183,60 @@ func TestSharedVariantToJSON(t *testing.T) {
 		c.Append(string(sharedHex(t, tc.hex)))
 		assert.Equal(t, tc.want, string(c.ToJSON(0, false, nil)), tc.hex)
 	}
+}
+
+// Tuple fields and Nothing values take no bytes; each decoded value spends from
+// the element budget so a small value cannot make a huge result.
+func TestSharedVariantDecodeTupleBudget(t *testing.T) {
+	// Array(Tuple(Nothing x 100)) of 2^20 elements: 106 bytes.
+	nothing := []byte{0x1e, 0x1f}
+	nothing = binary.AppendUvarint(nothing, 100)
+	nothing = append(nothing, make([]byte, 100)...)
+	nothing = binary.AppendUvarint(nothing, 1<<20)
+
+	// Array(Tuple(UInt8, Nothing x 5000)) of 5000 elements: about 10 KB.
+	wide := []byte{0x1e, 0x1f}
+	wide = binary.AppendUvarint(wide, 5001)
+	wide = append(wide, 0x01)
+	wide = append(wide, make([]byte, 5000)...)
+	wide = binary.AppendUvarint(wide, 5000)
+	wide = append(wide, bytes.Repeat([]byte{7}, 5000)...)
+
+	for name, data := range map[string][]byte{"Tuple(Nothing x100)": nothing, "Tuple(UInt8, Nothing x5000)": wide} {
+		t.Run(name, func(t *testing.T) {
+			_, err := decodeSharedValue(data)
+			require.ErrorContains(t, err, "more values than")
+			c := NewSharedVariant()
+			c.Append(string(data))
+			assert.Equal(t, "null", string(c.ToJSON(0, false, nil)))
+		})
+	}
+}
+
+func TestSharedVariantDecodeBudgetAllowsLargeValue(t *testing.T) {
+	// Array(UInt8) of 2^20 elements: one value per byte fits the budget.
+	data := binary.AppendUvarint([]byte{0x1e, 0x01}, 1<<20)
+	data = append(data, make([]byte, 1<<20)...)
+	got, err := decodeSharedValue(data)
+	require.NoError(t, err)
+	require.Len(t, got, 1<<20)
+	c := NewSharedVariant()
+	c.Append(string(data))
+	assert.Equal(t, 2*(1<<20)+1, len(c.ToJSON(0, false, nil)))
+}
+
+func TestSharedVariantDecodeMapComparableKeys(t *testing.T) {
+	uuid := sharedHex(t, "efcdab8967452301efcdab8967452301")
+	got, err := decodeSharedValue(sharedHex(t, "27 1d 01 01 efcdab8967452301efcdab8967452301 05"))
+	require.NoError(t, err)
+	assert.Equal(t, map[any]any{types.UUID(uuid): uint8(5)}, got)
+
+	ip := sharedHex(t, "20010db8000000000000000000000001")
+	got, err = decodeSharedValue(sharedHex(t, "27 29 01 01 20010db8000000000000000000000001 05"))
+	require.NoError(t, err)
+	assert.Equal(t, map[any]any{types.IPv6(ip): uint8(5)}, got)
+
+	got, err = decodeSharedValue(sharedHex(t, "27 28 01 01 04030201 05"))
+	require.NoError(t, err)
+	assert.Equal(t, map[any]any{types.IPv4{4, 3, 2, 1}: uint8(5)}, got)
 }

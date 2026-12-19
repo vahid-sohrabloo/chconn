@@ -1,13 +1,11 @@
 package column
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"reflect"
 	"strconv"
 	"time"
@@ -149,8 +147,15 @@ func (t *sharedType) noBytes() bool {
 // that type in its binary (RowBinary) encoding.
 type sharedReader struct {
 	data []byte
-	// budget is the Array and Map elements left for the whole value.
+	// size is the length of the whole value.
+	size int
+	// budget is the values left to decode for the whole value: every value,
+	// including Array and Map elements, Tuple fields and NULLs, spends one.
 	budget int
+}
+
+func newSharedReader(data []byte) sharedReader {
+	return sharedReader{data: data, size: len(data), budget: sharedMaxEmptyElements + len(data)}
 }
 
 var errSharedTruncated = fmt.Errorf("shared variant: truncated value: %w", io.ErrUnexpectedEOF)
@@ -207,8 +212,8 @@ func (r *sharedReader) items(what string) (int, error) {
 }
 
 // count reads an Array or Map element count. Each element takes at least a
-// byte unless none of types takes any, and spends from the budget of the
-// whole value, so nested elements of no bytes cannot multiply.
+// byte unless none of elems takes any, and is at most the budget left: each
+// element spends from it as it is read.
 func (r *sharedReader) count(elems ...sharedType) (int, error) {
 	n, err := r.uvarint()
 	if err != nil {
@@ -223,16 +228,29 @@ func (r *sharedReader) count(elems ...sharedType) (int, error) {
 		return 0, fmt.Errorf("shared variant: %d elements, more than the %d bytes left", n, len(r.data))
 	}
 	if n > uint64(r.budget) {
-		//nolint:err113
-		return 0, fmt.Errorf("shared variant: %d elements, more than the %d allowed", n, r.budget)
+		return 0, r.errBudget()
 	}
-	r.budget -= int(n)
 	return int(n), nil
+}
+
+// spend takes one value from the budget.
+func (r *sharedReader) spend() error {
+	if r.budget == 0 {
+		return r.errBudget()
+	}
+	r.budget--
+	return nil
+}
+
+func (r *sharedReader) errBudget() error {
+	//nolint:err113
+	return fmt.Errorf("shared variant: more values than the %d a value of %d bytes may hold",
+		sharedMaxEmptyElements+r.size, r.size)
 }
 
 // decodeSharedValue decodes one value of a Dynamic's shared variant.
 func decodeSharedValue(data []byte) (any, error) {
-	r := sharedReader{data: data, budget: sharedMaxEmptyElements + len(data)}
+	r := newSharedReader(data)
 	t, err := r.readType(1)
 	if err != nil {
 		return nil, err
@@ -449,9 +467,17 @@ func (t *sharedType) fixedSize() int {
 }
 
 // readValue reads one binary value of type t.
+func (r *sharedReader) readValue(t *sharedType) (any, error) {
+	if err := r.spend(); err != nil {
+		return nil, err
+	}
+	return r.readUncharged(t)
+}
+
+// readUncharged is readValue without spending from the budget.
 //
 //nolint:gocyclo,funlen
-func (r *sharedReader) readValue(t *sharedType) (any, error) {
+func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 	if n := t.fixedSize(); n > 0 || t.idx == helper.BinaryTypeIndexFixedString {
 		d, err := r.take(n)
 		if err != nil {
@@ -574,7 +600,7 @@ func fixedValue(t *sharedType, d []byte) any {
 	case helper.BinaryTypeIndexDateTimeUTC, helper.BinaryTypeIndexDateTimeWithTimezone:
 		return toTime(int64(binary.LittleEndian.Uint32(d)), 0, t.loc)
 	case helper.BinaryTypeIndexIPv4:
-		return net.IP{d[3], d[2], d[1], d[0]}
+		return types.IPv4(d)
 	case helper.BinaryTypeIndexDecimal32:
 		return types.Decimal32(binary.LittleEndian.Uint32(d))
 	case helper.BinaryTypeIndexUInt64:
@@ -596,9 +622,9 @@ func fixedValue(t *sharedType, d []byte) any {
 	case helper.BinaryTypeIndexDecimal128:
 		return types.Decimal128(le128(d).Int128())
 	case helper.BinaryTypeIndexUUID:
-		return bytes.Clone(d)
+		return types.UUID(d)
 	case helper.BinaryTypeIndexIPv6:
-		return net.IP(bytes.Clone(d))
+		return types.IPv6(d)
 	case helper.BinaryTypeIndexUInt256:
 		return types.Uint256{Lo: le128(d), Hi: le128(d[16:])}
 	case helper.BinaryTypeIndexInt256:
@@ -630,7 +656,7 @@ func (c *SharedVariant) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byt
 	if len(data) == 0 {
 		return append(b, "null"...)
 	}
-	r := sharedReader{data: data, budget: sharedMaxEmptyElements + len(data)}
+	r := newSharedReader(data)
 	t, err := r.readType(1)
 	if err != nil {
 		return append(b, "null"...)
@@ -658,6 +684,9 @@ func appendQuoted(b []byte, ignoreDoubleQuotes bool, appendValue func([]byte) []
 //
 //nolint:gocyclo,funlen
 func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []byte) ([]byte, error) {
+	if err := r.spend(); err != nil {
+		return b, err
+	}
 	switch t.idx {
 	case helper.BinaryTypeIndexArray:
 		n, err := r.count(t.elems[0])
@@ -730,7 +759,7 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 		return r.appendJSON(&t.elems[0], ignoreDoubleQuotes, b)
 	}
 
-	v, err := r.readValue(t)
+	v, err := r.readUncharged(t)
 	if err != nil {
 		return b, err
 	}
@@ -789,10 +818,6 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.Append(int(t.scale), b) }), nil
 	case appender:
 		return appendQuoted(b, ignoreDoubleQuotes, v.Append), nil
-	case []byte: // UUID
-		return appendQuoted(b, ignoreDoubleQuotes, types.UUID(v).Append), nil
-	case net.IP:
-		return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(v.String())), nil
 	case time.Time:
 		layout := time.DateTime
 		switch t.idx {

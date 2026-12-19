@@ -2,7 +2,7 @@ package column_test
 
 import (
 	"context"
-	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
@@ -25,6 +25,8 @@ func TestDynamicSharedVariantRead(t *testing.T) {
 	defer conn.Close()
 	skipIfCHBelow(t, conn.ServerInfo(), 25, 3, "Dynamic type")
 
+	uuid := types.UUIDFromBigEndian([16]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+		0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef})
 	tehran, err := time.LoadLocation("Asia/Tehran")
 	require.NoError(t, err)
 	cases := []struct {
@@ -32,8 +34,12 @@ func TestDynamicSharedVariantRead(t *testing.T) {
 		want any
 	}{
 		{"toInt8(-5)", int8(-5)},
-		{"toIPv6('2001:db8::1')", net.ParseIP("2001:db8::1")},
-		{"toIPv4('1.2.3.4')", net.IP{1, 2, 3, 4}},
+		{"toIPv6('2001:db8::1')", types.IPv6FromAddr(netip.MustParseAddr("2001:db8::1"))},
+		{"toIPv4('1.2.3.4')", types.IPv4FromAddr(netip.MustParseAddr("1.2.3.4"))},
+		{"toUUID('01234567-89ab-cdef-0123-456789abcdef')", uuid},
+		{"map(toUUID('01234567-89ab-cdef-0123-456789abcdef'), toUInt8(5))", map[any]any{uuid: uint8(5)}},
+		{"map(toIPv6('2001:db8::1'), toUInt8(6))",
+			map[any]any{types.IPv6FromAddr(netip.MustParseAddr("2001:db8::1")): uint8(6)}},
 		{"'hello'", "hello"},
 		{"array('a', 'bc')", []any{"a", "bc"}},
 		{"toDecimal64(-12.345, 3)", types.Decimal64(-12345)},
