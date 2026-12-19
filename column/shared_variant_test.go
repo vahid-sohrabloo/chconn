@@ -1,0 +1,182 @@
+package column
+
+import (
+	"encoding/hex"
+	"net"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
+)
+
+func sharedHex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
+	require.NoError(t, err)
+	return b
+}
+
+// The bytes are values a ClickHouse 26.8 server wrote to the shared variant of
+// a Dynamic(max_types=0) column.
+var sharedVariantCases = []struct {
+	name string
+	hex  string
+	want any
+}{
+	{"Int8", "07 fb", int8(-5)},
+	{"String", "15 05 68656c6c6f", "hello"},
+	{"IPv6", "29 20010db8000000000000000000000001", net.ParseIP("2001:db8::1")},
+	{"IPv4", "28 04030201", net.IPv4(1, 2, 3, 4).To4()},
+	{"Array(String)", "1e 15 02 0161 026263", []any{"a", "bc"}},
+	{"Array(Nullable(Int32))", "1e 23 09 02 01 00 03000000", []any{nil, int32(3)}},
+	{"Array(Array(UInt8))", "1e 1e 01 02 01 01 00", []any{[]any{uint8(1)}, []any{}}},
+	{"Map(String, Int32)", "27 15 09 01 01 6b 07000000", map[any]any{"k": int32(7)}},
+	{"LowCardinality(String)", "26 15 02 6c63", "lc"},
+	{"Array(LowCardinality(Nullable(String)))", "1e 26 23 15 02 00 01 78 01", []any{"x", nil}},
+	{"FixedString(3)", "16 03 616200", "ab\x00"},
+	{"Enum8", "17 02 01 62 fe 01 61 01 fe", int8(-2)},
+	{"Enum16", "18 01 01 7a 2c01 2c01", int16(300)},
+	{"Int128", "0b fdffffffffffffffffffffffffffffff", types.Int128{Lo: 0xfffffffffffffffd, Hi: -1}},
+	{"UInt128", "05 05000000000000000000000000000000", types.Uint128{Lo: 5}},
+	{"Int256", "0c feffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+		types.Int256{Lo: types.Uint128{Lo: 0xfffffffffffffffe, Hi: 0xffffffffffffffff},
+			Hi: types.Int128{Lo: 0xffffffffffffffff, Hi: -1}}},
+	{"UInt256", "06 0600000000000000000000000000000000000000000000000000000000000000",
+		types.Uint256{Lo: types.Uint128{Lo: 6}}},
+	{"Decimal32(9, 2)", "19 09 02 96000000", types.Decimal32(150)},
+	{"Decimal64(18, 3)", "1a 12 03 c7cfffffffffffff", types.Decimal64(-12345)},
+	{"Decimal128(38, 4)", "1b 26 04 68c5ffffffffffffffffffffffffffff",
+		types.Decimal128{Lo: 0xffffffffffffc568, Hi: -1}},
+	{"Decimal256(76, 5)", "1c 4c 05 e86e030000000000000000000000000000000000000000000000000000000000",
+		types.Decimal256{Lo: types.Uint128{Lo: 0x36ee8}}},
+	{"Array(Variant(String, UInt64))", "1e 2a 02 15 04 03 01 2a00000000000000 00 0171 ff",
+		[]any{uint64(42), "q", nil}},
+	{"Tuple(a UInt8, b String)", "20 02 0161 01 0162 15 01 0173", []any{uint8(1), "s"}},
+	{"Tuple(UInt8, String)", "1f 02 01 15 01 0178", []any{uint8(1), "x"}},
+	{"Bool", "2d 01", true},
+	{"Float32", "0d 0000c03f", float32(1.5)},
+	{"Date", "0f 0c4d", time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)},
+	{"Date32", "10 229cffff", time.Date(1900, 1, 2, 0, 0, 0, 0, time.UTC)},
+	{"DateTime('UTC')", "12 03 555443 257d9365", time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)},
+	{"DateTime64(3, 'UTC')", "14 03 03 555443 2edb20c88c010000",
+		time.Date(2024, 1, 2, 3, 4, 5, 678000000, time.UTC)},
+	{"DateTime64(3)", "13 03 2edb20c88c010000", time.Date(2024, 1, 2, 3, 4, 5, 678000000, time.UTC)},
+	{"Nothing", "00", nil},
+}
+
+func TestSharedVariantDecode(t *testing.T) {
+	for _, tc := range sharedVariantCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got any
+			var err error
+			require.NotPanics(t, func() { got, err = decodeSharedValue(sharedHex(t, tc.hex)) })
+			require.NoError(t, err)
+			if want, ok := tc.want.(time.Time); ok {
+				gotTime, ok := got.(time.Time)
+				require.True(t, ok, "got %T", got)
+				assert.True(t, want.Equal(gotTime), "want %v, got %v", want, gotTime)
+				return
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestSharedVariantDecodeDateTimeZone(t *testing.T) {
+	got, err := decodeSharedValue(sharedHex(t, "12 0b 417369612f54656872616e ed4b9365"))
+	require.NoError(t, err)
+	tm, ok := got.(time.Time)
+	require.True(t, ok)
+	assert.Equal(t, "Asia/Tehran", tm.Location().String())
+	assert.Equal(t, "2024-01-02 03:04:05", tm.Format(time.DateTime))
+}
+
+func TestSharedVariantDecodeTruncated(t *testing.T) {
+	for _, tc := range sharedVariantCases {
+		full := sharedHex(t, tc.hex)
+		for n := range len(full) {
+			require.NotPanics(t, func() {
+				_, err := decodeSharedValue(full[:n])
+				assert.Error(t, err, "%s cut to %d bytes", tc.name, n)
+			}, "%s cut to %d bytes", tc.name, n)
+		}
+	}
+}
+
+func TestSharedVariantDecodeInvalid(t *testing.T) {
+	deep := strings.Repeat("1e", 100) + "01 00"
+	for _, tc := range []struct {
+		name, hex, err string
+	}{
+		{"trailing bytes", "07 fb 00", "after"},
+		{"unknown type", "ff 00", "unsupported"},
+		{"Dynamic", "2b 20 00", "unsupported"},
+		{"JSON", "30 00", "unsupported"},
+		{"custom", "2c 00", "unsupported"},
+		{"AggregateFunction", "25 00", "unsupported"},
+		{"huge array", "1e 01 ffffffffffffffff7f", "elements"},
+		{"array over bytes", "1e 01 05 01 02", "elements"},
+		// Arrays of Nothing take no bytes per element; the element budget stops them.
+		{"Nothing array", "1e 00 ffffff07", "elements"},
+		{"nested Nothing arrays", "1e 1e 00 04 808020 808020 808020 808020", "elements"},
+		{"huge map", "27 15 15 ffffffffffffffff7f", "elements"},
+		{"huge string", "15 ffffffffffffffff7f", "string"},
+		{"deep type", deep, "depth"},
+		{"bad discriminator", "2a 01 01 05", "discriminator"},
+		{"bad null flag", "23 01 02", "null"},
+		{"DateTime64 precision", "13 0a 0000000000000000", "precision"},
+		{"Decimal scale", "19 09 0a 00000000", "scale"},
+		{"Decimal precision", "19 0a 02 00000000", "precision"},
+		{"unknown time zone", "12 03 78797a 00000000", "time zone"},
+		{"huge tuple", "1f ffffffffffffffff7f", "more than"},
+		{"Map key not comparable", "27 1e 01 01 01 01 01 02 03", "key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NotPanics(t, func() {
+				_, err := decodeSharedValue(sharedHex(t, tc.hex))
+				require.ErrorContains(t, err, tc.err)
+			})
+		})
+	}
+}
+
+func TestSharedVariantRowAndScanErrors(t *testing.T) {
+	c := NewSharedVariant()
+	c.Append(string(sharedHex(t, "07")))    // Int8 with no value
+	c.Append(string(sharedHex(t, "07 fb"))) // Int8(-5)
+	require.NotPanics(t, func() { assert.Nil(t, c.RowAny(0)) })
+	var v any
+	require.Error(t, c.Scan(0, &v))
+	require.NoError(t, c.Scan(1, &v))
+	assert.Equal(t, int8(-5), v)
+	var i8 int8
+	require.Error(t, c.Scan(0, &i8))
+	require.Error(t, c.ScanValue(0, reflect.ValueOf(&v)))
+	require.NotPanics(t, func() { assert.Equal(t, "null", string(c.ToJSON(0, false, nil))) })
+	assert.Equal(t, "-5", string(c.ToJSON(1, false, nil)))
+}
+
+func TestSharedVariantToJSON(t *testing.T) {
+	for _, tc := range []struct{ hex, want string }{
+		{"07 fb", `-5`},
+		{"15 05 68656c6c6f", `"hello"`},
+		{"29 20010db8000000000000000000000001", `"2001:db8::1"`},
+		{"28 04030201", `"1.2.3.4"`},
+		{"1e 23 09 02 01 00 03000000", `[null,3]`},
+		{"27 15 09 01 01 6b 07000000", `{"k":7}`},
+		{"17 02 01 62 fe 01 61 01 fe", `"b"`},
+		{"1a 12 03 c7cfffffffffffff", `"-12.345"`},
+		{"1e 2a 02 15 04 03 01 2a00000000000000 00 0171 ff", `["42","q",null]`},
+		{"0f 0c4d", `"2024-01-02"`},
+		{"14 03 03 555443 2edb20c88c010000", `"2024-01-02 03:04:05.678000000"`},
+		{"1d efcdab8967452301efcdab8967452301", `"01234567-89ab-cdef-0123-456789abcdef"`},
+	} {
+		c := NewSharedVariant()
+		c.Append(string(sharedHex(t, tc.hex)))
+		assert.Equal(t, tc.want, string(c.ToJSON(0, false, nil)), tc.hex)
+	}
+}
