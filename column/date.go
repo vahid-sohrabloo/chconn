@@ -174,6 +174,11 @@ func (c *Date[T]) canAppend(value any) bool {
 	return false
 }
 
+func (c *Date[T]) appendsExactly(value any) bool {
+	_, ok := value.(T)
+	return ok
+}
+
 func (c *Date[T]) AppendAny(value any) error {
 	switch v := value.(type) {
 	case T:

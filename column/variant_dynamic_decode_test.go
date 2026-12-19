@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 func u64Bytes(v uint64) []byte {
@@ -105,4 +107,32 @@ func TestJSONReadHeaderTooManyDynamicPaths(t *testing.T) {
 	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("JSON")}))
 	err := c.ReadHeader(streamReader(b), &shared.ServerInfo{})
 	require.ErrorContains(t, err, "10001 dynamic paths")
+}
+
+// A value goes to the member of its own Go type before a member that only
+// converts it: an int64 is an Int64, not a Date of int64 seconds or a Decimal
+// of int64 units.
+func TestVariantAppendAnyPrefersExactType(t *testing.T) {
+	for _, tc := range []struct {
+		chType string
+		cols   []ColumnCore
+	}{
+		{"Variant(Date, Int64)", []ColumnCore{NewDate[types.Date](), New[int64]()}},
+		{"Variant(DateTime, Int64)", []ColumnCore{NewDate[types.DateTime](), New[int64]()}},
+		{"Variant(Decimal(18, 2), Int64)", []ColumnCore{New[types.Decimal64](), New[int64]()}},
+	} {
+		t.Run(tc.chType, func(t *testing.T) {
+			c := NewVariant(tc.cols...)
+			require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte(tc.chType)}))
+			require.NoError(t, c.AppendAny(int64(5)))
+			assert.Equal(t, int64(5), c.RowAny(0))
+			require.NoError(t, c.ValidateInsert())
+		})
+	}
+
+	// A value no member holds as its own type still goes to one that converts it.
+	c := NewVariant(NewDate[types.Date](), NewString())
+	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Variant(Date, String)")}))
+	require.NoError(t, c.AppendAny(int64(86400)))
+	assert.Equal(t, types.Date(1), c.RowAny(0))
 }
