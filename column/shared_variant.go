@@ -85,12 +85,14 @@ func (c *SharedVariant) ScanValue(row int, value reflect.Value) error {
 	return fmt.Errorf("cannot scan text into %s", val.Type().String())
 }
 
+// Row returns the value of the given row, as RowAny.
 func (c *SharedVariant) Row(row int) any {
 	return c.RowAny(row)
 }
 
 // RowAny returns the value of the given row, or nil when it is NULL or cannot
-// be decoded. Use Scan to get the decode error.
+// be decoded (an unsupported or malformed type). Use Scan to get the decode
+// error.
 func (c *SharedVariant) RowAny(row int) any {
 	v, _ := c.rowValue(row)
 	return v

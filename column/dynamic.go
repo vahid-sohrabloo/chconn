@@ -331,21 +331,30 @@ func (c *Dynamic) AppendMulti(v ...any) {
 }
 
 // Data get all the data in current block as a slice.
+//
+// A value kept in the shared variant that cannot be decoded (an unsupported
+// or malformed type) is nil; use Scan to get its error.
 func (c *Dynamic) Data() []any {
 	return c.variant.Data()
 }
 
 // Read reads all the data in current block and append to the input.
+//
+// A shared variant value that cannot be decoded is nil, as in Data.
 func (c *Dynamic) Read(value []any) []any {
 	return c.variant.Read(value)
 }
 
 // Row return the value of given row
+//
+// A shared variant value that cannot be decoded is nil; use Scan to get its error.
 func (c *Dynamic) Row(row int) any {
 	return c.RowAny(row)
 }
 
 // RowAny return the value of given row as any.
+//
+// A shared variant value that cannot be decoded is nil; use Scan to get its error.
 func (c *Dynamic) RowAny(row int) any {
 	return c.variant.RowAny(row)
 }
