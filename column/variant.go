@@ -118,10 +118,19 @@ func (c *Variant) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	}
 	c.discriminators.r = r
 
-	// ready SerializationVersion.
-	_, err = c.r.Uint64()
+	// Discriminators serialization mode: 0 is basic (one byte per row), 1 is compact.
+	mode, err := c.r.Uint64()
 	if err != nil {
 		return fmt.Errorf("Variant: read version: %w", err)
+	}
+	switch mode {
+	case 0:
+	case 1:
+		//nolint:err113
+		return fmt.Errorf("variant: compact discriminators are not supported; set use_compact_variant_discriminators_in_merge_tree=0")
+	default:
+		//nolint:err113
+		return fmt.Errorf("variant: unknown discriminators mode %d", mode)
 	}
 
 	for i, col := range c.columns {
