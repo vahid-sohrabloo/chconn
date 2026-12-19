@@ -130,17 +130,28 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	}
 
 	if !helper.IsDynamic(c.columnHeader.ChType) {
-		panic("not dynamic")
+		//nolint:err113
+		return fmt.Errorf("dynamic: %q is not a Dynamic type", c.columnHeader.ChType)
 	}
 	version, err := r.Uint64()
 	if err != nil {
 		return fmt.Errorf("dynamic: read version: %w", err)
 	}
 
-	if version != 2 {
+	// Serialization versions: 1 (V1) writes max_types, 2 (V2) does not, 3 is flattened.
+	switch version {
+	case 1:
 		if _, err := r.Uvarint(); err != nil {
 			return fmt.Errorf("dynamic: read max number of columns: %w", err)
 		}
+	case 2:
+	case 3:
+		//nolint:err113
+		return fmt.Errorf("dynamic: the flattened serialization is not supported; " +
+			"set output_format_native_use_flattened_dynamic_and_json_serialization=0")
+	default:
+		//nolint:err113
+		return fmt.Errorf("dynamic: unknown serialization version %d", version)
 	}
 
 	totalTypes, err := r.Uvarint()
