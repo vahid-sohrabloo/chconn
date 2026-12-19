@@ -127,10 +127,10 @@ func (c *Variant) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	case 0:
 	case 1:
 		//nolint:err113
-		return fmt.Errorf("variant: compact discriminators are not supported; set use_compact_variant_discriminators_in_merge_tree=0")
+		return fmt.Errorf("Variant: compact discriminators are not supported; set use_compact_variant_discriminators_in_merge_tree=0")
 	default:
 		//nolint:err113
-		return fmt.Errorf("variant: unknown discriminators mode %d", mode)
+		return fmt.Errorf("Variant: unknown discriminators mode %d", mode)
 	}
 
 	for i, col := range c.columns {

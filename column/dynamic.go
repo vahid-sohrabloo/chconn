@@ -151,7 +151,8 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 		return fmt.Errorf("dynamic: read total types: %w", err)
 	}
 	if totalTypes > maxDynamicTypes {
-		return fmt.Errorf("dynamic: header names %d types, more than %d: %w", totalTypes, maxDynamicTypes, io.ErrUnexpectedEOF)
+		//nolint:err113
+		return fmt.Errorf("dynamic: header names %d types, more than %d", totalTypes, maxDynamicTypes)
 	}
 	if c.variant == nil {
 		c.variant = NewVariant(c.sharedVariant)
@@ -168,12 +169,13 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 		if err != nil {
 			return fmt.Errorf("dynamic: read variant type len: %w", err)
 		}
-		if strLen > maxDynamicTypeNameLen {
-			return fmt.Errorf("dynamic: variant type at index %d: type name length %d is more than %d: %w",
-				i, strLen, maxDynamicTypeNameLen, io.ErrUnexpectedEOF)
-		}
 		if err := r.CheckLen(int(strLen), 1); err != nil {
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
+		}
+		if strLen > maxDynamicTypeNameLen {
+			//nolint:err113
+			return fmt.Errorf("dynamic: variant type at index %d: type name length %d is more than %d",
+				i, strLen, maxDynamicTypeNameLen)
 		}
 		if len(c.columnsType) <= int(i) {
 			c.columnsType = append(c.columnsType, make([]byte, strLen))

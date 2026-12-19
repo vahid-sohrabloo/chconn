@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"testing"
 	"time"
 
@@ -30,11 +31,11 @@ func TestVariantReadHeaderDiscriminatorsMode(t *testing.T) {
 
 	c = newCol()
 	err := c.ReadHeader(readerwriter.NewReader(bytes.NewReader(u64Bytes(1))), &shared.ServerInfo{})
-	require.ErrorContains(t, err, "use_compact_variant_discriminators_in_merge_tree=0")
+	require.EqualError(t, err, "Variant: compact discriminators are not supported; set use_compact_variant_discriminators_in_merge_tree=0")
 
 	c = newCol()
 	err = c.ReadHeader(readerwriter.NewReader(bytes.NewReader(u64Bytes(7))), &shared.ServerInfo{})
-	require.ErrorContains(t, err, "unknown discriminators mode 7")
+	require.EqualError(t, err, "Variant: unknown discriminators mode 7")
 }
 
 func dynamicHeaderBytes(version uint64, extra ...byte) []byte {
@@ -81,6 +82,7 @@ func TestDynamicReadHeaderHugeTypeName(t *testing.T) {
 		require.NotPanics(t, func() {
 			err := c.ReadHeader(streamReader(b), &shared.ServerInfo{})
 			require.ErrorContains(t, err, "type name length")
+			require.NotErrorIs(t, err, io.ErrUnexpectedEOF, "a limit, not short data")
 		})
 	}
 }
@@ -98,6 +100,7 @@ func TestDynamicReadHeaderTooManyTypes(t *testing.T) {
 	require.NotPanics(t, func() {
 		err := c.ReadHeader(streamReader(b), &shared.ServerInfo{})
 		require.ErrorContains(t, err, "300 types")
+		require.NotErrorIs(t, err, io.ErrUnexpectedEOF, "a limit, not short data")
 	})
 }
 
@@ -108,6 +111,7 @@ func TestJSONReadHeaderTooManyDynamicPaths(t *testing.T) {
 	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("JSON")}))
 	err := c.ReadHeader(streamReader(b), &shared.ServerInfo{})
 	require.ErrorContains(t, err, "10001 dynamic paths")
+	require.NotErrorIs(t, err, io.ErrUnexpectedEOF, "a limit, not short data")
 }
 
 // A value goes to the member of its own Go type before a member that only
