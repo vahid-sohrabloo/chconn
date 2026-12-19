@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -135,4 +136,32 @@ func TestVariantAppendAnyPrefersExactType(t *testing.T) {
 	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Variant(Date, String)")}))
 	require.NoError(t, c.AppendAny(int64(86400)))
 	assert.Equal(t, types.Date(1), c.RowAny(0))
+}
+
+func TestVariantAppendAnyNilAndConvertedValues(t *testing.T) {
+	// nil is NULL.
+	c := NewVariant(NewDate[types.Date](), New[int64]())
+	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Variant(Date, Int64)")}))
+	require.NoError(t, c.AppendAny(nil))
+	assert.True(t, c.RowIsNil(0))
+	require.NoError(t, c.ValidateInsert())
+
+	// A time.Time is no member's own type, so it goes to the first member that
+	// converts it: Date sorts before DateTime.
+	c = NewVariant(NewDate[types.Date](), NewDate[types.DateTime]())
+	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Variant(Date, DateTime)")}))
+	require.NoError(t, c.AppendAny(time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)))
+	idx, _ := c.RowPos(0)
+	assert.Equal(t, "Date", c.Columns()[idx].FullType())
+
+	// A string goes to String; FixedString takes only a [N]byte.
+	c = NewVariant(NewFixedString(3), NewString())
+	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Variant(FixedString(3), String)")}))
+	require.NoError(t, c.AppendAny("abcdef"))
+	require.NoError(t, c.AppendAny([3]byte{'a', 'b', 'c'}))
+	idx, _ = c.RowPos(0)
+	assert.Equal(t, "String", c.Columns()[idx].FullType())
+	idx, _ = c.RowPos(1)
+	assert.Equal(t, "FixedString(3)", c.Columns()[idx].FullType())
+	require.NoError(t, c.ValidateInsert())
 }

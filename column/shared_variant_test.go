@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"io"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -105,7 +106,7 @@ func TestSharedVariantDecodeTruncated(t *testing.T) {
 		for n := range len(full) {
 			require.NotPanics(t, func() {
 				_, err := decodeSharedValue(full[:n])
-				assert.Error(t, err, "%s cut to %d bytes", tc.name, n)
+				assert.ErrorIs(t, err, io.ErrUnexpectedEOF, "%s cut to %d bytes", tc.name, n)
 			}, "%s cut to %d bytes", tc.name, n)
 		}
 	}
@@ -154,12 +155,14 @@ func TestSharedVariantRowAndScanErrors(t *testing.T) {
 	c.Append(string(sharedHex(t, "07 fb"))) // Int8(-5)
 	require.NotPanics(t, func() { assert.Nil(t, c.RowAny(0)) })
 	var v any
-	require.Error(t, c.Scan(0, &v))
+	require.ErrorIs(t, c.Scan(0, &v), io.ErrUnexpectedEOF)
 	require.NoError(t, c.Scan(1, &v))
 	assert.Equal(t, int8(-5), v)
 	var i8 int8
-	require.Error(t, c.Scan(0, &i8))
-	require.Error(t, c.ScanValue(0, reflect.ValueOf(&v)))
+	require.ErrorIs(t, c.Scan(0, &i8), io.ErrUnexpectedEOF)
+	var scanType ErrScanType
+	require.ErrorAs(t, c.Scan(1, &i8), &scanType)
+	require.ErrorIs(t, c.ScanValue(0, reflect.ValueOf(&v)), io.ErrUnexpectedEOF)
 	require.NotPanics(t, func() { assert.Equal(t, "null", string(c.ToJSON(0, false, nil))) })
 	assert.Equal(t, "-5", string(c.ToJSON(1, false, nil)))
 }
@@ -167,6 +170,9 @@ func TestSharedVariantRowAndScanErrors(t *testing.T) {
 func TestSharedVariantToJSON(t *testing.T) {
 	for _, tc := range []struct{ hex, want string }{
 		{"07 fb", `-5`},
+		{"22 03 0500000000000000", `"5"`}, // Interval(Second)
+		{"34 03 0500000000000000", `"5"`}, // Time64(3)
+		{"0a 0500000000000000", `"5"`},    // Int64
 		{"15 05 68656c6c6f", `"hello"`},
 		{"29 20010db8000000000000000000000001", `"2001:db8::1"`},
 		{"28 04030201", `"1.2.3.4"`},

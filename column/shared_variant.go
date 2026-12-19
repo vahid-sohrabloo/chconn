@@ -205,8 +205,7 @@ func (r *sharedReader) items(what string) (int, error) {
 		return 0, err
 	}
 	if n > uint64(len(r.data)) {
-		//nolint:err113
-		return 0, fmt.Errorf("shared variant: %d %s, more than the %d bytes left", n, what, len(r.data))
+		return 0, fmt.Errorf("shared variant: %d %s, more than the %d bytes left: %w", n, what, len(r.data), io.ErrUnexpectedEOF)
 	}
 	return int(n), nil
 }
@@ -224,8 +223,7 @@ func (r *sharedReader) count(elems ...sharedType) (int, error) {
 		noBytes = noBytes && elems[i].noBytes()
 	}
 	if !noBytes && n > uint64(len(r.data)) {
-		//nolint:err113
-		return 0, fmt.Errorf("shared variant: %d elements, more than the %d bytes left", n, len(r.data))
+		return 0, fmt.Errorf("shared variant: %d elements, more than the %d bytes left: %w", n, len(r.data), io.ErrUnexpectedEOF)
 	}
 	if n > uint64(r.budget) {
 		return 0, r.errBudget()
@@ -792,9 +790,7 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 	case int32:
 		return strconv.AppendInt(b, int64(v), 10), nil
 	case int64:
-		if t.idx != helper.BinaryTypeIndexInt64 {
-			return strconv.AppendInt(b, v, 10), nil
-		}
+		// As a typed Int64 column writes it, for Time64 and Interval too.
 		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return strconv.AppendInt(b, v, 10) }), nil
 	case uint64:
 		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return strconv.AppendUint(b, v, 10) }), nil
