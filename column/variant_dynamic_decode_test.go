@@ -169,3 +169,39 @@ func TestVariantAppendAnyNilAndConvertedValues(t *testing.T) {
 	assert.Equal(t, "FixedString(3)", c.Columns()[idx].FullType())
 	require.NoError(t, c.ValidateInsert())
 }
+
+// Exact matching reaches through LowCardinality and Array members, and a
+// Nothing member, which stores no rows, never claims a value.
+func TestVariantAppendAnyExactThroughWrappers(t *testing.T) {
+	type myInt8 int8
+	for _, tc := range []struct {
+		chType string
+		cols   []ColumnCore
+		value  any
+		want   string
+	}{
+		{"Variant(Date, LowCardinality(Int64))",
+			[]ColumnCore{NewDate[types.Date](), NewLC[int64](New[int64]())}, int64(5), "LowCardinality(Int64)"},
+		{"Variant(Array(Date), Array(Int64))",
+			[]ColumnCore{NewDate[types.Date]().Array(), New[int64]().Array()}, []int64{5}, "Array(Int64)"},
+		{"Variant(Int8, Nothing)",
+			[]ColumnCore{New[myInt8](), NewNothing()}, int8(5), "Int8"},
+	} {
+		t.Run(tc.chType, func(t *testing.T) {
+			c := NewVariant(tc.cols...)
+			require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte(tc.chType)}))
+			require.NoError(t, c.AppendAny(tc.value))
+			require.Equal(t, 1, c.NumRow())
+			idx, _ := c.RowPos(0)
+			assert.Equal(t, tc.want, c.Columns()[idx].FullType())
+			require.NoError(t, c.ValidateInsert())
+		})
+	}
+}
+
+func TestDateAppendAnyWithoutLocation(t *testing.T) {
+	c := NewDate[types.DateTime64]()
+	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("DateTime64(3)")}))
+	require.NotPanics(t, func() { require.NoError(t, c.AppendAny(types.DateTime64(1500))) })
+	assert.Equal(t, 1, c.NumRow())
+}

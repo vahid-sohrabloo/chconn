@@ -123,6 +123,14 @@ func (c *Array[T]) canAppend(value any) bool {
 	return c.ArrayBase.canAppend(value)
 }
 
+// appendsExactly reports a slice of the column's own element type that its
+// element column accepts: a FixedString element has Go type string but takes
+// no Go string.
+func (c *Array[T]) appendsExactly(value any) bool {
+	_, ok := value.([]T)
+	return ok && c.canAppend(value)
+}
+
 func (c *Array[T]) AppendAny(value any) error {
 	if v, ok := value.([]T); ok {
 		c.Append(v)

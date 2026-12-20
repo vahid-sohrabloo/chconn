@@ -68,6 +68,12 @@ func (c *Nothing) canAppend(value any) bool {
 	return false
 }
 
+// appendsExactly is false: a Nothing column stores no rows, so a Variant
+// never routes a value to it.
+func (c *Nothing) appendsExactly(any) bool {
+	return false
+}
+
 func (c *Nothing) AppendAny(value any) error {
 	return nil
 }
