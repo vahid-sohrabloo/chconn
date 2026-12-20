@@ -230,3 +230,17 @@ func TestVariantAppendAnyExactArrays(t *testing.T) {
 		})
 	}
 }
+
+// A slice of slices of interfaces is checked element by element too: the
+// first element alone does not say whether the others fit.
+func TestVariantAppendAnyNestedInterfaceSlices(t *testing.T) {
+	// Array(Array(Array(Array(Variant(Date, Int64))))), built by hand: a leaf
+	// that takes no string.
+	leaf := NewVariant(NewDate[types.Date](), New[int64]())
+	deep := NewArray3(NewArray2(NewArray[[]any](leaf.Array())))
+	v := NewVariant(deep)
+	err := v.AppendAny([][][][]any{{{{int64(1)}}}, {{{"x"}}}})
+	require.Error(t, err)
+	assert.Equal(t, 0, v.NumRow())
+	assert.Equal(t, 0, deep.NumRow())
+}

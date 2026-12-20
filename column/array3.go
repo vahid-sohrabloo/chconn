@@ -103,8 +103,9 @@ func (c *Array3[T]) canAppend(value any) bool {
 		if len(v) == 0 {
 			return c.dataColumn.canAppend([][]T{})
 		}
-		// Elements of a concrete type are alike; an interface's may differ.
-		if c.rtype.Kind() != reflect.Interface {
+		// Elements of a concrete type are alike; ones that hold an
+		// interface may differ.
+		if !holdsInterface(c.rtype) {
 			return c.dataColumn.canAppend(v[0])
 		}
 		for _, e := range v {
