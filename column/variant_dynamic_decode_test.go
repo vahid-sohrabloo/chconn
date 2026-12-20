@@ -244,3 +244,19 @@ func TestVariantAppendAnyNestedInterfaceSlices(t *testing.T) {
 	assert.Equal(t, 0, v.NumRow())
 	assert.Equal(t, 0, deep.NumRow())
 }
+
+// An empty slice of interfaces needs no element, so it fits whatever the
+// element column holds, also inside the element-by-element check.
+func TestVariantAppendAnyEmptyInterfaceSlices(t *testing.T) {
+	v := NewVariant(NewArray[[]any](NewJSON().Array()))
+	require.NoError(t, v.AppendAny([][]any{{map[string]any{}}, {}}))
+	require.NoError(t, v.AppendAny([][]any{{}}))
+	require.NoError(t, v.AppendAny([][]any{}))
+	assert.Equal(t, 3, v.NumRow())
+
+	leaf := NewVariant(NewDate[types.Date](), New[int64]())
+	deep := NewArray3(NewArray2(NewArray[[]any](leaf.Array())))
+	v = NewVariant(deep)
+	require.NoError(t, v.AppendAny([][][][]any{{{{int64(1)}}}, {{{}}}, {{}}, {}}))
+	assert.Equal(t, 1, v.NumRow())
+}

@@ -114,9 +114,10 @@ func (c *Array[T]) Append(v []T) {
 
 func (c *Array[T]) canAppend(value any) bool {
 	if v, ok := value.([]T); ok {
-		var zero T
 		if len(v) == 0 {
-			return c.dataColumn.canAppend(zero)
+			// No element to check; an interface's zero value is nil, which
+			// says nothing about the elements it could hold.
+			return canAppendZero(c.dataColumn, c.rtype)
 		}
 		// Elements of a concrete type are alike; ones that hold an
 		// interface may differ.
