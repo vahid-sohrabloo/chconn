@@ -318,3 +318,26 @@ func TestSharedVariantTypeCost(t *testing.T) {
 	require.Len(t, got, 1<<16)
 	assert.Less(t, time.Since(start), time.Second)
 }
+
+// A field name repeated for every element cannot make JSON far larger than
+// the value.
+func TestSharedVariantToJSONOutputBound(t *testing.T) {
+	// Array(Tuple(<64 KiB name> UInt8)) of 32768 elements: about 98 KB.
+	data := []byte{0x1e, 0x20, 0x01}
+	data = binary.AppendUvarint(data, 1<<16)
+	data = append(data, bytes.Repeat([]byte{'n'}, 1<<16)...)
+	data = append(data, 0x01)
+	data = binary.AppendUvarint(data, 1<<15)
+	data = append(data, make([]byte, 1<<15)...)
+	c := NewSharedVariant()
+	c.Append(string(data))
+	assert.Equal(t, "null", string(c.ToJSON(0, false, nil)))
+
+	// Many short names still render.
+	ok := []byte{0x1e, 0x20, 0x01, 0x01, 'a', 0x01}
+	ok = binary.AppendUvarint(ok, 1<<20)
+	ok = append(ok, make([]byte, 1<<20)...)
+	c = NewSharedVariant()
+	c.Append(string(ok))
+	assert.Len(t, c.ToJSON(0, false, nil), 1+(1<<20)*len(`{"a":0},`)-1+1)
+}

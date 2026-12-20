@@ -107,6 +107,10 @@ const (
 	// may hold beyond one per byte: elements of no bytes (Nothing) are not
 	// bounded by its bytes.
 	sharedMaxEmptyElements = 1 << 20
+	// sharedJSONBytesPerValue bounds a value's JSON: at most this many bytes
+	// for each value its budget allows. A number, date or escaped byte takes
+	// far fewer; only repeated Enum and Tuple field names come near it.
+	sharedJSONBytesPerValue = 64
 )
 
 // sharedType is a data type in the server's binary type encoding.
@@ -137,6 +141,9 @@ type sharedReader struct {
 	// budget is the values left to decode for the whole value: every value,
 	// including Array and Map elements, Tuple fields and NULLs, spends one.
 	budget int
+	// outMax is the most bytes JSON output may reach: Enum and Tuple field
+	// names repeat for every element, so a small value could write a lot.
+	outMax int
 }
 
 func newSharedReader(data []byte) sharedReader {
@@ -663,6 +670,7 @@ func (c *SharedVariant) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byt
 		return append(b, "null"...)
 	}
 	r := newSharedReader(data)
+	r.outMax = len(b) + sharedJSONBytesPerValue*(sharedMaxEmptyElements+len(data))
 	t, err := r.readType(1)
 	if err != nil {
 		return append(b, "null"...)
@@ -692,6 +700,10 @@ func appendQuoted(b []byte, ignoreDoubleQuotes bool, appendValue func([]byte) []
 func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []byte) ([]byte, error) {
 	if err := r.spend(); err != nil {
 		return b, err
+	}
+	if len(b) > r.outMax {
+		//nolint:err113
+		return b, fmt.Errorf("shared variant: JSON of more than %d bytes", r.outMax)
 	}
 	switch t.idx {
 	case helper.BinaryTypeIndexArray:
