@@ -97,6 +97,13 @@ func (c *Array2[T]) Append(v [][]T) {
 	c.dataColumn.(*Array[T]).AppendMulti(v...)
 }
 
+// appendsExactly reports a slice of the column's own element type that its
+// element column accepts.
+func (c *Array2[T]) appendsExactly(value any) bool {
+	_, ok := value.([][]T)
+	return ok && c.canAppend(value)
+}
+
 func (c *Array2[T]) AppendAny(value any) error {
 	if v, ok := value.([][]T); ok {
 		c.Append(v)

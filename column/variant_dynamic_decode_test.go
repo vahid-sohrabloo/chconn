@@ -205,3 +205,28 @@ func TestDateAppendAnyWithoutLocation(t *testing.T) {
 	require.NotPanics(t, func() { require.NoError(t, c.AppendAny(types.DateTime64(1500))) })
 	assert.Equal(t, 1, c.NumRow())
 }
+
+// An exact match on a slice of interface elements checks every element, and
+// nested arrays match exactly too.
+func TestVariantAppendAnyExactArrays(t *testing.T) {
+	for _, tc := range []struct {
+		chType string
+		value  any
+		want   int // the member's position
+	}{
+		{"Variant(Array(Date), Array(Variant(Int64, String)))",
+			[]any{int64(86400), time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)}, 0},
+		{"Variant(Array(Array(Date)), Array(Array(Int64)))", [][]int64{{86400}}, 1},
+		{"Variant(Array(Array(Array(Date))), Array(Array(Array(Int64))))", [][][]int64{{{86400}}}, 1},
+	} {
+		t.Run(tc.chType, func(t *testing.T) {
+			col, err := ColumnByType([]byte(tc.chType), 0, false, false, "UTC")
+			require.NoError(t, err)
+			v := col.(*Variant)
+			require.NoError(t, v.AppendAny(tc.value))
+			idx, _ := v.RowPos(0)
+			assert.Equal(t, tc.want, int(idx))
+			require.NoError(t, v.ValidateInsert())
+		})
+	}
+}

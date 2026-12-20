@@ -118,7 +118,16 @@ func (c *Array[T]) canAppend(value any) bool {
 		if len(v) == 0 {
 			return c.dataColumn.canAppend(zero)
 		}
-		return c.dataColumn.canAppend(v[0])
+		// Elements of a concrete type are alike; an interface's may differ.
+		if c.rtype.Kind() != reflect.Interface {
+			return c.dataColumn.canAppend(v[0])
+		}
+		for _, e := range v {
+			if !c.dataColumn.canAppend(e) {
+				return false
+			}
+		}
+		return true
 	}
 	return c.ArrayBase.canAppend(value)
 }
