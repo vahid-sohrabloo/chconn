@@ -664,19 +664,29 @@ func (c *SharedVariant) FullType() string {
 	return string(c.columnHeader.Name) + " SharedVariant"
 }
 
+// sharedJSONCap is the most bytes JSON output may reach for a value of size
+// bytes written after prefix bytes. It saturates instead of wrapping.
+func sharedJSONCap(prefix, size int) int {
+	values := sharedMaxEmptyElements + size
+	if values < size || values > (math.MaxInt-prefix)/sharedJSONBytesPerValue {
+		return math.MaxInt
+	}
+	return prefix + sharedJSONBytesPerValue*values
+}
+
 func (c *SharedVariant) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 	data := c.RowBytes(row)
 	if len(data) == 0 {
 		return append(b, "null"...)
 	}
 	r := newSharedReader(data)
-	r.outMax = len(b) + sharedJSONBytesPerValue*(sharedMaxEmptyElements+len(data))
+	r.outMax = sharedJSONCap(len(b), len(data))
 	t, err := r.readType(1)
 	if err != nil {
 		return append(b, "null"...)
 	}
 	out, err := r.appendJSON(&t, ignoreDoubleQuotes, b)
-	if err != nil || len(r.data) != 0 {
+	if err != nil || len(r.data) != 0 || len(out) > r.outMax {
 		return append(b, "null"...)
 	}
 	return out

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"net/netip"
 	"reflect"
 	"runtime"
@@ -340,4 +341,26 @@ func TestSharedVariantToJSONOutputBound(t *testing.T) {
 	c = NewSharedVariant()
 	c.Append(string(ok))
 	assert.Len(t, c.ToJSON(0, false, nil), 1+(1<<20)*len(`{"a":0},`)-1+1)
+}
+
+// The cap holds for the finished output too: the last value can cross it.
+func TestSharedVariantToJSONOutputBoundLastValue(t *testing.T) {
+	// Array(Enum8('<1024 bytes>' = 1)) of 69756 values: just over the cap
+	// only once the last value is written.
+	data := []byte{0x1e, 0x17, 0x01}
+	data = binary.AppendUvarint(data, 1024)
+	data = append(data, bytes.Repeat([]byte{'e'}, 1024)...)
+	data = append(data, 0x01)
+	data = binary.AppendUvarint(data, 69756)
+	data = append(data, bytes.Repeat([]byte{0x01}, 69756)...)
+	c := NewSharedVariant()
+	c.Append(string(data))
+	assert.Equal(t, "null", string(c.ToJSON(0, false, nil)))
+}
+
+// The cap saturates rather than wrapping where int is 32 bits.
+func TestSharedJSONCapSaturates(t *testing.T) {
+	assert.Equal(t, math.MaxInt, sharedJSONCap(0, math.MaxInt/16))
+	assert.Equal(t, math.MaxInt, sharedJSONCap(math.MaxInt-1, 1))
+	assert.Equal(t, 10+sharedJSONBytesPerValue*(sharedMaxEmptyElements+5), sharedJSONCap(10, 5))
 }
