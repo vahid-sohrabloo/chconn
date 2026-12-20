@@ -72,15 +72,9 @@ func (c *SharedVariant) ScanValue(row int, value reflect.Value) error {
 		return nil
 	}
 	rowVal := reflect.ValueOf(rowData)
-	if val.Type().AssignableTo(rowVal.Type()) {
+	if rowVal.Type().AssignableTo(val.Type()) {
 		val.Set(rowVal)
 		return nil
-	}
-	if val.Kind() == reflect.Interface {
-		if value.NumMethod() == 0 {
-			val.Set(reflect.ValueOf(rowData))
-			return nil
-		}
 	}
 	return fmt.Errorf("cannot scan text into %s", val.Type().String())
 }
@@ -121,28 +115,17 @@ type sharedType struct {
 	// elems is the element of an Array, the inner type of a Nullable or
 	// LowCardinality, the key and value of a Map, and the members of a Tuple or Variant.
 	elems []sharedType
+	// names are the field names of a named Tuple.
+	names []string
+	// empty is set when a value of the type takes no bytes: Nothing, or a
+	// Tuple of such types.
+	empty bool
 	// size is the width of a FixedString.
 	size int
 	// precision of a DateTime64, Time64 or Decimal; scale of a Decimal.
 	precision, scale uint8
 	loc              *time.Location
 	enums            map[int16]string
-}
-
-// noBytes reports whether a value of t takes no bytes.
-func (t *sharedType) noBytes() bool {
-	switch t.idx {
-	case helper.BinaryTypeIndexNothing:
-		return true
-	case helper.BinaryTypeIndexUnnamedTuple, helper.BinaryTypeIndexNamedTuple:
-		for i := range t.elems {
-			if !t.elems[i].noBytes() {
-				return false
-			}
-		}
-		return true
-	}
-	return false
 }
 
 // sharedReader reads one shared value: a binary-encoded type, then a value of
@@ -222,7 +205,7 @@ func (r *sharedReader) count(elems ...sharedType) (int, error) {
 	}
 	noBytes := true
 	for i := range elems {
-		noBytes = noBytes && elems[i].noBytes()
+		noBytes = noBytes && elems[i].empty
 	}
 	if !noBytes && n > uint64(len(r.data)) {
 		return 0, fmt.Errorf("shared variant: %d elements, more than the %d bytes left: %w", n, len(r.data), io.ErrUnexpectedEOF)
@@ -290,20 +273,27 @@ func (r *sharedReader) precision(maxPrecision uint8) (uint8, error) {
 	return p, nil
 }
 
-func (r *sharedReader) elems(depth, n int, named bool) ([]sharedType, error) {
-	elems := make([]sharedType, n)
-	for i := range elems {
+// elems reads n types, and their names when named. The slices grow as types
+// are read, so nested types that each declare more than they hold cost no
+// more than the bytes they take.
+func (r *sharedReader) elems(depth, n int, named bool) ([]sharedType, []string, error) {
+	var elems []sharedType
+	var names []string
+	for range n {
 		if named {
-			if _, err := r.bytes(); err != nil {
-				return nil, err
+			name, err := r.bytes()
+			if err != nil {
+				return nil, nil, err
 			}
+			names = append(names, string(name))
 		}
-		var err error
-		if elems[i], err = r.readType(depth + 1); err != nil {
-			return nil, err
+		e, err := r.readType(depth + 1)
+		if err != nil {
+			return nil, nil, err
 		}
+		elems = append(elems, e)
 	}
-	return elems, nil
+	return elems, names, nil
 }
 
 // readType reads one binary-encoded data type.
@@ -320,8 +310,9 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 	}
 	t := sharedType{idx: helper.BinaryTypeIndex(tag)}
 	switch t.idx {
-	case helper.BinaryTypeIndexNothing,
-		helper.BinaryTypeIndexUInt8, helper.BinaryTypeIndexUInt16, helper.BinaryTypeIndexUInt32,
+	case helper.BinaryTypeIndexNothing:
+		t.empty = true
+	case helper.BinaryTypeIndexUInt8, helper.BinaryTypeIndexUInt16, helper.BinaryTypeIndexUInt32,
 		helper.BinaryTypeIndexUInt64, helper.BinaryTypeIndexUInt128, helper.BinaryTypeIndexUInt256,
 		helper.BinaryTypeIndexInt8, helper.BinaryTypeIndexInt16, helper.BinaryTypeIndexInt32,
 		helper.BinaryTypeIndexInt64, helper.BinaryTypeIndexInt128, helper.BinaryTypeIndexInt256,
@@ -345,9 +336,9 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 	case helper.BinaryTypeIndexFixedString:
 		var n uint64
 		if n, err = r.uvarint(); err == nil {
-			if n > math.MaxInt32 {
+			if n == 0 || n > math.MaxInt32 {
 				//nolint:err113
-				return t, fmt.Errorf("shared variant: FixedString(%d) is too wide", n)
+				return t, fmt.Errorf("shared variant: FixedString(%d) is not a valid width", n)
 			}
 			t.size = int(n)
 		}
@@ -367,18 +358,11 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 			}
 		}
 	case helper.BinaryTypeIndexArray, helper.BinaryTypeIndexNullable, helper.BinaryTypeIndexLowCardinality:
-		t.elems, err = r.elems(depth, 1, false)
+		t.elems, _, err = r.elems(depth, 1, false)
 	case helper.BinaryTypeIndexMap:
-		t.elems, err = r.elems(depth, 2, false)
+		t.elems, _, err = r.elems(depth, 2, false)
 	case helper.BinaryTypeIndexUnnamedTuple, helper.BinaryTypeIndexNamedTuple, helper.BinaryTypeIndexNested:
-		var n int
-		if n, err = r.items("Tuple elements"); err == nil {
-			t.elems, err = r.elems(depth, n, t.idx != helper.BinaryTypeIndexUnnamedTuple)
-		}
-		if t.idx == helper.BinaryTypeIndexNested {
-			// Nested(...) is Array(Tuple(...)).
-			t = sharedType{idx: helper.BinaryTypeIndexArray, elems: []sharedType{{idx: helper.BinaryTypeIndexNamedTuple, elems: t.elems}}}
-		}
+		err = r.readTuple(&t, depth)
 	case helper.BinaryTypeIndexVariant:
 		var n int
 		if n, err = r.items("Variant members"); err == nil {
@@ -386,7 +370,7 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 				//nolint:err113
 				return t, fmt.Errorf("shared variant: Variant of %d members, more than 255", n)
 			}
-			t.elems, err = r.elems(depth, n, false)
+			t.elems, _, err = r.elems(depth, n, false)
 		}
 	case helper.BinaryTypeIndexInterval:
 		var kind uint8
@@ -399,6 +383,28 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 		return t, fmt.Errorf("shared variant: unsupported binary type 0x%02x", tag)
 	}
 	return t, err
+}
+
+// readTuple reads the fields of a Tuple or Nested type.
+func (r *sharedReader) readTuple(t *sharedType, depth int) error {
+	n, err := r.items("Tuple elements")
+	if err != nil {
+		return err
+	}
+	if t.elems, t.names, err = r.elems(depth, n, t.idx != helper.BinaryTypeIndexUnnamedTuple); err != nil {
+		return err
+	}
+	t.empty = true
+	for i := range t.elems {
+		t.empty = t.empty && t.elems[i].empty
+	}
+	if t.idx == helper.BinaryTypeIndexNested {
+		// Nested(...) is Array(Tuple(...)).
+		tuple := *t
+		tuple.idx = helper.BinaryTypeIndexNamedTuple
+		*t = sharedType{idx: helper.BinaryTypeIndexArray, elems: []sharedType{tuple}}
+	}
+	return nil
 }
 
 func (r *sharedReader) readEnum(t *sharedType) error {
@@ -704,15 +710,28 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 		}
 		return append(b, ']'), nil
 	case helper.BinaryTypeIndexUnnamedTuple, helper.BinaryTypeIndexNamedTuple:
-		b = append(b, '[')
+		// As a typed Tuple column writes it: an object when named.
+		named := t.idx == helper.BinaryTypeIndexNamedTuple
+		if named {
+			b = append(b, '{')
+		} else {
+			b = append(b, '[')
+		}
 		for i := range t.elems {
 			if i > 0 {
 				b = append(b, ',')
+			}
+			if named {
+				b = helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(t.names[i]))
+				b = append(b, ':')
 			}
 			var err error
 			if b, err = r.appendJSON(&t.elems[i], ignoreDoubleQuotes, b); err != nil {
 				return b, err
 			}
+		}
+		if named {
+			return append(b, '}'), nil
 		}
 		return append(b, ']'), nil
 	case helper.BinaryTypeIndexMap:

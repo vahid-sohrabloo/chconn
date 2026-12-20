@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/netip"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -245,4 +247,74 @@ func TestSharedVariantDecodeMapComparableKeys(t *testing.T) {
 	got, err = decodeSharedValue(sharedHex(t, "27 28 01 01 04030201 05"))
 	require.NoError(t, err)
 	assert.Equal(t, map[any]any{types.IPv4{4, 3, 2, 1}: uint8(5)}, got)
+}
+
+func TestSharedVariantRejectsEmptyFixedString(t *testing.T) {
+	_, err := decodeSharedValue(sharedHex(t, "16 00"))
+	require.ErrorContains(t, err, "FixedString(0)")
+}
+
+// A scalar scanned into an interface it does not implement is an error.
+func TestSharedVariantScanValueInterface(t *testing.T) {
+	c := NewSharedVariant()
+	c.Append(string(sharedHex(t, "07 fb"))) // Int8(-5)
+	var s fmt.Stringer
+	require.NotPanics(t, func() { require.Error(t, c.ScanValue(0, reflect.ValueOf(&s))) })
+	var v any
+	require.NoError(t, c.ScanValue(0, reflect.ValueOf(&v)))
+	assert.Equal(t, int8(-5), v)
+	var i8 int8
+	require.NoError(t, c.ScanValue(0, reflect.ValueOf(&i8)))
+	assert.Equal(t, int8(-5), i8)
+}
+
+// Named tuples are JSON objects, as a typed Tuple column writes them.
+func TestSharedVariantToJSONNamedTuple(t *testing.T) {
+	for _, tc := range []struct{ hex, want string }{
+		{"20 02 0161 01 0162 15 01 0173", `{"a":1,"b":"s"}`},
+		{"1f 02 01 15 01 0178", `[1,"x"]`},
+		// Nested(a UInt8) is Array(Tuple(a UInt8)).
+		{"2f 01 0161 01 02 07 09", `[{"a":7},{"a":9}]`},
+	} {
+		c := NewSharedVariant()
+		c.Append(string(sharedHex(t, tc.hex)))
+		assert.Equal(t, tc.want, string(c.ToJSON(0, false, nil)), tc.hex)
+	}
+}
+
+// Type descriptions and empty-element checks cost no more than the input:
+// nested Tuples do not each hold a slice the size of the bytes left, and an
+// array of empty arrays does not walk a wide element type per element.
+func TestSharedVariantTypeCost(t *testing.T) {
+	// 32 nested Tuples, each declaring as many fields as there are bytes left.
+	nested := []byte{}
+	for range 31 {
+		nested = append(nested, 0x1f)
+		nested = binary.AppendUvarint(nested, 1<<20)
+	}
+	nested = append(nested, make([]byte, 1<<20)...)
+	// One Tuple of the same declared width: what the nested ones should cost.
+	flat := binary.AppendUvarint([]byte{0x1f}, 1<<20)
+	flat = append(flat, make([]byte, 1<<20)...)
+	alloc := func(data []byte) uint64 {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		_, _ = decodeSharedValue(data)
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	assert.Less(t, alloc(nested), 2*alloc(flat))
+
+	// Array(Array(Tuple(Nothing x 32768))) of 65536 empty arrays.
+	wide := []byte{0x1e, 0x1e, 0x1f}
+	wide = binary.AppendUvarint(wide, 1<<15)
+	wide = append(wide, make([]byte, 1<<15)...)
+	wide = binary.AppendUvarint(wide, 1<<16)
+	wide = append(wide, make([]byte, 1<<16)...)
+	start := time.Now()
+	got, err := decodeSharedValue(wide)
+	require.NoError(t, err)
+	require.Len(t, got, 1<<16)
+	assert.Less(t, time.Since(start), time.Second)
 }
