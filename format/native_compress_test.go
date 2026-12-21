@@ -1,6 +1,7 @@
 package format
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -264,5 +265,31 @@ func TestDirCompressedRequiresCodec(t *testing.T) {
 	// OpenColumn with the correct codec must succeed.
 	if _, err := dr.OpenColumn("v", WithZSTD()); err != nil {
 		t.Fatalf("OpenColumn with codec: %v", err)
+	}
+}
+
+// A flipped literal byte keeps every length valid, so only the frame's
+// content checksum can catch it.
+func TestLZ4CodecDetectsCorruption(t *testing.T) {
+	src := make([]byte, 4096)
+	for i := range src {
+		src[i] = byte(i * 131 >> 3)
+	}
+	c := lz4Codec()
+	z, err := c.Compress(nil, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Decompress(make([]byte, 0, len(src)), z)
+	if err != nil || !bytes.Equal(out, src) {
+		t.Fatalf("round trip: err=%v, equal=%v", err, bytes.Equal(out, src))
+	}
+	for i := range z {
+		bad := append([]byte(nil), z...)
+		bad[i] ^= 0x40
+		out, err := c.Decompress(make([]byte, 0, len(src)), bad)
+		if err == nil && !bytes.Equal(out, src) {
+			t.Fatalf("flipped byte %d of %d: wrong data and no error", i, len(z))
+		}
 	}
 }

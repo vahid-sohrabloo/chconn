@@ -42,7 +42,10 @@ func lz4Codec() *Codec {
 		Name: "lz4",
 		Compress: func(dst, src []byte) ([]byte, error) {
 			var buf bytes.Buffer
-			w := lz4.NewWriter(&buf)
+			// Compressed units carry no checksum of their own, so the frame must.
+			w := lz4.NewWriter(&buf, lz4.WithPreferences(lz4.Preferences{
+				FrameInfo: lz4.FrameInfo{ContentChecksum: true},
+			}))
 			if _, err := w.Write(src); err != nil {
 				return nil, err
 			}
