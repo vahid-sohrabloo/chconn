@@ -9,8 +9,8 @@ import (
 	"io"
 
 	"github.com/go-faster/city"
-	"github.com/klauspost/compress/zstd"
-	"github.com/pierrec/lz4/v4"
+	"github.com/vahid-sohrabloo/fastcompress/lz4"
+	"github.com/vahid-sohrabloo/fastcompress/zstd"
 )
 
 type compressWriter struct {
@@ -24,7 +24,6 @@ type compressWriter struct {
 	// compression method
 	method CompressMethod
 
-	lz4  *lz4.Compressor
 	zstd *zstd.Encoder
 }
 
@@ -62,7 +61,7 @@ func (cw *compressWriter) Flush() error {
 	if cw.pos == 0 {
 		return nil
 	}
-	maxSize := lz4.CompressBlockBound(len(cw.data[:cw.pos]))
+	maxSize := lz4.CompressBound(len(cw.data[:cw.pos]))
 	cw.zdata = append(cw.zdata[:0], make([]byte, maxSize+headerSize)...)
 	_ = cw.zdata[:headerSize]
 	cw.zdata[hMethod] = byte(cw.method)
@@ -71,14 +70,10 @@ func (cw *compressWriter) Flush() error {
 	//nolint:exhaustive
 	switch cw.method {
 	case CompressLZ4:
-		if cw.lz4 == nil {
-			cw.lz4 = &lz4.Compressor{}
+		n = lz4.CompressDefault(cw.zdata[headerSize:], cw.data[:cw.pos])
+		if n == 0 {
+			return fmt.Errorf("lz4 compress error: %d bytes do not fit", cw.pos)
 		}
-		compressedSize, err := cw.lz4.CompressBlock(cw.data[:cw.pos], cw.zdata[headerSize:])
-		if err != nil {
-			return fmt.Errorf("lz4 compress error: %v", err)
-		}
-		n = compressedSize
 	case CompressZSTD:
 		if cw.zstd == nil {
 			zw, err := zstd.NewWriter(nil,
