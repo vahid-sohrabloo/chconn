@@ -32,7 +32,7 @@ func NewCompressWriter(w io.Writer, method byte) io.Writer {
 	p := &compressWriter{
 		writer: w,
 		method: CompressMethod(method),
-		data:   make([]byte, maxBlockSize),
+		data:   make([]byte, maxDataSize),
 	}
 	return p
 }

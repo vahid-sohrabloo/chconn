@@ -38,8 +38,10 @@ const (
 	headerSize         = checksumSize + compressHeaderSize
 
 	// Limiting total data/block size to protect from possible OOM.
-	maxDataSize  = 1024 * 1024 * 2 // 2MB
-	maxBlockSize = maxDataSize
+	maxDataSize = 1024 * 1024 * 2 // 2MB
+	// A block that does not compress grows. This is the LZ4 bound, which is
+	// the largest of the supported methods.
+	maxBlockSize = maxDataSize + maxDataSize/255 + 16
 
 	hRawSize  = 17
 	hDataSize = 21

@@ -49,8 +49,7 @@ var compressMethods = []struct {
 }
 
 // flushEvery is the block size the tests write: ClickHouse's default
-// max_compress_block_size. A full maxBlockSize block of incompressible data
-// grows past maxBlockSize, which the reader rejects.
+// max_compress_block_size.
 const flushEvery = 1 << 20
 
 func compressAll(tb testing.TB, method CompressMethod, data []byte) []byte {
@@ -89,10 +88,35 @@ func TestCompressRoundTrip(t *testing.T) {
 	}
 }
 
+// The writer flushes by itself when its buffer is full. A full block of
+// data that does not compress grows, and the reader must still take it.
+func TestCompressRoundTripFullBlocks(t *testing.T) {
+	for _, m := range compressMethods {
+		for _, kind := range columnKinds {
+			data := columnData(kind, 2*maxDataSize+12345)
+			var buf bytes.Buffer
+			w := NewCompressWriter(&buf, byte(m.method)).(*compressWriter)
+			if _, err := w.Write(data); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			got := make([]byte, len(data))
+			if _, err := io.ReadFull(NewCompressReader(&buf), got); err != nil {
+				t.Fatalf("%s/%s: %v", m.name, kind, err)
+			}
+			if !bytes.Equal(got, data) {
+				t.Fatalf("%s/%s: round trip differs", m.name, kind)
+			}
+		}
+	}
+}
+
 func BenchmarkCompressWriter(b *testing.B) {
 	for _, m := range compressMethods[:2] {
 		for _, kind := range columnKinds {
-			data := columnData(kind, 8*maxBlockSize)
+			data := columnData(kind, 8*maxDataSize)
 			b.Run(m.name+"/"+kind, func(b *testing.B) {
 				w := NewCompressWriter(io.Discard, byte(m.method)).(*compressWriter)
 				b.SetBytes(int64(len(data)))
@@ -116,7 +140,7 @@ func BenchmarkCompressWriter(b *testing.B) {
 func BenchmarkCompressReader(b *testing.B) {
 	for _, m := range compressMethods[:2] {
 		for _, kind := range columnKinds {
-			data := columnData(kind, 8*maxBlockSize)
+			data := columnData(kind, 8*maxDataSize)
 			comp := compressAll(b, m.method, data)
 			b.Run(m.name+"/"+kind, func(b *testing.B) {
 				src := bytes.NewReader(comp)
