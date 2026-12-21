@@ -118,6 +118,11 @@ func (c *Base[T]) canAppend(value any) bool {
 	return v.Kind() == c.kind && v.Type().ConvertibleTo(c.rtype)
 }
 
+func (c *Base[T]) appendsExactly(value any) bool {
+	_, ok := value.(T)
+	return ok
+}
+
 // AppendAny appends a value of any type to the column, using reflection if needed.
 // Returns an error if the value cannot be converted to the column's type.
 func (c *Base[T]) AppendAny(value any) error {

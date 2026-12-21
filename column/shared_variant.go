@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"reflect"
 	"strconv"
 	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // SharedVariant is a column that is used for dynamic columns
@@ -39,17 +39,21 @@ func (c *SharedVariant) structType() string {
 }
 
 func (c *SharedVariant) Scan(row int, dest any) error {
+	v, err := c.rowValue(row)
+	if err != nil {
+		return err
+	}
 	switch d := dest.(type) {
 	case *any:
-		*d = c.Row(row)
+		*d = v
 		return nil
 	case sql.Scanner:
-		return d.Scan(c.Row(row))
+		return d.Scan(v)
 	}
 
 	return ErrScanType{
 		destType:   reflect.TypeOf(dest).String(),
-		columnType: "*" + reflect.TypeOf(c.Row(row)).String(),
+		columnType: fmt.Sprintf("%T", v),
 	}
 }
 
@@ -59,118 +63,591 @@ func (c *SharedVariant) ScanValue(row int, value reflect.Value) error {
 	}
 
 	val := value.Elem()
-	rowData := c.Row(row)
-	rowVal := reflect.ValueOf(rowData)
-	if val.Type().AssignableTo(rowVal.Type()) {
-		val.Set(rowVal)
+	rowData, err := c.rowValue(row)
+	if err != nil {
+		return err
+	}
+	if rowData == nil {
+		val.SetZero()
 		return nil
 	}
-	if val.Kind() == reflect.Interface {
-		if value.NumMethod() == 0 {
-			val.Set(reflect.ValueOf(rowData))
-			return nil
-		}
+	rowVal := reflect.ValueOf(rowData)
+	if rowVal.Type().AssignableTo(val.Type()) {
+		val.Set(rowVal)
+		return nil
 	}
 	return fmt.Errorf("cannot scan text into %s", val.Type().String())
 }
 
+// Row returns the value of the given row, as RowAny.
 func (c *SharedVariant) Row(row int) any {
 	return c.RowAny(row)
 }
 
+// RowAny returns the value of the given row, or nil when it is NULL or cannot
+// be decoded (an unsupported or malformed type). Use Scan to get the decode
+// error.
 func (c *SharedVariant) RowAny(row int) any {
+	v, _ := c.rowValue(row)
+	return v
+}
+
+func (c *SharedVariant) rowValue(row int) (any, error) {
 	data := c.RowBytes(row)
 	if len(data) == 0 {
-		return nil
+		return nil, nil
 	}
-	bType, data := c.readSharedTypes(data)
-	ret, _ := c.readValue(bType, data)
-	return ret
+	return decodeSharedValue(data)
 }
 
-type binaryBaseType struct {
-	bType      helper.BinaryTypeIndex
-	childTypes []binaryBaseType
+const (
+	// sharedMaxDepth bounds how deep a shared value's type nests.
+	sharedMaxDepth = 32
+	// sharedMaxEmptyElements is how many Array and Map elements a shared value
+	// may hold beyond one per byte: elements of no bytes (Nothing) are not
+	// bounded by its bytes.
+	sharedMaxEmptyElements = 1 << 20
+	// sharedJSONBytesPerValue bounds a value's JSON: at most this many bytes
+	// for each value its budget allows. A number, date or escaped byte takes
+	// far fewer; only repeated Enum and Tuple field names come near it.
+	sharedJSONBytesPerValue = 64
+)
+
+// sharedType is a data type in the server's binary type encoding.
+type sharedType struct {
+	idx helper.BinaryTypeIndex
+	// elems is the element of an Array, the inner type of a Nullable or
+	// LowCardinality, the key and value of a Map, and the members of a Tuple or Variant.
+	elems []sharedType
+	// names are the field names of a named Tuple.
+	names []string
+	// empty is set when a value of the type takes no bytes: Nothing, or a
+	// Tuple of such types.
+	empty bool
+	// size is the width of a FixedString.
+	size int
+	// precision of a DateTime64, Time64 or Decimal; scale of a Decimal.
+	precision, scale uint8
+	loc              *time.Location
+	enums            map[int16]string
 }
 
-func (c *SharedVariant) readSharedTypes(data []byte) (bType binaryBaseType, retData []byte) {
-	bType = binaryBaseType{
-		bType:      helper.BinaryTypeIndex(data[0]),
-		childTypes: make([]binaryBaseType, 0, 64),
-	}
-	data = data[1:]
-	if bType.bType == helper.BinaryTypeIndexArray {
-		bType.childTypes = make([]binaryBaseType, 1)
-		bType.childTypes[0], data = c.readSharedTypes(data)
-	}
-	return bType, data
+// sharedReader reads one shared value: a binary-encoded type, then a value of
+// that type in its binary (RowBinary) encoding.
+type sharedReader struct {
+	data []byte
+	// size is the length of the whole value.
+	size int
+	// budget is the values left to decode for the whole value: every value,
+	// including Array and Map elements, Tuple fields and NULLs, spends one.
+	budget int
+	// outMax is the most bytes JSON output may reach: Enum and Tuple field
+	// names repeat for every element, so a small value could write a lot.
+	outMax int
 }
 
-//nolint:gocyclo,gocritic
-func (c *SharedVariant) readValue(btype binaryBaseType, data []byte) (any, []byte) {
-	switch btype.bType {
-	case helper.BinaryTypeIndexNothing:
-		return nil, data
-	case helper.BinaryTypeIndexUInt8:
-		return data[0], data[1:]
-	case helper.BinaryTypeIndexUInt16:
-		return binary.LittleEndian.Uint16(data), data[2:]
-	case helper.BinaryTypeIndexUInt32:
-		return binary.LittleEndian.Uint32(data), data[4:]
-	case helper.BinaryTypeIndexUInt64:
-		return binary.LittleEndian.Uint64(data), data[8:]
-	case helper.BinaryTypeIndexInt8:
-		return int8(data[1]), data[1:]
-	case helper.BinaryTypeIndexInt16:
-		return int16(binary.LittleEndian.Uint16(data)), data[2:]
-	case helper.BinaryTypeIndexInt32:
-		return int32(binary.LittleEndian.Uint32(data)), data[4:]
-	case helper.BinaryTypeIndexInt64:
-		return int64(binary.LittleEndian.Uint64(data)), data[8:]
-	case helper.BinaryTypeIndexFloat32:
-		bits := binary.LittleEndian.Uint32(data)
-		return math.Float32frombits(bits), data[4:]
-	case helper.BinaryTypeIndexFloat64:
-		bits := binary.LittleEndian.Uint64(data)
-		return math.Float64frombits(bits), data[8:]
-	case helper.BinaryTypeIndexBFloat16:
-		bits := binary.LittleEndian.Uint16(data)
-		return math.Float32frombits(uint32(bits) << 16), data[2:]
-	case helper.BinaryTypeIndexTime:
-		return int32(binary.LittleEndian.Uint32(data)), data[4:]
-	case helper.BinaryTypeIndexTime64:
-		return int64(binary.LittleEndian.Uint64(data)), data[8:]
-	case helper.BinaryTypeIndexString:
-		return string(data), data[len(data):]
-	case helper.BinaryTypeIndexBool:
-		return data[0] != 0, data[1:]
-	case helper.BinaryTypeIndexUUID:
-		return data[0:16], data[16:]
-	case helper.BinaryTypeIndexIPv4:
-		return net.IP(data[0:4]), data[4:]
-	case helper.BinaryTypeIndexIPv6:
-		return net.IP(data[6:16]), data[16:]
-	case helper.BinaryTypeIndexDate:
-		// todo timezone
-		// todo this is not valid date conversion
-		return time.Unix(int64(binary.LittleEndian.Uint16(data)), 0).UTC(), data[2:]
-	case helper.BinaryTypeIndexDateTimeUTC:
-		// todo timezone
-		return time.Unix(int64(binary.LittleEndian.Uint32(data)), 0).UTC(), data[4:]
-	case helper.BinaryTypeIndexDecimal32, helper.BinaryTypeIndexDecimal64, helper.BinaryTypeIndexDecimal128, helper.BinaryTypeIndexDecimal256:
-		// todo
-		return data[0:], data[1+len(data[0:]):]
-	case helper.BinaryTypeIndexArray:
-		lenArray, nRead := binary.Uvarint(data)
-		data = data[nRead:]
-		ret := make([]any, lenArray)
-		for i := range ret {
-			ret[i], data = c.readValue(btype.childTypes[0], data)
+func newSharedReader(data []byte) sharedReader {
+	return sharedReader{data: data, size: len(data), budget: sharedMaxEmptyElements + len(data)}
+}
+
+var errSharedTruncated = fmt.Errorf("shared variant: truncated value: %w", io.ErrUnexpectedEOF)
+
+func (r *sharedReader) take(n int) ([]byte, error) {
+	if n < 0 || n > len(r.data) {
+		return nil, errSharedTruncated
+	}
+	b := r.data[:n]
+	r.data = r.data[n:]
+	return b, nil
+}
+
+func (r *sharedReader) u8() (uint8, error) {
+	b, err := r.take(1)
+	if err != nil {
+		return 0, err
+	}
+	return b[0], nil
+}
+
+func (r *sharedReader) uvarint() (uint64, error) {
+	v, n := binary.Uvarint(r.data)
+	if n <= 0 {
+		return 0, errSharedTruncated
+	}
+	r.data = r.data[n:]
+	return v, nil
+}
+
+func (r *sharedReader) bytes() ([]byte, error) {
+	n, err := r.uvarint()
+	if err != nil {
+		return nil, err
+	}
+	if n > uint64(len(r.data)) {
+		return nil, fmt.Errorf("shared variant: string of %d bytes, more than the %d bytes left: %w",
+			n, len(r.data), io.ErrUnexpectedEOF)
+	}
+	return r.take(int(n))
+}
+
+// items reads a count of items that each take at least one byte.
+func (r *sharedReader) items(what string) (int, error) {
+	n, err := r.uvarint()
+	if err != nil {
+		return 0, err
+	}
+	if n > uint64(len(r.data)) {
+		return 0, fmt.Errorf("shared variant: %d %s, more than the %d bytes left: %w", n, what, len(r.data), io.ErrUnexpectedEOF)
+	}
+	return int(n), nil
+}
+
+// count reads an Array or Map element count. Each element takes at least a
+// byte unless none of elems takes any, and is at most the budget left: each
+// element spends from it as it is read.
+func (r *sharedReader) count(elems ...sharedType) (int, error) {
+	n, err := r.uvarint()
+	if err != nil {
+		return 0, err
+	}
+	noBytes := true
+	for i := range elems {
+		noBytes = noBytes && elems[i].empty
+	}
+	if !noBytes && n > uint64(len(r.data)) {
+		return 0, fmt.Errorf("shared variant: %d elements, more than the %d bytes left: %w", n, len(r.data), io.ErrUnexpectedEOF)
+	}
+	if n > uint64(r.budget) {
+		return 0, r.errBudget()
+	}
+	return int(n), nil
+}
+
+// spend takes one value from the budget.
+func (r *sharedReader) spend() error {
+	if r.budget == 0 {
+		return r.errBudget()
+	}
+	r.budget--
+	return nil
+}
+
+func (r *sharedReader) errBudget() error {
+	//nolint:err113
+	return fmt.Errorf("shared variant: more values than the %d a value of %d bytes may hold",
+		sharedMaxEmptyElements+r.size, r.size)
+}
+
+// decodeSharedValue decodes one value of a Dynamic's shared variant.
+func decodeSharedValue(data []byte) (any, error) {
+	r := newSharedReader(data)
+	t, err := r.readType(1)
+	if err != nil {
+		return nil, err
+	}
+	v, err := r.readValue(&t)
+	if err != nil {
+		return nil, err
+	}
+	if len(r.data) != 0 {
+		//nolint:err113
+		return nil, fmt.Errorf("shared variant: %d bytes after the value", len(r.data))
+	}
+	return v, nil
+}
+
+func (r *sharedReader) location() (*time.Location, error) {
+	name, err := r.bytes()
+	if err != nil {
+		return nil, err
+	}
+	loc, err := time.LoadLocation(string(name))
+	if err != nil {
+		return nil, fmt.Errorf("shared variant: time zone %q: %w", name, err)
+	}
+	return loc, nil
+}
+
+func (r *sharedReader) precision(maxPrecision uint8) (uint8, error) {
+	p, err := r.u8()
+	if err != nil {
+		return 0, err
+	}
+	if p > maxPrecision {
+		//nolint:err113
+		return 0, fmt.Errorf("shared variant: precision %d is more than %d", p, maxPrecision)
+	}
+	return p, nil
+}
+
+// elems reads n types, and their names when named. The slices grow as types
+// are read, so nested types that each declare more than they hold cost no
+// more than the bytes they take.
+func (r *sharedReader) elems(depth, n int, named bool) ([]sharedType, []string, error) {
+	var elems []sharedType
+	var names []string
+	for range n {
+		if named {
+			name, err := r.bytes()
+			if err != nil {
+				return nil, nil, err
+			}
+			names = append(names, string(name))
 		}
-		return ret, data
-	default:
-		panic(fmt.Sprintf("unknown type %d", data[0]))
+		e, err := r.readType(depth + 1)
+		if err != nil {
+			return nil, nil, err
+		}
+		elems = append(elems, e)
 	}
+	return elems, names, nil
+}
+
+// readType reads one binary-encoded data type.
+//
+//nolint:gocyclo
+func (r *sharedReader) readType(depth int) (sharedType, error) {
+	if depth > sharedMaxDepth {
+		//nolint:err113
+		return sharedType{}, fmt.Errorf("shared variant: type nesting depth is more than %d", sharedMaxDepth)
+	}
+	tag, err := r.u8()
+	if err != nil {
+		return sharedType{}, err
+	}
+	t := sharedType{idx: helper.BinaryTypeIndex(tag)}
+	switch t.idx {
+	case helper.BinaryTypeIndexNothing:
+		t.empty = true
+	case helper.BinaryTypeIndexUInt8, helper.BinaryTypeIndexUInt16, helper.BinaryTypeIndexUInt32,
+		helper.BinaryTypeIndexUInt64, helper.BinaryTypeIndexUInt128, helper.BinaryTypeIndexUInt256,
+		helper.BinaryTypeIndexInt8, helper.BinaryTypeIndexInt16, helper.BinaryTypeIndexInt32,
+		helper.BinaryTypeIndexInt64, helper.BinaryTypeIndexInt128, helper.BinaryTypeIndexInt256,
+		helper.BinaryTypeIndexFloat32, helper.BinaryTypeIndexFloat64, helper.BinaryTypeIndexBFloat16,
+		helper.BinaryTypeIndexDate, helper.BinaryTypeIndexDate32, helper.BinaryTypeIndexString,
+		helper.BinaryTypeIndexUUID, helper.BinaryTypeIndexIPv4, helper.BinaryTypeIndexIPv6,
+		helper.BinaryTypeIndexBool, helper.BinaryTypeIndexTime:
+	case helper.BinaryTypeIndexDateTimeUTC:
+		t.loc = time.UTC
+	case helper.BinaryTypeIndexDateTimeWithTimezone:
+		t.loc, err = r.location()
+	case helper.BinaryTypeIndexDateTime64UTC:
+		t.loc = time.UTC
+		t.precision, err = r.precision(9)
+	case helper.BinaryTypeIndexDateTime64WithTimezone:
+		if t.precision, err = r.precision(9); err == nil {
+			t.loc, err = r.location()
+		}
+	case helper.BinaryTypeIndexTime64:
+		t.precision, err = r.precision(9)
+	case helper.BinaryTypeIndexFixedString:
+		var n uint64
+		if n, err = r.uvarint(); err == nil {
+			if n == 0 || n > math.MaxInt32 {
+				//nolint:err113
+				return t, fmt.Errorf("shared variant: FixedString(%d) is not a valid width", n)
+			}
+			t.size = int(n)
+		}
+	case helper.BinaryTypeIndexEnum8, helper.BinaryTypeIndexEnum16:
+		err = r.readEnum(&t)
+	case helper.BinaryTypeIndexDecimal32, helper.BinaryTypeIndexDecimal64,
+		helper.BinaryTypeIndexDecimal128, helper.BinaryTypeIndexDecimal256:
+		maxPrecision := [...]uint8{9, 18, 38, 76}[t.idx-helper.BinaryTypeIndexDecimal32]
+		if t.precision, err = r.precision(maxPrecision); err == nil {
+			if t.precision == 0 {
+				//nolint:err113
+				return t, fmt.Errorf("shared variant: Decimal precision 0")
+			}
+			if t.scale, err = r.u8(); err == nil && t.scale > t.precision {
+				//nolint:err113
+				return t, fmt.Errorf("shared variant: Decimal scale %d is more than its precision %d", t.scale, t.precision)
+			}
+		}
+	case helper.BinaryTypeIndexArray, helper.BinaryTypeIndexNullable, helper.BinaryTypeIndexLowCardinality:
+		t.elems, _, err = r.elems(depth, 1, false)
+	case helper.BinaryTypeIndexMap:
+		t.elems, _, err = r.elems(depth, 2, false)
+	case helper.BinaryTypeIndexUnnamedTuple, helper.BinaryTypeIndexNamedTuple, helper.BinaryTypeIndexNested:
+		err = r.readTuple(&t, depth)
+	case helper.BinaryTypeIndexVariant:
+		var n int
+		if n, err = r.items("Variant members"); err == nil {
+			if n > 255 {
+				//nolint:err113
+				return t, fmt.Errorf("shared variant: Variant of %d members, more than 255", n)
+			}
+			t.elems, _, err = r.elems(depth, n, false)
+		}
+	case helper.BinaryTypeIndexInterval:
+		var kind uint8
+		if kind, err = r.u8(); err == nil && kind > 10 {
+			//nolint:err113
+			return t, fmt.Errorf("shared variant: unknown Interval kind %d", kind)
+		}
+	default:
+		//nolint:err113
+		return t, fmt.Errorf("shared variant: unsupported binary type 0x%02x", tag)
+	}
+	return t, err
+}
+
+// readTuple reads the fields of a Tuple or Nested type.
+func (r *sharedReader) readTuple(t *sharedType, depth int) error {
+	n, err := r.items("Tuple elements")
+	if err != nil {
+		return err
+	}
+	if t.elems, t.names, err = r.elems(depth, n, t.idx != helper.BinaryTypeIndexUnnamedTuple); err != nil {
+		return err
+	}
+	t.empty = true
+	for i := range t.elems {
+		t.empty = t.empty && t.elems[i].empty
+	}
+	if t.idx == helper.BinaryTypeIndexNested {
+		// Nested(...) is Array(Tuple(...)).
+		tuple := *t
+		tuple.idx = helper.BinaryTypeIndexNamedTuple
+		*t = sharedType{idx: helper.BinaryTypeIndexArray, elems: []sharedType{tuple}}
+	}
+	return nil
+}
+
+func (r *sharedReader) readEnum(t *sharedType) error {
+	n, err := r.items("Enum values")
+	if err != nil {
+		return err
+	}
+	t.enums = make(map[int16]string, n)
+	for range n {
+		name, err := r.bytes()
+		if err != nil {
+			return err
+		}
+		var v int16
+		if t.idx == helper.BinaryTypeIndexEnum8 {
+			b, err := r.take(1)
+			if err != nil {
+				return err
+			}
+			v = int16(int8(b[0]))
+		} else {
+			b, err := r.take(2)
+			if err != nil {
+				return err
+			}
+			v = int16(binary.LittleEndian.Uint16(b))
+		}
+		t.enums[v] = string(name)
+	}
+	return nil
+}
+
+func le128(b []byte) types.Uint128 {
+	return types.Uint128{Lo: binary.LittleEndian.Uint64(b), Hi: binary.LittleEndian.Uint64(b[8:])}
+}
+
+func toTime(sec, nsec int64, loc *time.Location) time.Time {
+	return time.Unix(sec, nsec).In(loc)
+}
+
+// fixedSize is the size of the binary value of a fixed-size type, or 0.
+func (t *sharedType) fixedSize() int {
+	switch t.idx {
+	case helper.BinaryTypeIndexUInt8, helper.BinaryTypeIndexInt8, helper.BinaryTypeIndexBool, helper.BinaryTypeIndexEnum8:
+		return 1
+	case helper.BinaryTypeIndexUInt16, helper.BinaryTypeIndexInt16, helper.BinaryTypeIndexBFloat16,
+		helper.BinaryTypeIndexDate, helper.BinaryTypeIndexEnum16:
+		return 2
+	case helper.BinaryTypeIndexUInt32, helper.BinaryTypeIndexInt32, helper.BinaryTypeIndexFloat32,
+		helper.BinaryTypeIndexDate32, helper.BinaryTypeIndexDateTimeUTC, helper.BinaryTypeIndexDateTimeWithTimezone,
+		helper.BinaryTypeIndexIPv4, helper.BinaryTypeIndexTime, helper.BinaryTypeIndexDecimal32:
+		return 4
+	case helper.BinaryTypeIndexUInt64, helper.BinaryTypeIndexInt64, helper.BinaryTypeIndexFloat64,
+		helper.BinaryTypeIndexDateTime64UTC, helper.BinaryTypeIndexDateTime64WithTimezone,
+		helper.BinaryTypeIndexTime64, helper.BinaryTypeIndexDecimal64, helper.BinaryTypeIndexInterval:
+		return 8
+	case helper.BinaryTypeIndexUInt128, helper.BinaryTypeIndexInt128, helper.BinaryTypeIndexDecimal128,
+		helper.BinaryTypeIndexUUID, helper.BinaryTypeIndexIPv6:
+		return 16
+	case helper.BinaryTypeIndexUInt256, helper.BinaryTypeIndexInt256, helper.BinaryTypeIndexDecimal256:
+		return 32
+	case helper.BinaryTypeIndexFixedString:
+		return t.size
+	}
+	return 0
+}
+
+// readValue reads one binary value of type t.
+func (r *sharedReader) readValue(t *sharedType) (any, error) {
+	if err := r.spend(); err != nil {
+		return nil, err
+	}
+	return r.readUncharged(t)
+}
+
+// readUncharged is readValue without spending from the budget.
+//
+//nolint:gocyclo,funlen
+func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
+	if n := t.fixedSize(); n > 0 || t.idx == helper.BinaryTypeIndexFixedString {
+		d, err := r.take(n)
+		if err != nil {
+			return nil, err
+		}
+		return fixedValue(t, d), nil
+	}
+	switch t.idx {
+	case helper.BinaryTypeIndexNothing:
+		return nil, nil
+	case helper.BinaryTypeIndexString:
+		b, err := r.bytes()
+		if err != nil {
+			return nil, err
+		}
+		return string(b), nil
+	case helper.BinaryTypeIndexArray:
+		n, err := r.count(t.elems[0])
+		if err != nil {
+			return nil, err
+		}
+		ret := make([]any, n)
+		for i := range ret {
+			if ret[i], err = r.readValue(&t.elems[0]); err != nil {
+				return nil, err
+			}
+		}
+		return ret, nil
+	case helper.BinaryTypeIndexUnnamedTuple, helper.BinaryTypeIndexNamedTuple:
+		ret := make([]any, len(t.elems))
+		for i := range ret {
+			var err error
+			if ret[i], err = r.readValue(&t.elems[i]); err != nil {
+				return nil, err
+			}
+		}
+		return ret, nil
+	case helper.BinaryTypeIndexMap:
+		n, err := r.count(t.elems...)
+		if err != nil {
+			return nil, err
+		}
+		ret := make(map[any]any, n)
+		for range n {
+			k, err := r.readValue(&t.elems[0])
+			if err != nil {
+				return nil, err
+			}
+			if k != nil && !reflect.TypeOf(k).Comparable() {
+				//nolint:err113
+				return nil, fmt.Errorf("shared variant: Map key of type %T is not supported", k)
+			}
+			v, err := r.readValue(&t.elems[1])
+			if err != nil {
+				return nil, err
+			}
+			ret[k] = v
+		}
+		return ret, nil
+	case helper.BinaryTypeIndexNullable:
+		isNull, err := r.u8()
+		if err != nil {
+			return nil, err
+		}
+		switch isNull {
+		case 0:
+			return r.readValue(&t.elems[0])
+		case 1:
+			return nil, nil
+		}
+		//nolint:err113
+		return nil, fmt.Errorf("shared variant: invalid null flag %d", isNull)
+	case helper.BinaryTypeIndexLowCardinality:
+		return r.readValue(&t.elems[0])
+	case helper.BinaryTypeIndexVariant:
+		d, err := r.u8()
+		if err != nil {
+			return nil, err
+		}
+		if d == 255 {
+			return nil, nil
+		}
+		if int(d) >= len(t.elems) {
+			//nolint:err113
+			return nil, fmt.Errorf("shared variant: discriminator %d names none of the %d Variant members", d, len(t.elems))
+		}
+		return r.readValue(&t.elems[d])
+	}
+	//nolint:err113
+	return nil, fmt.Errorf("shared variant: unsupported binary type 0x%02x", uint8(t.idx))
+}
+
+// fixedValue decodes d, the binary value of the fixed-size type t.
+//
+//nolint:gocyclo
+func fixedValue(t *sharedType, d []byte) any {
+	switch t.idx {
+	case helper.BinaryTypeIndexUInt8:
+		return d[0]
+	case helper.BinaryTypeIndexInt8, helper.BinaryTypeIndexEnum8:
+		return int8(d[0])
+	case helper.BinaryTypeIndexBool:
+		return d[0] != 0
+	case helper.BinaryTypeIndexUInt16:
+		return binary.LittleEndian.Uint16(d)
+	case helper.BinaryTypeIndexInt16, helper.BinaryTypeIndexEnum16:
+		return int16(binary.LittleEndian.Uint16(d))
+	case helper.BinaryTypeIndexBFloat16:
+		return math.Float32frombits(uint32(binary.LittleEndian.Uint16(d)) << 16)
+	case helper.BinaryTypeIndexDate:
+		return toTime(int64(binary.LittleEndian.Uint16(d))*86400, 0, time.UTC)
+	case helper.BinaryTypeIndexUInt32:
+		return binary.LittleEndian.Uint32(d)
+	case helper.BinaryTypeIndexInt32, helper.BinaryTypeIndexTime:
+		return int32(binary.LittleEndian.Uint32(d))
+	case helper.BinaryTypeIndexFloat32:
+		return math.Float32frombits(binary.LittleEndian.Uint32(d))
+	case helper.BinaryTypeIndexDate32:
+		return toTime(int64(int32(binary.LittleEndian.Uint32(d)))*86400, 0, time.UTC)
+	case helper.BinaryTypeIndexDateTimeUTC, helper.BinaryTypeIndexDateTimeWithTimezone:
+		return toTime(int64(binary.LittleEndian.Uint32(d)), 0, t.loc)
+	case helper.BinaryTypeIndexIPv4:
+		return types.IPv4(d)
+	case helper.BinaryTypeIndexDecimal32:
+		return types.Decimal32(binary.LittleEndian.Uint32(d))
+	case helper.BinaryTypeIndexUInt64:
+		return binary.LittleEndian.Uint64(d)
+	case helper.BinaryTypeIndexInt64, helper.BinaryTypeIndexTime64, helper.BinaryTypeIndexInterval:
+		return int64(binary.LittleEndian.Uint64(d))
+	case helper.BinaryTypeIndexFloat64:
+		return math.Float64frombits(binary.LittleEndian.Uint64(d))
+	case helper.BinaryTypeIndexDateTime64UTC, helper.BinaryTypeIndexDateTime64WithTimezone:
+		ticks := int64(binary.LittleEndian.Uint64(d))
+		scale := int64(math.Pow10(int(t.precision)))
+		return toTime(ticks/scale, ticks%scale*int64(math.Pow10(9-int(t.precision))), t.loc)
+	case helper.BinaryTypeIndexDecimal64:
+		return types.Decimal64(binary.LittleEndian.Uint64(d))
+	case helper.BinaryTypeIndexUInt128:
+		return le128(d)
+	case helper.BinaryTypeIndexInt128:
+		return le128(d).Int128()
+	case helper.BinaryTypeIndexDecimal128:
+		return types.Decimal128(le128(d).Int128())
+	case helper.BinaryTypeIndexUUID:
+		return types.UUID(d)
+	case helper.BinaryTypeIndexIPv6:
+		return types.IPv6(d)
+	case helper.BinaryTypeIndexUInt256:
+		return types.Uint256{Lo: le128(d), Hi: le128(d[16:])}
+	case helper.BinaryTypeIndexInt256:
+		return types.Int256{Lo: le128(d), Hi: le128(d[16:]).Int128()}
+	case helper.BinaryTypeIndexDecimal256:
+		return types.Decimal256(types.Int256{Lo: le128(d), Hi: le128(d[16:]).Int128()})
+	case helper.BinaryTypeIndexFixedString:
+		return string(d)
+	}
+	return nil
 }
 
 // WriteTo write data to ClickHouse.
@@ -187,88 +664,208 @@ func (c *SharedVariant) FullType() string {
 	return string(c.columnHeader.Name) + " SharedVariant"
 }
 
+// sharedJSONCap is the most bytes JSON output may reach for a value of size
+// bytes written after prefix bytes. It saturates instead of wrapping.
+func sharedJSONCap(prefix, size int) int {
+	values := sharedMaxEmptyElements + size
+	if values < size || values > (math.MaxInt-prefix)/sharedJSONBytesPerValue {
+		return math.MaxInt
+	}
+	return prefix + sharedJSONBytesPerValue*values
+}
+
 func (c *SharedVariant) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 	data := c.RowBytes(row)
 	if len(data) == 0 {
 		return append(b, "null"...)
 	}
-	bType, data := c.readSharedTypes(data)
-	b, _ = c.valueToJSON(bType, data, ignoreDoubleQuotes, b)
+	r := newSharedReader(data)
+	r.outMax = sharedJSONCap(len(b), len(data))
+	t, err := r.readType(1)
+	if err != nil {
+		return append(b, "null"...)
+	}
+	out, err := r.appendJSON(&t, ignoreDoubleQuotes, b)
+	if err != nil || len(r.data) != 0 || len(out) > r.outMax {
+		return append(b, "null"...)
+	}
+	return out
+}
+
+func appendQuoted(b []byte, ignoreDoubleQuotes bool, appendValue func([]byte) []byte) []byte {
+	if !ignoreDoubleQuotes {
+		b = append(b, '"')
+	}
+	b = appendValue(b)
+	if !ignoreDoubleQuotes {
+		b = append(b, '"')
+	}
 	return b
 }
 
-//nolint:gocyclo,gocritic,funlen
-func (c *SharedVariant) valueToJSON(btype binaryBaseType, data []byte, ignoreDoubleQuotes bool, b []byte) ([]byte, []byte) {
-	switch btype.bType {
-	case helper.BinaryTypeIndexNothing:
-		return append(b, "null"...), data
-	case helper.BinaryTypeIndexUInt8:
-		return strconv.AppendUint(b, uint64(data[0]), 10), data[1:]
-	case helper.BinaryTypeIndexUInt16:
-		return strconv.AppendUint(b, uint64(binary.LittleEndian.Uint16(data)), 10), data[2:]
-	case helper.BinaryTypeIndexUInt32:
-		return strconv.AppendUint(b, uint64(binary.LittleEndian.Uint32(data)), 10), data[4:]
-	case helper.BinaryTypeIndexUInt64:
-		return strconv.AppendUint(b, binary.LittleEndian.Uint64(data), 10), data[8:]
-	case helper.BinaryTypeIndexInt8:
-		return strconv.AppendInt(b, int64(int8(data[0])), 10), data[1:]
-	case helper.BinaryTypeIndexInt16:
-		return strconv.AppendInt(b, int64(int16(binary.LittleEndian.Uint16(data))), 10), data[2:]
-	case helper.BinaryTypeIndexInt32:
-		return strconv.AppendInt(b, int64(int32(binary.LittleEndian.Uint32(data))), 10), data[4:]
-	case helper.BinaryTypeIndexInt64:
-		return strconv.AppendInt(b, int64(binary.LittleEndian.Uint64(data)), 10), data[8:]
-	case helper.BinaryTypeIndexFloat32:
-		bits := binary.LittleEndian.Uint32(data)
-		return strconv.AppendFloat(b, float64(math.Float32frombits(bits)), 'f', -1, 32), data[4:]
-	case helper.BinaryTypeIndexFloat64:
-		bits := binary.LittleEndian.Uint64(data)
-		return strconv.AppendFloat(b, math.Float64frombits(bits), 'f', -1, 64), data[8:]
-	case helper.BinaryTypeIndexBFloat16:
-		bits := binary.LittleEndian.Uint16(data)
-		f := math.Float32frombits(uint32(bits) << 16)
-		return strconv.AppendFloat(b, float64(f), 'f', -1, 32), data[2:]
-	case helper.BinaryTypeIndexTime:
-		return strconv.AppendInt(b, int64(int32(binary.LittleEndian.Uint32(data))), 10), data[4:]
-	case helper.BinaryTypeIndexTime64:
-		return strconv.AppendInt(b, int64(binary.LittleEndian.Uint64(data)), 10), data[8:]
-	case helper.BinaryTypeIndexString:
-		return helper.AppendJSONSting(b, ignoreDoubleQuotes, data), data[len(data):]
-	case helper.BinaryTypeIndexBool:
-		if data[0] != 0 {
-			b = append(b, "true"...)
-		} else {
-			b = append(b, "false"...)
-		}
-		return b, data[1:]
+// appendJSON reads one binary value of type t and appends it as JSON, as a
+// column of type t writes it.
+//
+//nolint:gocyclo,funlen
+func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []byte) ([]byte, error) {
+	if err := r.spend(); err != nil {
+		return b, err
+	}
+	if len(b) > r.outMax {
+		//nolint:err113
+		return b, fmt.Errorf("shared variant: JSON of more than %d bytes", r.outMax)
+	}
+	switch t.idx {
 	case helper.BinaryTypeIndexArray:
-		lenArray, nRead := binary.Uvarint(data)
-		data = data[nRead:]
+		n, err := r.count(t.elems[0])
+		if err != nil {
+			return b, err
+		}
 		b = append(b, '[')
-		for i := range lenArray {
+		for i := range n {
 			if i > 0 {
 				b = append(b, ',')
 			}
-			b, data = c.valueToJSON(btype.childTypes[0], data, ignoreDoubleQuotes, b)
+			if b, err = r.appendJSON(&t.elems[0], ignoreDoubleQuotes, b); err != nil {
+				return b, err
+			}
 		}
-		b = append(b, ']')
-		return b, data
-	case helper.BinaryTypeIndexUUID:
-		// UUID is 16 bytes; output as string for now
-		return helper.AppendJSONSting(b, ignoreDoubleQuotes, data[0:16]), data[16:]
-	case helper.BinaryTypeIndexIPv4:
-		ip := net.IP(data[0:4])
-		return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(ip.String())), data[4:]
-	case helper.BinaryTypeIndexIPv6:
-		ip := net.IP(data[6:16])
-		return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(ip.String())), data[16:]
-	case helper.BinaryTypeIndexDate:
-		t := time.Unix(int64(binary.LittleEndian.Uint16(data))*86400, 0).UTC()
-		return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(t.Format("2006-01-02"))), data[2:]
-	case helper.BinaryTypeIndexDateTimeUTC:
-		t := time.Unix(int64(binary.LittleEndian.Uint32(data)), 0).UTC()
-		return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(t.Format("2006-01-02 15:04:05"))), data[4:]
-	default:
-		return append(b, "null"...), data
+		return append(b, ']'), nil
+	case helper.BinaryTypeIndexUnnamedTuple, helper.BinaryTypeIndexNamedTuple:
+		// As a typed Tuple column writes it: an object when named.
+		named := t.idx == helper.BinaryTypeIndexNamedTuple
+		if named {
+			b = append(b, '{')
+		} else {
+			b = append(b, '[')
+		}
+		for i := range t.elems {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			if named {
+				b = helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(t.names[i]))
+				b = append(b, ':')
+			}
+			var err error
+			if b, err = r.appendJSON(&t.elems[i], ignoreDoubleQuotes, b); err != nil {
+				return b, err
+			}
+		}
+		if named {
+			return append(b, '}'), nil
+		}
+		return append(b, ']'), nil
+	case helper.BinaryTypeIndexMap:
+		n, err := r.count(t.elems...)
+		if err != nil {
+			return b, err
+		}
+		b = append(b, '{')
+		for i := range n {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			// JSON object keys are strings.
+			b = append(b, '"')
+			if b, err = r.appendJSON(&t.elems[0], true, b); err != nil {
+				return b, err
+			}
+			b = append(b, '"', ':')
+			if b, err = r.appendJSON(&t.elems[1], ignoreDoubleQuotes, b); err != nil {
+				return b, err
+			}
+		}
+		return append(b, '}'), nil
+	case helper.BinaryTypeIndexNullable, helper.BinaryTypeIndexVariant:
+		// A null flag or a discriminator: NULL is written as null, anything
+		// else as the value of its type.
+		sel, err := r.u8()
+		if err != nil {
+			return b, err
+		}
+		inner := 0
+		switch {
+		case t.idx == helper.BinaryTypeIndexNullable && sel == 1, t.idx == helper.BinaryTypeIndexVariant && sel == 255:
+			return append(b, "null"...), nil
+		case t.idx == helper.BinaryTypeIndexNullable && sel == 0:
+		case t.idx == helper.BinaryTypeIndexVariant && int(sel) < len(t.elems):
+			inner = int(sel)
+		default:
+			//nolint:err113
+			return b, fmt.Errorf("shared variant: invalid null flag or discriminator %d", sel)
+		}
+		return r.appendJSON(&t.elems[inner], ignoreDoubleQuotes, b)
+	case helper.BinaryTypeIndexLowCardinality:
+		return r.appendJSON(&t.elems[0], ignoreDoubleQuotes, b)
 	}
+
+	v, err := r.readUncharged(t)
+	if err != nil {
+		return b, err
+	}
+	switch v := v.(type) {
+	case nil:
+		return append(b, "null"...), nil
+	case bool:
+		if v {
+			return append(b, "true"...), nil
+		}
+		return append(b, "false"...), nil
+	case string:
+		return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(v)), nil
+	case uint8:
+		return strconv.AppendUint(b, uint64(v), 10), nil
+	case uint16:
+		return strconv.AppendUint(b, uint64(v), 10), nil
+	case uint32:
+		return strconv.AppendUint(b, uint64(v), 10), nil
+	case int8:
+		if t.enums != nil {
+			return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(t.enums[int16(v)])), nil
+		}
+		return strconv.AppendInt(b, int64(v), 10), nil
+	case int16:
+		if t.enums != nil {
+			return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(t.enums[v])), nil
+		}
+		return strconv.AppendInt(b, int64(v), 10), nil
+	case int32:
+		return strconv.AppendInt(b, int64(v), 10), nil
+	case int64:
+		// As a typed Int64 column writes it, for Time64 and Interval too.
+		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return strconv.AppendInt(b, v, 10) }), nil
+	case uint64:
+		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return strconv.AppendUint(b, v, 10) }), nil
+	case float32:
+		if math.IsInf(float64(v), 0) || math.IsNaN(float64(v)) {
+			return append(b, "null"...), nil
+		}
+		return strconv.AppendFloat(b, float64(v), 'f', -1, 32), nil
+	case float64:
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return append(b, "null"...), nil
+		}
+		return strconv.AppendFloat(b, v, 'f', -1, 64), nil
+	case types.Decimal32:
+		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.Append(int(t.scale), b) }), nil
+	case types.Decimal64:
+		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.Append(int(t.scale), b) }), nil
+	case types.Decimal128:
+		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.Append(int(t.scale), b) }), nil
+	case types.Decimal256:
+		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.Append(int(t.scale), b) }), nil
+	case appender:
+		return appendQuoted(b, ignoreDoubleQuotes, v.Append), nil
+	case time.Time:
+		layout := time.DateTime
+		switch t.idx {
+		case helper.BinaryTypeIndexDate, helper.BinaryTypeIndexDate32:
+			layout = time.DateOnly
+		case helper.BinaryTypeIndexDateTime64UTC, helper.BinaryTypeIndexDateTime64WithTimezone:
+			layout = "2006-01-02 15:04:05.000000000"
+		}
+		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.AppendFormat(b, layout) }), nil
+	}
+	return append(b, "null"...), nil
 }

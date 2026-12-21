@@ -103,9 +103,26 @@ func (c *Array3[T]) canAppend(value any) bool {
 		if len(v) == 0 {
 			return c.dataColumn.canAppend([][]T{})
 		}
-		return c.dataColumn.canAppend(v[0])
+		// Elements of a concrete type are alike; ones that hold an
+		// interface may differ.
+		if !holdsInterface(c.rtype) {
+			return c.dataColumn.canAppend(v[0])
+		}
+		for _, e := range v {
+			if !c.dataColumn.canAppend(e) {
+				return false
+			}
+		}
+		return true
 	}
 	return c.ArrayBase.canAppend(value)
+}
+
+// appendsExactly reports a slice of the column's own element type that its
+// element column accepts.
+func (c *Array3[T]) appendsExactly(value any) bool {
+	_, ok := value.([][][]T)
+	return ok && c.canAppend(value)
 }
 
 func (c *Array3[T]) AppendAny(value any) error {

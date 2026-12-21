@@ -114,13 +114,46 @@ func (c *Array[T]) Append(v []T) {
 
 func (c *Array[T]) canAppend(value any) bool {
 	if v, ok := value.([]T); ok {
-		var zero T
 		if len(v) == 0 {
-			return c.dataColumn.canAppend(zero)
+			// No element to check; an interface's zero value is nil, which
+			// says nothing about the elements it could hold.
+			return canAppendZero(c.dataColumn, c.rtype)
 		}
-		return c.dataColumn.canAppend(v[0])
+		// Elements of a concrete type are alike; ones that hold an
+		// interface may differ.
+		if !holdsInterface(c.rtype) {
+			return c.dataColumn.canAppend(v[0])
+		}
+		for _, e := range v {
+			if !c.dataColumn.canAppend(e) {
+				return false
+			}
+		}
+		return true
 	}
 	return c.ArrayBase.canAppend(value)
+}
+
+// appendsExactly reports a slice of the column's own element type that its
+// element column accepts: a FixedString element has Go type string but takes
+// no Go string.
+// holdsInterface reports whether values of t can hold values of different
+// types: t is an interface, or a slice, array, pointer or map of one.
+func holdsInterface(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Interface:
+		return true
+	case reflect.Slice, reflect.Array, reflect.Pointer:
+		return holdsInterface(t.Elem())
+	case reflect.Map:
+		return holdsInterface(t.Key()) || holdsInterface(t.Elem())
+	}
+	return false
+}
+
+func (c *Array[T]) appendsExactly(value any) bool {
+	_, ok := value.([]T)
+	return ok && c.canAppend(value)
 }
 
 func (c *Array[T]) AppendAny(value any) error {

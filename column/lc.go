@@ -154,6 +154,14 @@ func (c *LowCardinality[T]) canAppend(value any) bool {
 	return c.dictColumn.canAppend(value)
 }
 
+// appendsExactly reports a value of the column's own Go type that its
+// dictionary accepts: a FixedString dictionary has Go type string but takes no
+// Go string.
+func (c *LowCardinality[T]) appendsExactly(value any) bool {
+	_, ok := value.(T)
+	return ok && c.canAppend(value)
+}
+
 func (c *LowCardinality[T]) AppendAny(value any) error {
 	if v, ok := value.(T); ok {
 		c.Append(v)

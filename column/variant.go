@@ -118,10 +118,19 @@ func (c *Variant) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	}
 	c.discriminators.r = r
 
-	// ready SerializationVersion.
-	_, err = c.r.Uint64()
+	// Discriminators serialization mode: 0 is basic (one byte per row), 1 is compact.
+	mode, err := c.r.Uint64()
 	if err != nil {
 		return fmt.Errorf("Variant: read version: %w", err)
+	}
+	switch mode {
+	case 0:
+	case 1:
+		//nolint:err113
+		return fmt.Errorf("Variant: compact discriminators mode is not supported (servers send the basic mode in Native)")
+	default:
+		//nolint:err113
+		return fmt.Errorf("Variant: unknown discriminators mode %d", mode)
 	}
 
 	for i, col := range c.columns {
@@ -177,10 +186,23 @@ func (c *Variant) canAppend(value any) bool {
 	return false
 }
 
+// exactAppender is a column that can tell a value of its own Go type from one
+// it only converts.
+type exactAppender interface {
+	appendsExactly(value any) bool
+}
+
 func (c *Variant) AppendAny(value any) error {
 	if value == nil {
 		c.AppendNil()
 		return nil
+	}
+	// A member of the value's own Go type comes first: Date and Decimal members
+	// also accept an int64, which belongs in an Int64 member.
+	for _, col := range c.columns {
+		if e, ok := col.(exactAppender); ok && e.appendsExactly(value) {
+			return col.AppendAny(value)
+		}
 	}
 	for _, col := range c.columns {
 		if col.canAppend(value) {

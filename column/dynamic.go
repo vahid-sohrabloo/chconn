@@ -13,6 +13,14 @@ import (
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
 )
 
+const (
+	// maxDynamicTypeNameLen bounds the length of a type name in a Dynamic header.
+	maxDynamicTypeNameLen = 1 << 20
+	// maxDynamicTypes is the most types a Dynamic header can name: discriminator
+	// 255 is NULL and the shared variant takes one more.
+	maxDynamicTypes = 254
+)
+
 // Dynamic represents a ClickHouse Dynamic column type that can hold values of different types at runtime.
 type Dynamic struct {
 	column
@@ -130,23 +138,21 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	}
 
 	if !helper.IsDynamic(c.columnHeader.ChType) {
-		panic("not dynamic")
+		//nolint:err113
+		return fmt.Errorf("dynamic: %q is not a Dynamic type", c.columnHeader.ChType)
 	}
-	version, err := r.Uint64()
-	if err != nil {
-		return fmt.Errorf("dynamic: read version: %w", err)
-	}
-
-	if version != 2 {
-		if _, err := r.Uvarint(); err != nil {
-			return fmt.Errorf("dynamic: read max number of columns: %w", err)
-		}
+	if err := readDynamicVersion(r); err != nil {
+		return err
 	}
 
 	totalTypes, err := r.Uvarint()
 
 	if err != nil {
 		return fmt.Errorf("dynamic: read total types: %w", err)
+	}
+	if totalTypes > maxDynamicTypes {
+		//nolint:err113
+		return fmt.Errorf("dynamic: header names %d types, more than %d", totalTypes, maxDynamicTypes)
 	}
 	if c.variant == nil {
 		c.variant = NewVariant(c.sharedVariant)
@@ -165,6 +171,11 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 		}
 		if err := r.CheckLen(int(strLen), 1); err != nil {
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
+		}
+		if strLen > maxDynamicTypeNameLen {
+			//nolint:err113
+			return fmt.Errorf("dynamic: variant type at index %d: type name length %d is more than %d",
+				i, strLen, maxDynamicTypeNameLen)
 		}
 		if len(c.columnsType) <= int(i) {
 			c.columnsType = append(c.columnsType, make([]byte, strLen))
@@ -196,6 +207,30 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 		return fmt.Errorf("dynamic: read variant header: %w", err)
 	}
 
+	return nil
+}
+
+// readDynamicVersion reads the serialization version and, for V1, max_types.
+func readDynamicVersion(r *readerwriter.Reader) error {
+	version, err := r.Uint64()
+	if err != nil {
+		return fmt.Errorf("dynamic: read version: %w", err)
+	}
+	// Serialization versions: 1 (V1) writes max_types, 2 (V2) does not, 3 is flattened.
+	switch version {
+	case 1:
+		if _, err := r.Uvarint(); err != nil {
+			return fmt.Errorf("dynamic: read max number of columns: %w", err)
+		}
+	case 2:
+	case 3:
+		//nolint:err113
+		return fmt.Errorf("dynamic: the flattened serialization is not supported; " +
+			"set output_format_native_use_flattened_dynamic_and_json_serialization=0")
+	default:
+		//nolint:err113
+		return fmt.Errorf("dynamic: unknown serialization version %d", version)
+	}
 	return nil
 }
 
@@ -296,21 +331,30 @@ func (c *Dynamic) AppendMulti(v ...any) {
 }
 
 // Data get all the data in current block as a slice.
+//
+// A value kept in the shared variant that cannot be decoded (an unsupported
+// or malformed type) is nil; use Scan to get its error.
 func (c *Dynamic) Data() []any {
 	return c.variant.Data()
 }
 
 // Read reads all the data in current block and append to the input.
+//
+// A shared variant value that cannot be decoded is nil, as in Data.
 func (c *Dynamic) Read(value []any) []any {
 	return c.variant.Read(value)
 }
 
 // Row return the value of given row
+//
+// A shared variant value that cannot be decoded is nil; use Scan to get its error.
 func (c *Dynamic) Row(row int) any {
 	return c.RowAny(row)
 }
 
 // RowAny return the value of given row as any.
+//
+// A shared variant value that cannot be decoded is nil; use Scan to get its error.
 func (c *Dynamic) RowAny(row int) any {
 	return c.variant.RowAny(row)
 }
