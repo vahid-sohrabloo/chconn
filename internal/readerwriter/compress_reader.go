@@ -8,8 +8,8 @@ import (
 	"io"
 
 	"github.com/go-faster/city"
-	"github.com/klauspost/compress/zstd"
-	"github.com/pierrec/lz4/v4"
+	"github.com/vahid-sohrabloo/fastcompress/lz4"
+	"github.com/vahid-sohrabloo/fastcompress/zstd"
 )
 
 type invalidCompressErr struct {
@@ -93,7 +93,7 @@ func (r *compressReader) readBlock() error {
 	//nolint:exhaustive
 	switch m := CompressMethod(r.header[hMethod]); m {
 	case CompressLZ4:
-		n, err := lz4.UncompressBlock(r.raw[headerSize:], r.data)
+		n, err := lz4.DecompressSafe(r.data, r.raw[headerSize:])
 		if err != nil {
 			return fmt.Errorf("lz4 decompress: %w", err)
 		}

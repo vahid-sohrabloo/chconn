@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 
-	kpzstd "github.com/klauspost/compress/zstd"
-	lz4 "github.com/pierrec/lz4/v4"
+	"github.com/vahid-sohrabloo/fastcompress/lz4"
+	kpzstd "github.com/vahid-sohrabloo/fastcompress/zstd"
 )
 
 // maxCompressedUnit is a sanity bound for one compressed unit length (8 GiB).
@@ -25,7 +25,7 @@ type Codec struct {
 	Decompress func(dst, src []byte) ([]byte, error)
 }
 
-// shared klauspost encoder/decoder; EncodeAll/DecodeAll are concurrency-safe.
+// shared zstd encoder/decoder; EncodeAll/DecodeAll are concurrency-safe.
 var kpEnc, _ = kpzstd.NewWriter(nil, kpzstd.WithEncoderConcurrency(1))
 var kpDec, _ = kpzstd.NewReader(nil, kpzstd.WithDecoderConcurrency(1))
 

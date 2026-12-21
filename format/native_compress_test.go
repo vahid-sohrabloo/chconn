@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	kpzstd "github.com/klauspost/compress/zstd"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	kpzstd "github.com/vahid-sohrabloo/fastcompress/zstd"
 )
 
 func fileRoundTrip(t *testing.T, opts ...Option) {
