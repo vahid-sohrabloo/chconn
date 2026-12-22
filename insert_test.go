@@ -443,6 +443,7 @@ func TestInsertColumnError(t *testing.T) {
 			c, err = ConnectConfig(context.Background(), config)
 			require.NoError(t, err)
 			col := column.New[int8]()
+			col.Append(1)
 			err = c.Insert(context.Background(),
 				"insert into clickhouse_test_insert_column_error (int8) VALUES",
 				col,
@@ -509,6 +510,7 @@ func TestInsertColumnErrorCompress(t *testing.T) {
 			c, err = ConnectConfig(context.Background(), config)
 			require.NoError(t, err)
 			col := column.New[int8]()
+			col.Append(1)
 			err = c.Insert(context.Background(),
 				"insert into clickhouse_test_insert_column_error_compress (int8) VALUES",
 				col,
@@ -661,4 +663,49 @@ func TestInsertIntoSelect(t *testing.T) {
 	if err := conn.Exec(context.Background(), `INSERT INTO test_insert_into_select (n) VALUES (1)`); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A block of no rows ends an insert for the server: it is not sent.
+func TestInsertEmptyColumns(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	conn, err := Connect(ctx, os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS test_insert_empty"))
+	require.NoError(t, conn.Exec(ctx, "CREATE TABLE test_insert_empty (n UInt64, s LowCardinality(String)) Engine=Memory"))
+	columns := func(rows int) (*column.Base[uint64], *column.LowCardinality[string]) {
+		n, s := column.New[uint64](), column.NewString().LowCardinality()
+		for i := range rows {
+			n.Append(uint64(i))
+			s.Append("x")
+		}
+		return n, s
+	}
+	n, s := columns(0)
+	require.NoError(t, conn.Insert(ctx, "INSERT INTO test_insert_empty (n, s) VALUES", n, s))
+
+	stmt, err := conn.InsertStream(ctx, "INSERT INTO test_insert_empty (n, s) VALUES")
+	require.NoError(t, err)
+	for _, rows := range []int{0, 2, 0, 1} {
+		n, s := columns(rows)
+		require.NoError(t, stmt.Write(ctx, n, s))
+	}
+	require.NoError(t, stmt.Flush(ctx))
+	stmt.Close()
+
+	count := column.New[uint64]()
+	sel, err := conn.Select(ctx, "SELECT count() FROM test_insert_empty", count)
+	require.NoError(t, err)
+	var got []uint64
+	for sel.Next() {
+		got = count.Read(got)
+	}
+	require.NoError(t, sel.Err())
+	require.Equal(t, []uint64{3}, got)
+
+	n, _ = columns(0)
+	_, s = columns(1)
+	require.Error(t, conn.Insert(ctx, "INSERT INTO test_insert_empty (n, s) VALUES", n, s))
 }

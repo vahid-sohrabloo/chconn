@@ -136,6 +136,22 @@ func (s *insertStmt) Write(ctx context.Context, columns ...column.ColumnCore) er
 		}
 	}
 
+	if columns[0].NumRow() == 0 {
+		for _, col := range columns[1:] {
+			if col.NumRow() != 0 {
+				s.hasError = true
+				return &InsertError{
+					err: &NumberWriteError{
+						FirstNumRow: 0, NumRow: col.NumRow(), Column: string(col.Name()), FirstColumn: string(columns[0].Name()),
+					},
+					remoteAddr: s.conn.RawConn().RemoteAddr(),
+				}
+			}
+		}
+		// Nothing to send: to the server a block of no rows ends the insert.
+		return nil
+	}
+
 	if ctx != context.Background() {
 		select {
 		case <-ctx.Done():

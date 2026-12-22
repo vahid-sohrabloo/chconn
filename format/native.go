@@ -43,6 +43,11 @@ func (n *NativeWriter) WriteBlock(columns ...column.ColumnCore) error {
 				string(columns[i].Name()), columns[i].NumRow(), numRows)
 		}
 	}
+	for _, col := range columns {
+		if err := col.ValidateInsert(); err != nil {
+			return fmt.Errorf("native: column %q: %w", string(col.Name()), err)
+		}
+	}
 
 	// Write block header: NumColumns, NumRows
 	n.headerWriter.Reset()
@@ -57,9 +62,15 @@ func (n *NativeWriter) WriteBlock(columns ...column.ColumnCore) error {
 		n.headerWriter.Reset()
 		n.headerWriter.ByteString(col.Name())
 		n.headerWriter.ByteString(col.Type())
-		col.HeaderWriter(n.headerWriter)
+		// A column of no rows has no data, not even a serialization prefix.
+		if numRows > 0 {
+			col.HeaderWriter(n.headerWriter)
+		}
 		if _, err := n.headerWriter.WriteTo(n.w); err != nil {
 			return fmt.Errorf("native: write column %q header: %w", string(col.Name()), err)
+		}
+		if numRows == 0 {
+			continue
 		}
 		if _, err := col.WriteTo(n.w); err != nil {
 			return fmt.Errorf("native: write column %q data: %w", string(col.Name()), err)
@@ -206,11 +217,11 @@ func (n *NativeReader) ReadBlockColumns(
 			return 0, nil, fmt.Errorf("native: set column header %q: %w", string(name), err)
 		}
 
-		if err := col.ReadHeader(reader, serverInfo); err != nil {
-			return 0, nil, fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
-		}
-
+		// A column of no rows has no data, not even a serialization prefix.
 		if numRows > 0 {
+			if err := col.ReadHeader(reader, serverInfo); err != nil {
+				return 0, nil, fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
+			}
 			if err := col.ReadRaw(int(numRows)); err != nil {
 				return 0, nil, fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
@@ -287,11 +298,12 @@ func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo,
 			return fmt.Errorf("native: set column header %q: %w", string(name), err)
 		}
 
-		if err := col.ReadHeader(reader, serverInfo); err != nil {
-			return fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
-		}
-
-		if numRows > 0 {
+		if numRows == 0 {
+			col.Reset()
+		} else {
+			if err := col.ReadHeader(reader, serverInfo); err != nil {
+				return fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
+			}
 			if err := col.ReadRaw(int(numRows)); err != nil {
 				return fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
