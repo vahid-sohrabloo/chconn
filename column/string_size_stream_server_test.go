@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,8 +106,10 @@ func serverQueryConn(t *testing.T) (context.Context, chconn.Conn) {
 	return ctx, conn
 }
 
+type stringShape struct{ name, chType, expr string }
+
 // The expressions of the String shapes the tests read and insert, of number.
-var stringShapes = []struct{ name, chType, expr string }{
+var stringShapes = []stringShape{
 	{"s", "String", "repeat(toString(number), number % 4)"},
 	{"a", "Array(String)", "[toString(number), '', repeat('é', number % 3)]"},
 	{"aa", "Array(Array(String))", "[[toString(number)], [], ['x', '']]"},
@@ -124,9 +127,20 @@ var stringShapes = []struct{ name, chType, expr string }{
 	{"fs", "FixedString(4)", "toFixedString(toString(number % 1000), 4)"},
 }
 
-func shapesSelect(rows int) string {
-	exprs := make([]string, 0, len(stringShapes))
-	for _, s := range stringShapes {
+// shapesOf returns the String shapes the server supports.
+func shapesOf(conn chconn.Conn) []stringShape {
+	if chVersionAtLeast(conn.ServerInfo(), 25, 3) {
+		return stringShapes
+	}
+	return slices.DeleteFunc(slices.Clone(stringShapes), func(s stringShape) bool {
+		return strings.HasPrefix(s.chType, "Variant")
+	})
+}
+
+func shapesSelect(conn chconn.Conn, rows int) string {
+	shapes := shapesOf(conn)
+	exprs := make([]string, 0, len(shapes))
+	for _, s := range shapes {
 		exprs = append(exprs, fmt.Sprintf("CAST(%s AS %s) AS %s", s.expr, s.chType, s.name))
 	}
 	return fmt.Sprintf("SELECT number AS k, %s FROM numbers(%d)", strings.Join(exprs, ", "), rows)
@@ -135,7 +149,7 @@ func shapesSelect(rows int) string {
 // Each String shape reads as the server holds it.
 func TestStringShapesRead(t *testing.T) {
 	ctx, conn := serverQueryConn(t)
-	requireSameAsHTTP(ctx, t, conn, shapesSelect(1000)+" SETTINGS max_block_size = 100000")
+	requireSameAsHTTP(ctx, t, conn, shapesSelect(conn, 1000)+" SETTINGS max_block_size = 100000")
 	// Nested String columns of no rows.
 	requireSameAsHTTP(ctx, t, conn, `SELECT []::Array(String) AS a, map()::Map(String, String) AS m,
 		[]::Array(LowCardinality(String)) AS alc FROM numbers(3)`)
@@ -145,8 +159,8 @@ func TestStringShapesRead(t *testing.T) {
 func TestStringShapesReplicated(t *testing.T) {
 	ctx, conn := serverQueryConn(t)
 	for _, query := range []string{
-		shapesSelect(300) + " ARRAY JOIN range(number % 4) AS j SETTINGS max_block_size = 100000, max_threads = 1",
-		`SELECT l.*, r.j FROM (` + shapesSelect(300) + `) AS l
+		shapesSelect(conn, 300) + " ARRAY JOIN range(number % 4) AS j SETTINGS max_block_size = 100000, max_threads = 1",
+		`SELECT l.*, r.j FROM (` + shapesSelect(conn, 300) + `) AS l
 			JOIN (SELECT intDiv(number, 4) AS k, number % 4 AS j FROM numbers(1200)) AS r ON l.k = r.k
 			ORDER BY l.k, r.j SETTINGS max_block_size = 100000, max_threads = 1, join_algorithm = 'hash'`,
 	} {
@@ -190,6 +204,7 @@ func TestStringShapesSparse(t *testing.T) {
 // as the server holds them.
 func TestStringDynamicAndJSONRead(t *testing.T) {
 	ctx, conn := serverQueryConn(t)
+	skipIfCHBelow(t, conn.ServerInfo(), 25, 3, "Dynamic and JSON")
 	for _, chType := range []string{"Dynamic", "Dynamic(max_types=0)", "Dynamic(max_types=1)"} {
 		t.Run(chType, func(t *testing.T) {
 			d := column.NewDynamic()
@@ -274,9 +289,10 @@ func TestStringDynamicAndJSONRead(t *testing.T) {
 // the server stores what it sent; columns built in Go store their values.
 func TestStringShapesInsert(t *testing.T) {
 	ctx, conn := serverQueryConn(t)
-	columns := make([]string, 0, len(stringShapes))
-	names := make([]string, 0, len(stringShapes))
-	for _, s := range stringShapes {
+	shapes := shapesOf(conn)
+	columns := make([]string, 0, len(shapes))
+	names := make([]string, 0, len(shapes))
+	for _, s := range shapes {
 		columns = append(columns, s.name+" "+s.chType)
 		names = append(names, s.name)
 	}
@@ -307,8 +323,8 @@ func TestStringShapesInsert(t *testing.T) {
 
 	// Each block is inserted as read, on a second connection, so the same
 	// columns read, insert, then read again.
-	require.NoError(t, conn.Exec(ctx, `INSERT INTO test_string_shapes_want `+shapesSelect(3000)))
-	stmt, err := conn.Select(ctx, shapesSelect(3000)+" SETTINGS max_block_size = 1000")
+	require.NoError(t, conn.Exec(ctx, `INSERT INTO test_string_shapes_want `+shapesSelect(conn, 3000)))
+	stmt, err := conn.Select(ctx, shapesSelect(conn, 3000)+" SETTINGS max_block_size = 1000")
 	require.NoError(t, err)
 	blocks := 0
 	for stmt.Next() {
@@ -321,8 +337,8 @@ func TestStringShapesInsert(t *testing.T) {
 	compare()
 
 	// The rows of a block read, some deleted, insert as the server holds them.
-	require.NoError(t, conn.Exec(ctx, `INSERT INTO test_string_shapes_want `+shapesSelect(100)+` WHERE number % 10 != 3`))
-	stmt, err = conn.Select(ctx, shapesSelect(100))
+	require.NoError(t, conn.Exec(ctx, `INSERT INTO test_string_shapes_want `+shapesSelect(conn, 100)+` WHERE number % 10 != 3`))
+	stmt, err = conn.Select(ctx, shapesSelect(conn, 100))
 	require.NoError(t, err)
 	for stmt.Next() {
 		read := stmt.Columns()
@@ -374,6 +390,7 @@ func TestStringShapesInsert(t *testing.T) {
 // JSON inserts as strings, and as objects with their String paths.
 func TestStringJSONInsert(t *testing.T) {
 	ctx, conn := serverQueryConn(t)
+	skipIfCHBelow(t, conn.ServerInfo(), 25, 3, "JSON")
 	for _, table := range []string{"test_string_json_want", "test_string_json_got"} {
 		require.NoError(t, conn.Exec(ctx, `DROP TABLE IF EXISTS `+table))
 		require.NoError(t, conn.Exec(ctx, `CREATE TABLE `+table+` (k UInt64, j JSON) ENGINE = MergeTree ORDER BY k`))

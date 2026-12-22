@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -129,7 +130,13 @@ func readKindsColumn(chType string, header ColumnHeader, num int, data []byte) (
 	if err := col.ReadHeader(r, shared.EmptyServerInfo()); err != nil {
 		return nil, err
 	}
-	return col, col.ReadRaw(num)
+	if err := col.ReadRaw(num); err != nil {
+		return nil, err
+	}
+	if _, err := r.ReadByte(); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("data left after the column: %w", err)
+	}
+	return col, nil
 }
 
 // requireRows checks got holds the rows of want, read back as a block holds it.
@@ -170,8 +177,8 @@ func TestReadReplicated(t *testing.T) {
 
 // sparseValues returns the values of a Sparse column of the case's type, and
 // their data: a Sparse Nullable column holds the values that are not NULL,
-// without a null map.
-func sparseValues(t *testing.T, c kindsCase) (values []any, prefix, data []byte) {
+// without a null map. It returns the first n of them at most.
+func sparseValues(t *testing.T, c kindsCase, n int) (values []any, prefix, data []byte) {
 	t.Helper()
 	inner := c
 	if strings.HasPrefix(c.chType, "Nullable(") {
@@ -182,6 +189,7 @@ func sparseValues(t *testing.T, c kindsCase) (values []any, prefix, data []byte)
 			values = append(values, v)
 		}
 	}
+	values = values[:min(n, len(values))]
 	prefix, data = columnData(t, kindsColumn(t, inner, values))
 	return values, prefix, data
 }
@@ -193,7 +201,7 @@ func TestReadSparse(t *testing.T) {
 			strings.HasPrefix(c.chType, "Array") || strings.HasPrefix(c.chType, "Map") || strings.HasPrefix(c.chType, "Tuple") {
 			continue
 		}
-		values, prefix, data := sparseValues(t, c)
+		values, prefix, data := sparseValues(t, c, 3)
 		idx := []int{-1, 0, -1, -1, 1, -1}
 		if len(values) == 3 {
 			idx = append(idx, 2)
@@ -219,11 +227,11 @@ func TestReadSparse(t *testing.T) {
 }
 
 func TestReadSparseInReplicated(t *testing.T) {
-	// Five distinct rows, three of them not the default.
+	// Four distinct rows, two of them not the default.
 	sparse := []int{0, -1, 1, -1}
 	idx := []int{3, 1, 0, 0, 3, 2, 2}
 	for _, c := range []kindsCase{kindsCases[0], kindsCases[6], kindsCases[7], kindsCases[9]} {
-		values, prefix, data := sparseValues(t, c)
+		values, prefix, data := sparseValues(t, c, 2)
 		data = append(append(append(prefix, replicatedIndexes(1, len(idx), len(sparse), idx)...), sparseGroups(sparse)...), data...)
 		expected := make([]any, len(idx))
 		for i, j := range idx {
