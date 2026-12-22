@@ -152,17 +152,38 @@ func IsJSON(chType []byte) bool {
 
 type ColumnData struct {
 	ChType, Name []byte
+	// Quoted is set when the name was in backticks.
+	Quoted bool
 }
 
+// TypesInParentheses splits what is between the parentheses of a type at its commas.
+//
+//nolint:gocyclo
 func TypesInParentheses(b []byte) ([]ColumnData, error) {
 	if len(b) == 0 {
 		return nil, nil
 	}
 	var columns []ColumnData
 	var openFunc int
-	var hasBacktick bool
+	var hasBacktick, hasQuote, escaped bool
 	cur := 0
 	for i, char := range b {
+		if hasQuote {
+			// As in the names of an Enum: a backslash escapes the next byte.
+			switch {
+			case escaped:
+				escaped = false
+			case char == '\\':
+				escaped = true
+			case char == '\'':
+				hasQuote = false
+			}
+			continue
+		}
+		if char == '\'' && !hasBacktick {
+			hasQuote = true
+			continue
+		}
 		if char == '`' {
 			if !hasBacktick {
 				hasBacktick = true
@@ -225,6 +246,7 @@ func SplitNameType(b []byte) (ColumnData, error) {
 				return ColumnData{
 					Name:   b[:i],
 					ChType: b[i+2:],
+					Quoted: true,
 				}, nil
 			}
 		}

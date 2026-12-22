@@ -153,19 +153,22 @@ func TestJSONReadAppend(t *testing.T) {
 }
 
 func TestJSONReadSharedDataMutations(t *testing.T) {
-	for _, version := range []uint64{jsonObjectV2SerializationVersion, jsonObjectV3SerializationVersion} {
+	encoded := func(s string) string {
+		return string([]byte{byte(helper.BinaryTypeIndexString), byte(len(s))}) + s
+	}
+	for _, version := range []uint64{jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion, jsonObjectV3SerializationVersion} {
 		for _, mutation := range []string{"append", "delete", "deleteFunc", "remove", "reset"} {
 			t.Run(fmt.Sprintf("v%d/%s", version, mutation), func(t *testing.T) {
 				src := NewJSON()
 				src.AppendMulti(map[string]any{"a": int64(1)}, map[string]any{"a": int64(2)})
 				src.serializationVersion = version
 				data := NewMap(NewString(), NewString())
-				data.AppendMulti(map[string]string{"x": "first"}, map[string]string{"y": "second"})
+				data.AppendMulti(map[string]string{"x": encoded("first")}, map[string]string{"y": encoded("second")})
 				src.sharedData = data
 				dst := NewJSON()
 				roundTripDynamicJSON(t, src, dst)
-				want := []any{map[string]any{"a": int64(1)}, map[string]any{"a": int64(2)}}
-				wantShared := []map[any]any{{"x": "first"}, {"y": "second"}}
+				want := []any{map[string]any{"a": int64(1), "x": "first"}, map[string]any{"a": int64(2), "y": "second"}}
+				wantShared := []map[any]any{{"x": encoded("first")}, {"y": encoded("second")}}
 				switch mutation {
 				case "delete":
 					dst.Delete(0, 1)

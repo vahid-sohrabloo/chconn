@@ -93,6 +93,7 @@ func (c *Dynamic) NumRow() int {
 // When inserting, buffers are reset only after the operation is successful.
 // If an error occurs, you can safely call insert again.
 func (c *Dynamic) Reset() {
+	c.appendErr = nil
 	if c.withDynamicColumn {
 		c.discriminatorsAppend = c.discriminatorsAppend[:0]
 		for _, col := range c.columnsAppend {
@@ -137,6 +138,7 @@ func (c *Dynamic) ReadRaw(num int) error {
 }
 
 func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
+	c.appendErr = nil
 	c.readMode = false
 	clear(c.columnsAppend)
 	c.discriminatorsAppend = c.discriminatorsAppend[:0]
@@ -405,7 +407,7 @@ func (c *Dynamic) SetColumnHeader(ch ColumnHeader) error {
 // Validate is validate the column for insert and select.
 // it uses internally
 func (c *Dynamic) ValidateInsert() error {
-	return nil
+	return c.appendErr
 }
 
 func (c *Dynamic) chconnType() string {

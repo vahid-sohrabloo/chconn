@@ -40,9 +40,45 @@ func (j *JSONValue) NestedMap() map[string]any {
 	return result
 }
 
+// maxJSONPathDepth is how many keys a path may name. A longer path is one key:
+// it comes from the data, and each key costs a map and a level of recursion.
+const maxJSONPathDepth = 1000
+
+func splitJSONPath(path string) []string {
+	if strings.Count(path, ".") >= maxJSONPathDepth {
+		return []string{path}
+	}
+	return strings.Split(path, ".")
+}
+
+// jsonKeys splits the shared paths of one row, whose number nothing else
+// bounds. Only the keys of a path past the 32nd count: after 100,000 of those,
+// a path of more than 32 keys is one key.
+type jsonKeys struct {
+	left int
+}
+
+func newJSONKeys() *jsonKeys {
+	return &jsonKeys{left: 100_000}
+}
+
+func (k *jsonKeys) split(path string) []string {
+	deep := strings.Count(path, ".") + 1 - 32
+	if deep > 0 {
+		if deep > k.left {
+			return []string{path}
+		}
+		k.left -= deep
+	}
+	return splitJSONPath(path)
+}
+
 // setNestedValue sets a value in a nested map using a dot-separated path.
 func setNestedValue(m map[string]any, path string, val any) {
-	parts := strings.Split(path, ".")
+	setNestedKeys(m, splitJSONPath(path), val)
+}
+
+func setNestedKeys(m map[string]any, parts []string, val any) {
 	current := m
 	for i := 0; i < len(parts)-1; i++ {
 		key := parts[i]

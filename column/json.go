@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"iter"
 	"reflect"
 	"slices"
 	"strconv"
@@ -44,13 +45,24 @@ type JSON struct {
 	dynamicColumns   []*Dynamic
 
 	jsonStrings     *String
-	sharedData      ColumnCore // Map(String, String) for shared data in V2/V3
+	sharedData      ColumnCore // Map(String, String): paths, and their values as in a SharedVariant
 	maxDynamicPaths uint64
 	serverTimeZone  string
 
 	serializationVersion uint64
 	rows                 int
 	rowsKept             int
+
+	// deferred are the typed paths of a type set while the column had rows
+	// that were not split by them. They are taken once those rows are gone;
+	// until then the rows cannot be inserted.
+	deferred *jsonTyped
+}
+
+// jsonTyped are the typed paths of a JSON type and their columns.
+type jsonTyped struct {
+	paths   []string
+	columns []ColumnCore
 }
 
 // NewJSON creates a new JSON column.
@@ -76,21 +88,28 @@ func (c *JSON) SetColumnHeader(ch ColumnHeader) error {
 			goToChType: c.structType(),
 		}
 	}
-	if len(c.typedPaths) > 0 && len(c.columnHeader.ChType) > 0 {
-		oldPaths, _, err := jsonTypedSchema(helper.FilterSimpleAggregate(c.columnHeader.ChType))
+	typed, maxDynamicPaths, err := jsonTypedPaths(chType)
+	if err != nil {
+		return fmt.Errorf("json: parse typed definitions: %w", err)
+	}
+	if len(c.typedPaths) == 0 {
+		if c.deferred, err = c.typedPathColumns(typed); err != nil {
+			return fmt.Errorf("json: parse typed definitions: %w", err)
+		}
+		if c.isStringSerialization() || c.rows == 0 {
+			c.takeTypedPaths()
+		}
+	} else if len(c.columnHeader.ChType) > 0 {
+		old, _, err := jsonTypedPaths(helper.FilterSimpleAggregate(c.columnHeader.ChType))
 		if err != nil {
 			return fmt.Errorf("json: parse typed definitions: %w", err)
 		}
-		newPaths, maxDynamicPaths, err := jsonTypedSchema(chType)
-		if err != nil {
-			return fmt.Errorf("json: parse typed definitions: %w", err)
-		}
-		if !slices.Equal(oldPaths, newPaths) {
+		if !sameTypedPaths(old, typed) {
 			return fmt.Errorf("json: cannot change type from %s to %s with typed paths", c.columnHeader.ChType, chType)
 		}
-		if maxDynamicPaths != nil {
-			c.maxDynamicPaths = *maxDynamicPaths
-		}
+	}
+	if maxDynamicPaths != nil {
+		c.maxDynamicPaths = *maxDynamicPaths
 	}
 	c.columnHeader = ch
 
@@ -101,21 +120,13 @@ func (c *JSON) SetColumnHeader(ch ColumnHeader) error {
 	if c.serializationVersion == jsonUnsetSerializationVersion {
 		c.serializationVersion = jsonStringSerializationVersion
 	}
-
-	// parse typed path definitions from JSON(a String, b.c Int64, max_dynamic_paths=N)
-	if len(c.typedPaths) == 0 && len(chType) > helper.LenJSONStr+1 {
-		inner := chType[helper.LenJSONStr+1 : len(chType)-1] // strip "JSON(" and ")"
-		if err := c.parseTypedDefinitions(inner); err != nil {
-			return fmt.Errorf("json: parse typed definitions: %w", err)
-		}
-	}
-
 	return nil
 }
 
-// jsonTypedSchema returns the sorted "path type" definitions of a JSON type and
-// its max_dynamic_paths setting, if the type sets one.
-func jsonTypedSchema(chType []byte) (paths []string, maxDynamicPaths *uint64, err error) {
+// jsonTypedPaths returns the typed paths of a type such as
+// JSON(max_dynamic_paths=8, a String, b.c Int64, SKIP d, SKIP REGEXP 'e'), and
+// its max_dynamic_paths, if it sets one.
+func jsonTypedPaths(chType []byte) (typed []helper.ColumnData, maxDynamicPaths *uint64, err error) {
 	if len(chType) <= helper.LenJSONStr+1 {
 		return nil, nil, nil
 	}
@@ -124,66 +135,82 @@ func jsonTypedSchema(chType []byte) (paths []string, maxDynamicPaths *uint64, er
 		return nil, nil, err
 	}
 	for _, entry := range entries {
-		s := string(bytes.TrimSpace(entry.ChType))
-		if rawKey, rawVal, found := strings.Cut(s, "="); found {
-			if strings.TrimSpace(rawKey) == "max_dynamic_paths" {
-				n, err := strconv.ParseUint(strings.TrimSpace(rawVal), 10, 64)
+		entry.ChType = bytes.TrimSpace(entry.ChType)
+		// A setting is one word, or has its spaces around the '='. The type of
+		// a path can have a '=' too, in an Enum.
+		if (len(entry.Name) == 0 && !entry.Quoted) || bytes.HasPrefix(entry.ChType, []byte("=")) {
+			key, val, _ := strings.Cut(string(entry.Name)+string(entry.ChType), "=")
+			if strings.TrimSpace(key) == "max_dynamic_paths" {
+				n, err := strconv.ParseUint(strings.TrimSpace(val), 10, 64)
 				if err != nil {
-					return nil, nil, fmt.Errorf("invalid max_dynamic_paths value %q: %w", rawVal, err)
+					return nil, nil, fmt.Errorf("invalid max_dynamic_paths value %q: %w", val, err)
 				}
 				maxDynamicPaths = &n
 			}
 			continue
 		}
-		if len(entry.Name) == 0 {
+		if string(entry.Name) == "SKIP" && !entry.Quoted {
 			continue
 		}
-		paths = append(paths, string(entry.Name)+" "+s)
+		typed = append(typed, entry)
 	}
-	slices.Sort(paths)
-	return paths, maxDynamicPaths, nil
+	return typed, maxDynamicPaths, nil
 }
 
-func (c *JSON) parseTypedDefinitions(inner []byte) error {
-	entries, err := helper.TypesInParentheses(inner)
-	if err != nil {
-		return err
+// sameTypedPaths reports whether a and b are the same paths and types, in any order.
+func sameTypedPaths(a, b []helper.ColumnData) bool {
+	schema := func(typed []helper.ColumnData) []string {
+		out := make([]string, len(typed))
+		for i, t := range typed {
+			out[i] = string(t.Name) + " " + string(t.ChType)
+		}
+		slices.Sort(out)
+		return out
 	}
-	for _, entry := range entries {
-		s := string(bytes.TrimSpace(entry.ChType))
-		// check for settings like max_dynamic_paths=N
-		if rawKey, rawVal, found := strings.Cut(s, "="); found {
-			key := strings.TrimSpace(rawKey)
-			val := strings.TrimSpace(rawVal)
-			if key == "max_dynamic_paths" {
-				n, err := strconv.ParseUint(val, 10, 64)
-				if err != nil {
-					return fmt.Errorf("invalid max_dynamic_paths value %q: %w", val, err)
-				}
-				c.maxDynamicPaths = n
-			}
-			continue
-		}
-		// typed path definition: name is the path, chType is the column type
-		if len(entry.Name) == 0 {
-			continue
-		}
-		path := string(entry.Name)
-		col, err := ColumnByType(entry.ChType, 0, false, false, c.serverTimeZone)
+	return slices.Equal(schema(a), schema(b))
+}
+
+// typedPathColumns makes the columns of the typed paths, or returns nil when
+// there are none.
+func (c *JSON) typedPathColumns(typed []helper.ColumnData) (*jsonTyped, error) {
+	if len(typed) == 0 {
+		return nil, nil
+	}
+	t := &jsonTyped{}
+	for _, def := range typed {
+		col, err := ColumnByType(def.ChType, 0, false, false, c.serverTimeZone)
 		if err != nil {
-			return fmt.Errorf("create column for typed path %q (%s): %w", path, string(entry.ChType), err)
+			return nil, fmt.Errorf("create column for typed path %q (%s): %w", def.Name, def.ChType, err)
 		}
-		if err := col.SetColumnHeader(ColumnHeader{ChType: entry.ChType, Name: entry.Name}); err != nil {
-			return fmt.Errorf("set header for typed path %q: %w", path, err)
+		if err := col.SetColumnHeader(ColumnHeader{ChType: def.ChType, Name: def.Name}); err != nil {
+			return nil, fmt.Errorf("set header for typed path %q: %w", def.Name, err)
 		}
-		c.typedPathIndex[path] = len(c.typedPaths)
-		c.typedPaths = append(c.typedPaths, path)
-		c.typedColumns = append(c.typedColumns, col)
+		t.paths = append(t.paths, string(def.Name))
+		t.columns = append(t.columns, col)
 	}
-	return nil
+	return t, nil
+}
+
+// takeTypedPaths takes the deferred typed paths. The rows of the column are
+// gone, or about to be read again, and so are its dynamic paths, one of which
+// may be typed now.
+func (c *JSON) takeTypedPaths() {
+	if c.deferred == nil {
+		return
+	}
+	c.typedPaths, c.typedColumns = c.deferred.paths, c.deferred.columns
+	c.deferred = nil
+	for i, path := range c.typedPaths {
+		c.typedPathIndex[path] = i
+	}
+	clear(c.dynamicPathIndex)
+	c.dynamicPaths = c.dynamicPaths[:0]
+	c.dynamicColumns = c.dynamicColumns[:0]
 }
 
 func (c *JSON) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
+	c.appendErr = nil
+	c.takeTypedPaths()
 	if err := c.column.ReadHeader(r, serverInfo); err != nil {
 		return err
 	}
@@ -292,20 +319,17 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 		c.dynamicPathIndex[path] = len(c.dynamicPaths) - 1
 	}
 
-	// Read shared data column header (Map(String, String)) for V2/V3
-	if c.serializationVersion != jsonObjectV1SerializationVersion {
-		sharedDataCol, err := ColumnByType([]byte("Map(String, String)"), 0, false, false, c.serverTimeZone)
-		if err != nil {
-			return fmt.Errorf("json: create shared data column: %w", err)
-		}
-		if err := sharedDataCol.SetColumnHeader(ColumnHeader{ChType: []byte("Map(String, String)")}); err != nil {
-			return fmt.Errorf("json: set shared data header: %w", err)
-		}
-		if err := sharedDataCol.ReadHeader(r, serverInfo); err != nil {
-			return fmt.Errorf("json: read shared data header: %w", err)
-		}
-		c.sharedData = sharedDataCol
+	sharedDataCol, err := ColumnByType([]byte("Map(String, String)"), 0, false, false, c.serverTimeZone)
+	if err != nil {
+		return fmt.Errorf("json: create shared data column: %w", err)
 	}
+	if err := sharedDataCol.SetColumnHeader(ColumnHeader{ChType: []byte("Map(String, String)")}); err != nil {
+		return fmt.Errorf("json: set shared data header: %w", err)
+	}
+	if err := sharedDataCol.ReadHeader(r, serverInfo); err != nil {
+		return fmt.Errorf("json: read shared data header: %w", err)
+	}
+	c.sharedData = sharedDataCol
 
 	return nil
 }
@@ -357,24 +381,11 @@ func (c *JSON) ReadRaw(num int) error {
 				return fmt.Errorf("json: dynamic path %q has %d rows, want %d: %w", c.dynamicPaths[i], n, num, io.ErrUnexpectedEOF)
 			}
 		}
-		// Read shared data
-		if c.serializationVersion == jsonObjectV1SerializationVersion && num > 0 {
-			// V1: SharedData is raw UInt64 per row
-			if err := c.r.CheckLen(num, 8); err != nil {
-				return fmt.Errorf("json: read shared data: %w", err)
-			}
-			sharedDataSize := 8 * num
-			if _, err := c.r.Read(make([]byte, sharedDataSize)); err != nil {
-				return fmt.Errorf("json: read shared data (%d bytes): %w", sharedDataSize, err)
-			}
-		} else if c.sharedData != nil {
-			// V2/V3: SharedData is a Map(String, String) column
-			if err := readPrefixedStrings(c.r, func() error { return c.sharedData.ReadRaw(num) }); err != nil {
-				return fmt.Errorf("json: read shared data column: %w", err)
-			}
-			if n := c.sharedData.NumRow(); n != num {
-				return fmt.Errorf("json: shared data has %d rows, want %d: %w", n, num, io.ErrUnexpectedEOF)
-			}
+		if err := readPrefixedStrings(c.r, func() error { return c.sharedData.ReadRaw(num) }); err != nil {
+			return fmt.Errorf("json: read shared data column: %w", err)
+		}
+		if n := c.sharedData.NumRow(); n != num {
+			return fmt.Errorf("json: shared data has %d rows, want %d: %w", n, num, io.ErrUnexpectedEOF)
 		}
 		return nil
 	}
@@ -383,9 +394,8 @@ func (c *JSON) ReadRaw(num int) error {
 
 func (c *JSON) Reset() {
 	c.rows = 0
-	if c.isStringSerialization() {
-		c.jsonStrings.Reset()
-	}
+	c.appendErr = nil
+	c.jsonStrings.Reset()
 	for _, col := range c.typedColumns {
 		col.Reset()
 	}
@@ -395,6 +405,7 @@ func (c *JSON) Reset() {
 	if c.sharedData != nil {
 		c.sharedData.Reset()
 	}
+	c.takeTypedPaths()
 }
 
 func (c *JSON) SetWriteBufferSize(row int) {
@@ -434,7 +445,7 @@ func (c *JSON) AppendAny(v any) error {
 			return c.appendJSONValue(jv)
 		}
 		// Fall back to string serialization for string/[]byte values
-		if c.serializationVersion == jsonUnsetSerializationVersion {
+		if c.serializationVersion == jsonUnsetSerializationVersion || c.rows == 0 {
 			c.serializationVersion = jsonStringSerializationVersion
 		}
 		if c.serializationVersion == jsonStringSerializationVersion {
@@ -444,16 +455,41 @@ func (c *JSON) AppendAny(v any) error {
 	}
 }
 
+// appendJSONValue appends one row, or none when it returns an error.
 func (c *JSON) appendJSONValue(jv *JSONValue) error {
-	c.ensureObjectMode()
+	if err := c.ensureObjectMode(); err != nil {
+		return err
+	}
+	if c.rows == 0 {
+		c.takeTypedPaths()
+	}
+	rows, paths := c.rows, len(c.dynamicPaths)
 	c.rows++
+	if err := c.appendPaths(jv); err != nil {
+		c.rows = rows
+		for _, col := range c.typedColumns {
+			col.Remove(rows)
+		}
+		for _, path := range c.dynamicPaths[paths:] {
+			delete(c.dynamicPathIndex, path)
+		}
+		c.dynamicPaths = c.dynamicPaths[:paths]
+		c.dynamicColumns = c.dynamicColumns[:paths]
+		for _, col := range c.dynamicColumns {
+			col.Remove(rows)
+		}
+		return err
+	}
+	return nil
+}
 
+func (c *JSON) appendPaths(jv *JSONValue) error {
 	// Route values to typed columns
 	typedSeen := make([]bool, len(c.typedPaths))
 	for path, val := range jv.valuesByPath {
 		if idx, ok := c.typedPathIndex[path]; ok {
 			typedSeen[idx] = true
-			if err := c.typedColumns[idx].AppendAny(val); err != nil {
+			if err := c.typedColumns[idx].AppendAny(widenInt(val)); err != nil {
 				return fmt.Errorf("json: append to typed path %q: %w", path, err)
 			}
 			continue
@@ -480,7 +516,7 @@ func (c *JSON) appendJSONValue(jv *JSONValue) error {
 			_ = i
 		}
 	}
-	if c.sharedData != nil && c.serializationVersion != jsonObjectV1SerializationVersion {
+	if c.sharedData != nil {
 		if err := c.sharedData.AppendAny(map[string]string{}); err != nil {
 			return fmt.Errorf("json: append shared data: %w", err)
 		}
@@ -511,14 +547,46 @@ func (c *JSON) appendToDynamic(path string, val any) error {
 			dynamicCol.Append(nil)
 		}
 	}
-	c.dynamicColumns[idx].Append(val)
-	return nil
+	return c.dynamicColumns[idx].AppendAny(dynamicPathValue(val))
 }
 
-func (c *JSON) ensureObjectMode() {
-	if c.serializationVersion == jsonUnsetSerializationVersion {
-		c.serializationVersion = jsonObjectV1SerializationVersion
+// dynamicPathValue returns what to append to a Dynamic column for val: nil for a
+// nil pointer, what another pointer points to, and an int or uint as 64 bits.
+func dynamicPathValue(val any) any {
+	rv := reflect.ValueOf(val)
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+		val = rv.Interface()
 	}
+	return widenInt(val)
+}
+
+func widenInt(val any) any {
+	switch v := val.(type) {
+	case int:
+		return int64(v)
+	case uint:
+		return uint64(v)
+	}
+	return val
+}
+
+// ensureObjectMode makes a column with no rows take objects. String mode is
+// only the default once the column type is set.
+func (c *JSON) ensureObjectMode() error {
+	if !c.isStringSerialization() {
+		return nil
+	}
+	if c.jsonStrings.NumRow() > 0 {
+		//nolint:err113
+		return fmt.Errorf("json: cannot append an object to a column of JSON strings")
+	}
+	c.serializationVersion = jsonObjectV1SerializationVersion
+	c.rows = 0
+	return nil
 }
 
 func (c *JSON) AppendMulti(v ...any) {
@@ -534,7 +602,10 @@ func (c *JSON) NumRow() int {
 	return c.rows
 }
 
-func (c *JSON) rowObject(row int) map[string]any {
+// rowObject returns the row as nested maps. A path in the shared data has the
+// Go types of a SharedVariant: a date is a time.Time, an array an []any. The error is that of the first
+// shared value that cannot be decoded, which is nil in the map.
+func (c *JSON) rowObject(row int) (map[string]any, error) {
 	obj := make(map[string]any, len(c.typedPaths)+len(c.dynamicPaths))
 	for i, path := range c.typedPaths {
 		val := c.typedColumns[i].RowAny(row)
@@ -547,7 +618,39 @@ func (c *JSON) rowObject(row int) map[string]any {
 		val := c.dynamicColumns[i].RowAny(row)
 		setNestedValue(obj, path, val)
 	}
-	return obj
+	var firstErr error
+	keys := newJSONKeys()
+	for path, data := range c.sharedPaths(row) {
+		val, err := decodeSharedKeys(data, keys)
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("json: path %q: %w", path, err)
+		}
+		setNestedKeys(obj, keys.split(path), val)
+	}
+	return obj, firstErr
+}
+
+// sharedPaths yields the paths of the row in the shared data and their values,
+// encoded as in a SharedVariant.
+func (c *JSON) sharedPaths(row int) iter.Seq2[string, []byte] {
+	return func(yield func(string, []byte) bool) {
+		if c.sharedData == nil {
+			return
+		}
+		m := c.sharedData.(interface{ base() *MapBase }).base()
+		keys := m.keyColumn.(interface{ RowBytes(row int) []byte })
+		values := m.valueColumn.(interface{ RowBytes(row int) []byte })
+		offsets := m.Offsets()
+		start := uint64(0)
+		if row > 0 {
+			start = offsets[row-1]
+		}
+		for i := int(start); i < int(offsets[row]); i++ {
+			if !yield(string(keys.RowBytes(i)), values.RowBytes(i)) {
+				return
+			}
+		}
+	}
 }
 
 func (c *JSON) Data() []any {
@@ -561,7 +664,7 @@ func (c *JSON) Data() []any {
 	}
 	data := make([]any, c.rows)
 	for i := 0; i < c.rows; i++ {
-		data[i] = c.rowObject(i)
+		data[i], _ = c.rowObject(i)
 	}
 	return data
 }
@@ -577,7 +680,8 @@ func (c *JSON) Row(row int) any {
 	if c.isStringSerialization() {
 		return c.jsonStrings.Row(row)
 	}
-	return c.rowObject(row)
+	obj, _ := c.rowObject(row)
+	return obj
 }
 
 func (c *JSON) RowAny(row int) any {
@@ -591,12 +695,13 @@ func (c *JSON) Scan(row int, dest any) error {
 	if c.isObjectSerialization() {
 		switch d := dest.(type) {
 		case *map[string]any:
-			*d = c.rowObject(row)
-			return nil
+			obj, err := c.rowObject(row)
+			*d = obj
+			return err
 		case **map[string]any:
-			obj := c.rowObject(row)
+			obj, err := c.rowObject(row)
 			*d = &obj
-			return nil
+			return err
 		case *string:
 			b := c.objectToJSON(row, false, nil)
 			*d = string(b)
@@ -605,8 +710,9 @@ func (c *JSON) Scan(row int, dest any) error {
 			*d = c.objectToJSON(row, false, (*d)[:0])
 			return nil
 		case *any:
-			*d = c.rowObject(row)
-			return nil
+			obj, err := c.rowObject(row)
+			*d = obj
+			return err
 		default:
 			// Try struct scan via reflection
 			rv := reflect.ValueOf(dest)
@@ -623,13 +729,25 @@ func (c *JSON) Scan(row int, dest any) error {
 }
 
 func (c *JSON) ValidateInsert() error {
+	if c.appendErr != nil {
+		return c.appendErr
+	}
 	if c.isStringSerialization() {
 		return c.jsonStrings.ValidateInsert()
+	}
+	if c.rows == 0 {
+		c.takeTypedPaths()
+	}
+	if c.deferred != nil {
+		return fmt.Errorf("json: %s has typed paths: call Reset, then SetColumnHeader with this type before appending", c.columnHeader.ChType)
 	}
 	// Object mode: verify all columns have matching row counts
 	for i, col := range c.typedColumns {
 		if col.NumRow() != c.rows {
 			return fmt.Errorf("json: typed path %q has %d rows, expected %d", c.typedPaths[i], col.NumRow(), c.rows)
+		}
+		if err := col.ValidateInsert(); err != nil {
+			return fmt.Errorf("json: typed path %q: %w", c.typedPaths[i], err)
 		}
 	}
 	for i, col := range c.dynamicColumns {
@@ -671,20 +789,19 @@ func (c *JSON) WriteTo(w io.Writer) (int64, error) {
 		}
 		n += nw
 	}
-	// V1 includes SharedData: one UInt64 (all zeros) per row at the end
-	if c.serializationVersion == jsonObjectV1SerializationVersion && c.rows > 0 {
-		sharedData := make([]byte, 8*c.rows)
-		nw, err := w.Write(sharedData)
-		if err != nil {
-			return n, fmt.Errorf("json: write shared data: %w", err)
-		}
-		n += int64(nw)
-	} else if c.sharedData != nil && c.serializationVersion != jsonObjectV1SerializationVersion {
+	if c.sharedData != nil {
 		nw, err := c.sharedData.WriteTo(prefixedStringsWriter(w))
 		n += nw
 		if err != nil {
 			return n, fmt.Errorf("json: write shared data: %w", err)
 		}
+	} else if c.rows > 0 {
+		// No shared data: the end offset of every row is 0.
+		nw, err := w.Write(make([]byte, 8*c.rows))
+		if err != nil {
+			return n, fmt.Errorf("json: write shared data: %w", err)
+		}
+		n += int64(nw)
 	}
 	return n, nil
 }
@@ -709,7 +826,7 @@ func (c *JSON) HeaderWriter(w *readerwriter.Writer) {
 		for _, col := range c.dynamicColumns {
 			col.HeaderWriter(w)
 		}
-		if c.sharedData != nil && c.serializationVersion != jsonObjectV1SerializationVersion {
+		if c.sharedData != nil {
 			c.sharedData.HeaderWriter(w)
 		}
 		return
@@ -832,88 +949,60 @@ func (c *JSON) endBatchDelete() {
 }
 
 func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
-	// Build a nested structure from typed + dynamic paths, then serialize
-	type pathCol struct {
-		path string
-		col  ColumnCore
-	}
-
-	allPaths := make([]pathCol, 0, len(c.typedPaths)+len(c.dynamicPaths))
+	var root jsonNode
+	keys := newJSONKeys()
 	for i, path := range c.typedPaths {
-		allPaths = append(allPaths, pathCol{path: path, col: c.typedColumns[i]})
+		root.add(splitJSONPath(path), func(b []byte) []byte { return c.typedColumns[i].ToJSON(row, ignoreDoubleQuotes, b) })
 	}
 	for i, path := range c.dynamicPaths {
-		if c.dynamicColumns[i].RowIsNil(row) {
-			continue
-		}
-		allPaths = append(allPaths, pathCol{path: path, col: c.dynamicColumns[i]})
-	}
-
-	// Group by top-level key to handle nested paths
-	type node struct {
-		// leaf: col is set
-		col ColumnCore
-		// branch: children
-		children map[string]*node
-		keys     []string // ordered keys
-	}
-
-	root := &node{children: make(map[string]*node)}
-	for _, pc := range allPaths {
-		parts := strings.Split(pc.path, ".")
-		cur := root
-		for i, part := range parts {
-			if i == len(parts)-1 {
-				// leaf
-				child := &node{col: pc.col}
-				if cur.children == nil {
-					cur.children = make(map[string]*node)
-				}
-				if _, exists := cur.children[part]; !exists {
-					cur.keys = append(cur.keys, part)
-				}
-				cur.children[part] = child
-			} else {
-				if cur.children == nil {
-					cur.children = make(map[string]*node)
-				}
-				if _, exists := cur.children[part]; !exists {
-					cur.keys = append(cur.keys, part)
-					cur.children[part] = &node{children: make(map[string]*node)}
-				}
-				cur = cur.children[part]
-			}
+		if !c.dynamicColumns[i].RowIsNil(row) {
+			root.add(splitJSONPath(path), func(b []byte) []byte { return c.dynamicColumns[i].ToJSON(row, ignoreDoubleQuotes, b) })
 		}
 	}
-
-	var writeNode func(n *node, b []byte) []byte
-	writeNode = func(n *node, b []byte) []byte {
-		if n.col != nil {
-			return n.col.ToJSON(row, ignoreDoubleQuotes, b)
-		}
-		b = append(b, '{')
-		first := true
-		for _, key := range n.keys {
-			child := n.children[key]
-			if !first {
-				b = append(b, ',')
-			}
-			first = false
-			if !ignoreDoubleQuotes {
-				b = append(b, '"')
-			}
-			b = append(b, key...)
-			if !ignoreDoubleQuotes {
-				b = append(b, '"')
-			}
-			b = append(b, ':')
-			b = writeNode(child, b)
-		}
-		b = append(b, '}')
-		return b
+	for path, data := range c.sharedPaths(row) {
+		root.add(keys.split(path), func(b []byte) []byte { return appendSharedKeys(data, keys, ignoreDoubleQuotes, b) })
 	}
+	return root.append(ignoreDoubleQuotes, b)
+}
 
-	return writeNode(root, b)
+// jsonNode is an object being written from its dot-separated paths, or a
+// value in it when write is set.
+type jsonNode struct {
+	write    func(b []byte) []byte
+	children map[string]*jsonNode
+	keys     []string // in the order added
+}
+
+func (n *jsonNode) add(path []string, write func(b []byte) []byte) {
+	for _, part := range path {
+		child, ok := n.children[part]
+		if !ok {
+			child = &jsonNode{}
+			if n.children == nil {
+				n.children = make(map[string]*jsonNode)
+			}
+			n.children[part] = child
+			n.keys = append(n.keys, part)
+		}
+		n = child
+	}
+	n.write = write
+}
+
+func (n *jsonNode) append(ignoreDoubleQuotes bool, b []byte) []byte {
+	if n.write != nil {
+		return n.write(b)
+	}
+	b = append(b, '{')
+	for i, key := range n.keys {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(key))
+		b = append(b, ':')
+		b = n.children[key].append(ignoreDoubleQuotes, b)
+	}
+	return append(b, '}')
 }
 
 func (c *JSON) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
