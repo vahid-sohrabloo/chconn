@@ -709,3 +709,22 @@ func TestInsertEmptyColumns(t *testing.T) {
 	_, s = columns(1)
 	require.Error(t, conn.Insert(ctx, "INSERT INTO test_insert_empty (n, s) VALUES", n, s))
 }
+
+// An insert canceled before its end leaves the server waiting for data: the
+// connection cannot be used again.
+func TestInsertCancelBeforeFlush(t *testing.T) {
+	t.Parallel()
+	conn, err := Connect(context.Background(), os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, conn.Exec(context.Background(), "DROP TABLE IF EXISTS test_insert_cancel_flush"))
+	require.NoError(t, conn.Exec(context.Background(), "CREATE TABLE test_insert_cancel_flush (n UInt64) Engine=Memory"))
+	stmt, err := conn.InsertStream(context.Background(), "INSERT INTO test_insert_cancel_flush (n) VALUES")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.NoError(t, stmt.Write(ctx, column.New[uint64]()))
+	require.ErrorIs(t, stmt.Flush(ctx), context.Canceled)
+	stmt.Close()
+	assert.True(t, conn.IsClosed())
+}

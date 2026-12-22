@@ -50,6 +50,13 @@ func TestNativeEmptyBlockWithPrefix(t *testing.T) {
 		require.NoError(t, reader.ReadBlockInto(r, nil, into))
 		assert.Equal(t, rows, into.NumRow())
 	}
+
+	br := format.OpenBytes(data)
+	for _, rows := range []int{2, 0, 1} {
+		_, cols, err := br.ReadBlock()
+		require.NoError(t, err)
+		assert.Equal(t, rows, cols[0].NumRow())
+	}
 }
 
 // A value that could not be appended is an error of the block, not a lost row.

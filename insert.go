@@ -54,6 +54,8 @@ func (s *insertStmt) Flush(ctx context.Context) error {
 	if ctx != context.Background() {
 		select {
 		case <-ctx.Done():
+			// The server still waits for the end of the insert.
+			s.hasError = true
 			return newContextAlreadyDoneError(ctx)
 		default:
 		}

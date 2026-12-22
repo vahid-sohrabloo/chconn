@@ -86,7 +86,12 @@ func structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 			fv = fv.Elem()
 		}
 		val := fv.Interface()
-		if valuer, ok := val.(driver.Valuer); ok && fv.Kind() == reflect.Struct {
+		valuer, ok := val.(driver.Valuer)
+		if !ok && fv.CanAddr() {
+			// Value can be a method of the pointer.
+			valuer, ok = reflect.TypeAssert[driver.Valuer](fv.Addr())
+		}
+		if ok && fv.Kind() == reflect.Struct {
 			// Such as a sql.NullString.
 			v, err := valuer.Value()
 			if err != nil {
@@ -133,6 +138,8 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 				if err := scanner.Scan(nil); err != nil {
 					return fmt.Errorf("json: scan struct field %q: %w", path, err)
 				}
+			} else if fv.Kind() == reflect.Pointer && !scanned[path] && fv.Type().Implements(reflect.TypeFor[sql.Scanner]()) {
+				fv.SetZero()
 			}
 			continue
 		}

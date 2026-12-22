@@ -3,6 +3,7 @@ package column
 import (
 	"bytes"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -490,6 +491,44 @@ func TestJSONStructScannerFields(t *testing.T) {
 	// A row without the path clears the last row's value.
 	require.NoError(t, sharedJSONRow(t, "JSON", map[string]any{}, map[string]string{"other": x}).Scan(0, &r))
 	assert.Equal(t, row{}, r)
+
+	type pointers struct {
+		S *sql.NullString `json:"s"`
+		V *pointerValuer  `json:"v"`
+	}
+	src, j = NewJSON(), NewJSON()
+	require.NoError(t, src.AppendAny(pointers{V: &pointerValuer{n: 5}}))
+	roundTripDynamicJSON(t, src, j)
+	assert.Equal(t, map[string]any{"v": int64(5)}, j.Row(0))
+	p := pointers{S: &sql.NullString{String: "old", Valid: true}}
+	require.NoError(t, sharedJSONRow(t, "JSON", map[string]any{}, map[string]string{"other": x}).Scan(0, &p))
+	assert.Nil(t, p.S)
+}
+
+type pointerValuer struct{ n int64 }
+
+func (v *pointerValuer) Value() (driver.Value, error) { return v.n, nil }
+
+// Once rows moved, the error of a value that was cut stays until all are gone.
+func TestFixedStringErrorAfterDelete(t *testing.T) {
+	for name, del := range map[string]func(c *FixedString){
+		"Delete":     func(c *FixedString) { c.Delete(0, 1) },
+		"DeleteFunc": func(c *FixedString) { c.DeleteFunc(func(row int) bool { return row == 0 }) },
+		"batch": func(c *FixedString) {
+			c.startBatchDelete()
+			c.batchDeleteKeep(1, 3)
+			c.endBatchDelete()
+		},
+		"gather": func(c *FixedString) { c.gather([]int{1, 2}) },
+	} {
+		c := NewFixedString(1)
+		c.AppendMulti("x", "long", "z")
+		del(c)
+		c.Remove(1)
+		require.Error(t, c.AppendErr(), name)
+		c.Remove(0)
+		require.NoError(t, c.AppendErr(), name)
+	}
 }
 
 func TestDynamicRowsBeforeInsert(t *testing.T) {
