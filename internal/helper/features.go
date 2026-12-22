@@ -33,7 +33,9 @@ const (
 	DbmsMinRevisionWithQueryPlanSerialization            = 54477
 	DbmsMinRevisionWithVersionedClusterFunction          = 54479
 	DbmsMinRevisionWithCompressedLogsProfileEvents       = 54481
-	DbmsMinRevisionWithNullableSparseSerialization       = 54483
 
-	ClientTCPVersion = DbmsMinRevisionWithNullableSparseSerialization
+	// ClientTCPVersion stays below 54482: from there on the server sends
+	// columns in the Replicated serialization, and from 54483 Nullable columns
+	// in the Sparse one. The columns read neither.
+	ClientTCPVersion = DbmsMinRevisionWithCompressedLogsProfileEvents
 )

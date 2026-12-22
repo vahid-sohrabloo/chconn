@@ -81,12 +81,8 @@ func readColumnHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) (co
 			return c, fmt.Errorf("read custom serialization: %w", err)
 		}
 		if hasCustomSerialization == 1 {
-			useCustomSerialization, err := r.ReadByte()
-			if err != nil {
-				return c, fmt.Errorf("read  has custom serialization: %w", err)
-			}
-			if useCustomSerialization == 1 {
-				c.IsSparse = true
+			if err := c.ReadSerializationKinds(r); err != nil {
+				return c, fmt.Errorf("column %q: %w", string(c.Name), err)
 			}
 		}
 	}
