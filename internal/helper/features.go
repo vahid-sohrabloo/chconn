@@ -33,6 +33,9 @@ const (
 	DbmsMinRevisionWithQueryPlanSerialization            = 54477
 	DbmsMinRevisionWithVersionedClusterFunction          = 54479
 	DbmsMinRevisionWithCompressedLogsProfileEvents       = 54481
+	DbmsMinRevisionWithClientAgentInClientInfo           = 54485
+	DbmsMinProtocolVersionWithInternalQueryFlag          = 54486
+	DbmsMinProtocolVersionWithInterserverCurrentRoles    = 54488
 
 	// ClientTCPVersion stays below 54482: from there on the server sends
 	// columns in the Replicated serialization, and from 54483 Nullable columns
