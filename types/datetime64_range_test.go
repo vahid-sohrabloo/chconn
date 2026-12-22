@@ -24,6 +24,13 @@ func TestDateTime64Range(t *testing.T) {
 		before := TimeToDateTime64(time.Date(1600, 1, 1, 0, 0, 0, 0, time.UTC), precision)
 		assert.Equal(t, "1900-01-01 00:00:00", before.ToTime(time.UTC, precision).Format(time.DateTime))
 	}
+	last := time.Unix(0, 1<<63-1).UTC()
+	for _, in := range []time.Time{last.Truncate(time.Second), last.Add(-1), last} {
+		assert.Equal(t, DateTime64(in.UnixNano()), TimeToDateTime64(in, 9))
+	}
+	assert.Equal(t, DateTime64(1<<63-1), TimeToDateTime64(last.Add(1), 9))
+	first := time.Date(1900, 1, 1, 0, 0, 0, 500e6, time.UTC)
+	assert.True(t, first.Equal(TimeToDateTime64(first, 3).ToTime(time.UTC, 3)))
 	assert.Equal(t, DateTime64(-1), TimeToDateTime64(time.Unix(-2, 999_999_999), 0))
 	assert.Equal(t, DateTime64(-1001), TimeToDateTime64(time.Unix(-2, 998_100_000), 3))
 }

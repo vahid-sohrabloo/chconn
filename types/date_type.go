@@ -197,15 +197,15 @@ var precisionFactor = [...]int64{
 func TimeToDateTime64(t time.Time, precision int) DateTime64 {
 	// Not by UnixNano, which only holds the years 1678 to 2262.
 	perSecond := 1e9 / precisionFactor[precision]
-	sec := t.Unix()
-	if sec <= minDateTime64 {
+	sec, nsec := t.Unix(), int64(t.Nanosecond())
+	if sec < minDateTime64 {
 		return DateTime64(minDateTime64 * perSecond)
 	}
-	if sec >= math.MaxInt64/perSecond {
+	digits := nsec / precisionFactor[precision]
+	if sec > math.MaxInt64/perSecond || sec == math.MaxInt64/perSecond && digits > math.MaxInt64%perSecond {
 		return DateTime64(math.MaxInt64)
 	}
-	nsec := int64(t.Nanosecond())
-	ticks := sec*perSecond + nsec/precisionFactor[precision]
+	ticks := sec*perSecond + digits
 	if ticks < 0 && nsec%precisionFactor[precision] != 0 {
 		ticks++ // digits past the precision are cut towards 1970
 	}
