@@ -71,8 +71,19 @@ func (c *Tuple) SetWriteBufferSize(row int) {
 	}
 }
 
+// gather replaces the rows by the rows idx names, in order; -1 is the
+// default of each element.
+func (c *Tuple) gather(idx []int) {
+	for _, col := range c.columns {
+		col.gather(idx)
+	}
+}
+
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *Tuple) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	for i, col := range c.columns {
 		err := col.ReadRaw(num)
 		if err != nil {

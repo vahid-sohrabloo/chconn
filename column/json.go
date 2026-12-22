@@ -310,7 +310,29 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 	return nil
 }
 
+// gather replaces the rows by the rows idx names, in order; -1 is an empty
+// object.
+func (c *JSON) gather(idx []int) {
+	c.rows = len(idx)
+	if c.isStringSerialization() {
+		c.jsonStrings.gather(idx)
+		return
+	}
+	for _, col := range c.typedColumns {
+		col.gather(idx)
+	}
+	for _, col := range c.dynamicColumns {
+		col.gather(idx)
+	}
+	if c.sharedData != nil {
+		c.sharedData.gather(idx)
+	}
+}
+
 func (c *JSON) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	c.rows = num
 
 	if c.isStringSerialization() {

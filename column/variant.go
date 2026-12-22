@@ -85,8 +85,33 @@ func (c *Variant) SetWriteBufferSize(row int) {
 	}
 }
 
+// gather replaces the rows by the rows idx names, in order; -1 is NULL.
+func (c *Variant) gather(idx []int) {
+	nested := make([][]int, len(c.columns))
+	d := c.discriminators
+	out := helper.ResetSlice(d.gatherData, len(idx), false)
+	for i, j := range idx {
+		out[i] = 255
+		if j >= 0 {
+			out[i] = d.values[j]
+		}
+		if out[i] != 255 {
+			nested[out[i]] = append(nested[out[i]], c.discriminatorsIndexPos[j])
+		}
+	}
+	d.gatherData, d.values = d.values, out
+	d.numRow = len(idx)
+	for i, col := range c.columns {
+		col.gather(nested[i])
+	}
+	c.rebuildPositions()
+}
+
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *Variant) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	err := c.discriminators.ReadRaw(num)
 	if err != nil {
 		return fmt.Errorf("Variant: read discriminators column: %w", err)

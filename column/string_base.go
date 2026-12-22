@@ -24,7 +24,8 @@ type StringBase[T ~string] struct {
 	numRow               int
 	vals                 []byte
 	pos                  []stringPos
-	sparseDataPos        []stringPos
+	gatherVals           []byte
+	gatherPos            []stringPos
 	indexRemoveKeepIndex int
 }
 
@@ -481,16 +482,11 @@ func (c *StringBase[T]) SetWriteBufferSize(b int) {
 //
 // NOTE: its for internal use only
 func (c *StringBase[T]) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	c.Reset()
 	c.numRow = num
-
-	if c.columnHeader.IsSparse {
-		totalRowsRead, err := c.readSparse(num)
-		if err != nil {
-			return fmt.Errorf("read sparse: %w", err)
-		}
-		c.numRow = totalRowsRead
-	}
 	// Each value takes at least the byte of its length.
 	if err := c.r.CheckLen(c.numRow, 1); err != nil {
 		return fmt.Errorf("error read string: %w", err)
@@ -529,21 +525,36 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 		i++
 	}
 
-	if c.columnHeader.IsSparse {
-		c.itemsTotalSparse -= 1
-		items := c.pos
-		c.sparseDataPos = helper.ResetSlice(c.sparseDataPos, int(c.itemsTotalSparse), true)
-		for i, itemNumber := range c.sparseIndexes {
-			c.sparseDataPos[itemNumber-1] = items[i]
-		}
-
-		c.numRow = int(c.itemsTotalSparse)
-
-		bSize := len(c.sparseDataPos)
-		c.pos = helper.ResetSlice(c.pos, bSize, false)
-		copy(c.pos, c.sparseDataPos)
-	}
 	return nil
+}
+
+// gather replaces the rows by the rows idx names, in order; -1 is the empty
+// string.
+func (c *StringBase[T]) gather(idx []int) {
+	size := 0
+	for _, j := range idx {
+		if j >= 0 {
+			p := c.pos[j]
+			size += helper.NumberByteForUvarint(uint64(p.end-p.start)) + p.end - p.start
+		} else {
+			size++
+		}
+	}
+	vals := slices.Grow(c.gatherVals[:0], size)
+	pos := helper.ResetSlice(c.gatherPos, len(idx), false)
+	for i, j := range idx {
+		var v []byte
+		if j >= 0 {
+			v = c.vals[c.pos[j].start:c.pos[j].end]
+		}
+		vals = binary.AppendUvarint(vals, uint64(len(v)))
+		start := len(vals)
+		vals = append(vals, v...)
+		pos[i] = stringPos{start: start, end: len(vals)}
+	}
+	c.gatherVals, c.vals = c.vals, vals
+	c.gatherPos, c.pos = c.pos, pos
+	c.numRow = len(idx)
 }
 
 // maxStringChunk bounds how far vals grows ahead of the bytes read.

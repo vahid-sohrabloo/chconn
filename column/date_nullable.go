@@ -18,9 +18,11 @@ import (
 // DateNullable is a column of Nullable(T) ClickHouse data type
 type DateNullable[T DateType[T]] struct {
 	column
-	numRow               int
-	dataColumn           *Date[T]
-	values               []byte
+	numRow     int
+	dataColumn *Date[T]
+	values     []byte
+	// gatherNullMap is reused by gather.
+	gatherNullMap        []byte
 	indexRemoveKeepIndex int
 }
 
@@ -341,8 +343,26 @@ func (c *DateNullable[T]) SetWriteBufferSize(row int) {
 	c.dataColumn.SetWriteBufferSize(row)
 }
 
+// readNonNull reads num values that are not NULL, as a Sparse column holds them.
+func (c *DateNullable[T]) readNonNull(num int) error {
+	c.Reset()
+	c.numRow = num
+	c.values = helper.ResetSlice(c.values, num, true)
+	return c.dataColumn.ReadRaw(num)
+}
+
+// gather replaces the rows by the rows idx names, in order; -1 is NULL.
+func (c *DateNullable[T]) gather(idx []int) {
+	c.gatherNullMap, c.values = c.values, gatherNullMap(c.gatherNullMap, c.values, idx)
+	c.dataColumn.gather(idx)
+	c.numRow = len(idx)
+}
+
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *DateNullable[T]) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	c.Reset()
 	c.numRow = num
 

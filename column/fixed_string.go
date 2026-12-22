@@ -24,7 +24,7 @@ type FixedString struct {
 	size                 int
 	numRow               int
 	vals                 []byte
-	sparseData           []byte
+	gatherData           []byte
 	indexRemoveKeepIndex int
 	// aliased is set by ReadFromBytes: vals is the caller's buffer and must not be written.
 	aliased bool
@@ -383,16 +383,11 @@ func (c *FixedString) SetWriteBufferSize(row int) {
 
 // ReadRaw reads raw data from the reader. It runs automatically.
 func (c *FixedString) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	c.Reset()
 	c.numRow = num
-
-	if c.columnHeader.IsSparse {
-		totalRowsRead, err := c.readSparse(num)
-		if err != nil {
-			return fmt.Errorf("read sparse: %w", err)
-		}
-		c.numRow = totalRowsRead
-	}
 
 	if err := c.r.CheckLen(c.numRow, c.size); err != nil {
 		return fmt.Errorf("read data: %w", err)
@@ -403,17 +398,24 @@ func (c *FixedString) ReadRaw(num int) error {
 			return fmt.Errorf("read data: %w", err)
 		}
 	}
-
-	if c.columnHeader.IsSparse {
-		c.itemsTotalSparse -= 1
-		c.sparseData = helper.ResetSlice(c.sparseData, int(c.itemsTotalSparse)*c.size, true)
-		for i, itemNumber := range c.sparseIndexes {
-			copy(c.sparseData[int(itemNumber-1)*c.size:], c.vals[i*c.size:(i+1)*c.size])
-		}
-		c.numRow = int(c.itemsTotalSparse)
-		c.vals = c.sparseData[:c.numRow*c.size]
-	}
 	return nil
+}
+
+// gather replaces the rows by the rows idx names, in order; -1 is the
+// default value.
+func (c *FixedString) gather(idx []int) {
+	c.unalias()
+	out := helper.ResetSlice(c.gatherData, len(idx)*c.size, false)
+	for i, j := range idx {
+		row := out[i*c.size : (i+1)*c.size]
+		if j < 0 {
+			clear(row)
+		} else {
+			copy(row, c.vals[j*c.size:(j+1)*c.size])
+		}
+	}
+	c.gatherData, c.vals = c.vals, out
+	c.numRow = len(idx)
 }
 
 // SetColumnHeader sets the column header and checks it is FixedString(N) of this size.

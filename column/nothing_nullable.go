@@ -17,6 +17,8 @@ type NothingNullable struct {
 	numRow     int
 	dataColumn *Nothing
 	values     []byte
+	// gatherNullMap is reused by gather.
+	gatherNullMap []byte
 }
 
 // NewNothingNullable return new NothingNullable for Nullable(Nothing) ClickHouse DataType
@@ -184,8 +186,26 @@ func (c *NothingNullable) Reset() {
 func (c *NothingNullable) SetWriteBufferSize(row int) {
 }
 
+// readNonNull reads num values that are not NULL, as a Sparse column holds them.
+func (c *NothingNullable) readNonNull(num int) error {
+	c.Reset()
+	c.numRow = num
+	c.values = helper.ResetSlice(c.values, num, true)
+	return c.dataColumn.ReadRaw(num)
+}
+
+// gather replaces the rows by the rows idx names, in order; -1 is NULL.
+func (c *NothingNullable) gather(idx []int) {
+	c.gatherNullMap, c.values = c.values, gatherNullMap(c.gatherNullMap, c.values, idx)
+	c.dataColumn.gather(idx)
+	c.numRow = len(idx)
+}
+
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *NothingNullable) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	c.Reset()
 	c.numRow = num
 

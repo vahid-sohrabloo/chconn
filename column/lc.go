@@ -296,8 +296,24 @@ func (c *LowCardinality[T]) SetWriteBufferSize(row int) {
 	c.dictColumn.SetWriteBufferSize(row)
 }
 
+// gather replaces the rows by the rows idx names, in order; -1 is the
+// first value of the dictionary, the default one.
+func (c *LowCardinality[T]) gather(idx []int) {
+	keys := make([]uint32, len(idx))
+	for i, j := range idx {
+		if j >= 0 {
+			keys[i] = c.keys[j]
+		}
+	}
+	c.keys = keys
+	c.numRow = len(idx)
+}
+
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *LowCardinality[T]) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	clear(c.dict)
 	c.numRow = num
 	if c.numRow == 0 {

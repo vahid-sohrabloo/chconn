@@ -25,6 +25,7 @@ type MapBase struct {
 	mapChconnType    string
 	resetHook        func()
 	bitmapDeleteKeep bitmap.Bitmap
+	gatherOffsets    []uint64
 }
 
 // NewMapBase create a new map column of Map(K,V) ClickHouse data type
@@ -374,8 +375,23 @@ func (c *MapBase) SetWriteBufferSize(row int) {
 	c.valueColumn.SetWriteBufferSize(row)
 }
 
+// gather replaces the rows by the rows idx names, in order; -1 is an empty
+// map.
+func (c *MapBase) gather(idx []int) {
+	var nested []int
+	c.gatherOffsets, nested = gatherOffsets(c.gatherOffsets, c.offsetColumn.values, idx, nil)
+	c.gatherOffsets, c.offsetColumn.values = c.offsetColumn.values, c.gatherOffsets
+	c.offsetColumn.numRow = len(idx)
+	c.offset = uint64(len(nested))
+	c.keyColumn.gather(nested)
+	c.valueColumn.gather(nested)
+}
+
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *MapBase) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	c.offsetColumn.Reset()
 	err := c.offsetColumn.ReadRaw(num)
 	if err != nil {
