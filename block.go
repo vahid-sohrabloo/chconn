@@ -19,6 +19,12 @@ type block struct {
 	NumColumns    uint64
 	info          blockInfo
 	headerWriter  *readerwriter.Writer
+	// dataHeaders are the column headers of the last data block read, by
+	// position; nameBuf and typeBuf hold the name and type read before they
+	// are compared with those of the column.
+	dataHeaders []column.ColumnHeader
+	nameBuf     []byte
+	typeBuf     []byte
 }
 
 func newBlock(ch *conn) *block {
@@ -106,15 +112,63 @@ func (b *block) readColumnsHeader() error {
 	return nil
 }
 
+// readDataColumnHeader reads the header of col in a data block into h, which
+// holds the header of the column at the same position in the block before.
+// A name or a type that did not change is the one col already holds, so the
+// blocks of a query read their headers without allocating, and col sees no
+// memory that is reused.
+func (b *block) readDataColumnHeader(h *column.ColumnHeader, col column.ColumnCore) error {
+	var err error
+	h.Name, h.ChType = nil, nil
+	if b.nameBuf, err = b.c.reader.ReadBytes(b.nameBuf[:0]); err != nil {
+		return fmt.Errorf("read column name: %w", err)
+	}
+	h.Name = sameBytes(col.Name(), b.nameBuf)
+	if b.typeBuf, err = b.c.reader.ReadBytes(b.typeBuf[:0]); err != nil {
+		return fmt.Errorf("read column type: %w", err)
+	}
+	h.ChType = sameBytes(col.Type(), b.typeBuf)
+	h.ClearSerializationKinds()
+	if b.c.serverInfo.Revision >= helper.DbmsMinProtocolWithCustomSerialization {
+		hasCustomSerialization, err := b.c.reader.ReadByte()
+		if err != nil {
+			return fmt.Errorf("read custom serialization: %w", err)
+		}
+		if hasCustomSerialization == 1 {
+			if err := h.ReadSerializationKinds(b.c.reader); err != nil {
+				return fmt.Errorf("column %q: %w", string(h.Name), err)
+			}
+		}
+	}
+	return nil
+}
+
+// sameBytes returns held when it holds read, and a copy of read otherwise; nil
+// for nothing read, as before.
+func sameBytes(held, read []byte) []byte {
+	if len(read) == 0 {
+		return nil
+	}
+	if bytes.Equal(held, read) {
+		return held
+	}
+	return bytes.Clone(read)
+}
+
 func (b *block) readColumnsData(needValidateData bool, columns ...column.ColumnCore) error {
 	b.c.reader.SetCompress(b.c.compress)
 	defer b.c.reader.SetCompress(false)
-	for _, col := range columns {
-		colHeader, err := readColumnHeader(b.c.reader, b.c.serverInfo)
+	if cap(b.dataHeaders) < len(columns) {
+		b.dataHeaders = make([]column.ColumnHeader, len(columns))
+	}
+	b.dataHeaders = b.dataHeaders[:len(columns)]
+	for i, col := range columns {
+		colHeader := &b.dataHeaders[i]
+		err := b.readDataColumnHeader(colHeader, col)
 		if err != nil {
 			return fmt.Errorf("read column header %q: %w", string(colHeader.Name), err)
 		}
-		err = col.SetColumnHeader(colHeader)
+		err = col.SetColumnHeader(*colHeader)
 		if err != nil {
 			return fmt.Errorf("read column header %q: %w", string(colHeader.Name), err)
 		}
