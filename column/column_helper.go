@@ -85,11 +85,60 @@ type column struct {
 	sparseIndexes    []uint64
 }
 
+// The serialization kinds the server writes for a column.
+const (
+	serializationKindDefault = 0
+	serializationKindSparse  = 1
+)
+
 // ColumnHeader holds the metadata for a column as received from the ClickHouse server.
 type ColumnHeader struct {
 	ChType   []byte
 	Name     []byte
 	IsSparse bool
+	// elements holds the serialization of each element of a Tuple column that
+	// has a custom one; it is nil otherwise.
+	elements *[]ColumnHeader
+}
+
+// ReadSerializationKinds reads the serialization of a column that has a custom
+// one, after its ChType: one kind and, for a Tuple, the kinds of each element.
+//
+// NOTE: its for internal use only
+func (h *ColumnHeader) ReadSerializationKinds(r *readerwriter.Reader) error {
+	kind, err := r.ReadByte()
+	if err != nil {
+		return fmt.Errorf("read serialization kind: %w", err)
+	}
+	switch kind {
+	case serializationKindDefault:
+	case serializationKindSparse:
+		h.IsSparse = true
+	default:
+		//nolint:err113
+		return fmt.Errorf("unsupported serialization kind %d of type %s", kind, h.ChType)
+	}
+
+	chType := helper.FilterSimpleAggregate(h.ChType)
+	if helper.IsPoint(chType) {
+		chType = helper.PointMainTypeStr
+	}
+	if !helper.IsTuple(chType) {
+		return nil
+	}
+	elements, err := helper.TypesInParentheses(chType[helper.LenTupleStr : len(chType)-1])
+	if err != nil {
+		return fmt.Errorf("tuple invalid types %w", err)
+	}
+	headers := make([]ColumnHeader, len(elements))
+	h.elements = &headers
+	for i, e := range elements {
+		headers[i].ChType = e.ChType
+		if err := headers[i].ReadSerializationKinds(r); err != nil {
+			return fmt.Errorf("tuple element %d: %w", i, err)
+		}
+	}
+	return nil
 }
 
 func (c *column) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {

@@ -277,10 +277,15 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 		if len(columnsTuple[i].Name) != 0 {
 			c.isNamed = true
 		}
-		if err := col.SetColumnHeader(ColumnHeader{
+		header := ColumnHeader{
 			ChType: columnsTuple[i].ChType,
 			Name:   columnsTuple[i].Name,
-		}); err != nil {
+		}
+		if ch.elements != nil && i < len(*ch.elements) {
+			header.IsSparse = (*ch.elements)[i].IsSparse
+			header.elements = (*ch.elements)[i].elements
+		}
+		if err := col.SetColumnHeader(header); err != nil {
 			if !isInvalidType(err) {
 				return fmt.Errorf("tuple: set column header index %d: %w", i, err)
 			}
