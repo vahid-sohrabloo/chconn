@@ -584,3 +584,11 @@ func TestJSONRollbackOfFixedString(t *testing.T) {
 	require.NoError(t, j.ValidateInsert())
 	assert.Equal(t, 1, j.NumRow())
 }
+
+func TestJSONTypeSetAsTextIsRefused(t *testing.T) {
+	j := NewJSON()
+	j.SetType([]byte("JSON(a UInt8)"))
+	d := NewDynamic(j)
+	require.NoError(t, d.AppendAny(map[string]any{"a": uint8(1)}))
+	require.ErrorContains(t, d.ValidateInsert(), "SetColumnHeader")
+}

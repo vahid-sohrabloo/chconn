@@ -774,6 +774,16 @@ func (c *JSON) ValidateInsert() error {
 	if c.deferred != nil {
 		return fmt.Errorf("json: %s has typed paths: call Reset, then SetColumnHeader with this type before appending", c.columnHeader.ChType)
 	}
+	if len(c.typedPaths) == 0 {
+		// SetType keeps the type as text only.
+		typed, _, err := jsonTypedPaths(helper.FilterSimpleAggregate(c.columnHeader.ChType))
+		if err != nil {
+			return fmt.Errorf("json: parse typed definitions: %w", err)
+		}
+		if len(typed) > 0 {
+			return fmt.Errorf("json: %s has typed paths: set it with SetColumnHeader, not SetType, before appending", c.columnHeader.ChType)
+		}
+	}
 	// Object mode: verify all columns have matching row counts
 	for i, col := range c.typedColumns {
 		if col.NumRow() != c.rows {
