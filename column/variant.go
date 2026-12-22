@@ -230,20 +230,17 @@ func (c *Variant) memberFor(value any, takes func(ColumnCore) bool) ColumnCore {
 		return nil
 	}
 	best := c.columns[first]
-	rank := func(col ColumnCore) int { return 0 }
-	if _, ok := best.(timeRanker); ok {
-		if times := timesIn(nil, reflect.ValueOf(value), 0); len(times) > 0 {
-			rank = func(col ColumnCore) int {
-				if r, ok := col.(timeRanker); ok {
-					return r.timeRank(times)
-				}
-				return 0
-			}
-		}
+	if _, ok := best.(timeRanker); !ok {
+		return best
 	}
-	bestRank := rank(best)
+	times := make(valueTimes)
+	times.add("", reflect.ValueOf(value), 0, new(int))
+	if len(times) == 0 {
+		return best
+	}
+	bestRank := timeRankOf(best, times, "")
 	for _, col := range c.columns[first+1:] {
-		if r := rank(col); r > bestRank && takes(col) {
+		if r := timeRankOf(col, times, ""); r > bestRank && takes(col) {
 			best, bestRank = col, r
 		}
 	}
@@ -252,50 +249,53 @@ func (c *Variant) memberFor(value any, takes func(ColumnCore) bool) ColumnCore {
 
 // timeRanker is a column of dates or times, or one that holds such columns.
 type timeRanker interface {
-	// timeRank orders columns by how much of times they keep. One whose range
-	// does not reach a time is below all that hold them; 0 is no time column.
-	timeRank(times []time.Time) int
+	// timeRank orders columns by how much they keep of the times at side of a
+	// value. One whose range does not reach a time is below all that hold them;
+	// 0 is no time column.
+	timeRank(times valueTimes, side string) int
 }
 
-func timeRankOf(col ColumnCore, times []time.Time) int {
+func timeRankOf(col ColumnCore, times valueTimes, side string) int {
 	if r, ok := col.(timeRanker); ok {
-		return r.timeRank(times)
+		return r.timeRank(times, side)
 	}
 	return 0
 }
 
-// maxTimesDepth is how deep timesIn looks: more than column types nest, and an
-// end for a value that contains itself.
-const maxTimesDepth = 8
+// valueTimes are the times in a value, by the side of the maps they are on: "k"
+// for the keys of a map, "vk" for the keys of a map that is a value of a map.
+type valueTimes map[string][]time.Time
 
-// timesIn appends the times in v: a time.Time, or slices, arrays, maps and
-// pointers of them.
-func timesIn(times []time.Time, v reflect.Value, depth int) []time.Time {
-	if depth > maxTimesDepth {
-		return times
+// add adds the times in v: a time.Time, or slices, arrays, maps and pointers of
+// them. A value that contains itself has no end: depth and seen, the values
+// looked at, are limited.
+func (t valueTimes) add(side string, v reflect.Value, depth int, seen *int) {
+	const maxDepth, maxSeen = 64, 1 << 20
+	*seen++
+	if depth > maxDepth || *seen > maxSeen {
+		return
 	}
 	switch v.Kind() {
 	case reflect.Struct:
-		if t, ok := reflect.TypeAssert[time.Time](v); ok {
-			times = append(times, t)
+		if tm, ok := reflect.TypeAssert[time.Time](v); ok {
+			t[side] = append(t[side], tm)
 		}
 	case reflect.Pointer, reflect.Interface:
 		if !v.IsNil() {
-			times = timesIn(times, v.Elem(), depth+1)
+			t.add(side, v.Elem(), depth+1, seen)
 		}
 	case reflect.Slice, reflect.Array:
 		if v.Type().Elem().Kind() != reflect.Uint8 {
 			for i := range v.Len() {
-				times = timesIn(times, v.Index(i), depth+1)
+				t.add(side, v.Index(i), depth+1, seen)
 			}
 		}
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			times = timesIn(times, it.Key(), depth+1)
-			times = timesIn(times, it.Value(), depth+1)
+			t.add(side+"k", it.Key(), depth+1, seen)
+			t.add(side+"v", it.Value(), depth+1, seen)
 		}
 	}
-	return times
 }
 
 func (c *Variant) AppendAny(value any) error {

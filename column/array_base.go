@@ -7,7 +7,6 @@ import (
 	"math"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/kelindar/bitmap"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -84,8 +83,8 @@ func (c *ArrayBase) AppendAny(value any) error {
 	return nil
 }
 
-func (c *ArrayBase) timeRank(times []time.Time) int {
-	return timeRankOf(c.dataColumn, times)
+func (c *ArrayBase) timeRank(times valueTimes, side string) int {
+	return timeRankOf(c.dataColumn, times, side)
 }
 
 // Remove inserted value from index

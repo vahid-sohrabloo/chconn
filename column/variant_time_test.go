@@ -65,6 +65,18 @@ func TestVariantTimeMember(t *testing.T) {
 	v = NewVariant(byDate, byTime)
 	require.NoError(t, v.AppendAny(map[time.Time]string{tm: "x"}))
 	assert.Equal(t, 1, byTime.NumRow())
+	v.Reset()
+	// Keys and values are looked at apart: this value is past a DateTime.
+	apart := NewMap(NewDate[types.Date](), NewDate[types.DateTime64]().SetPrecision(3))
+	v = NewVariant(NewMap(NewDate[types.DateTime64]().SetPrecision(9), NewDate[types.DateTime]()), apart)
+	require.NoError(t, v.AppendAny(map[time.Time]time.Time{
+		time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC): time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC),
+	}))
+	assert.Equal(t, 1, apart.NumRow())
+	v = NewVariant(nano, milli)
+	require.NoError(t, v.AppendAny(time.Date(2262, 4, 11, 23, 47, 17, 0, time.UTC))) // 145 ms past nanoseconds
+	assert.Equal(t, 1, milli.NumRow())
+	v.Reset()
 	cyclic := map[string]any{}
 	cyclic["a"] = cyclic
 	require.Error(t, NewVariant(NewMapBase(NewString(), NewDynamic())).AppendAny(cyclic))

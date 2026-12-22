@@ -3,6 +3,7 @@ package column
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"time"
@@ -174,19 +175,20 @@ func (c *Date[T]) canAppend(value any) bool {
 	return false
 }
 
-func (c *Date[T]) timeRank(times []time.Time) int {
+func (c *Date[T]) timeRank(times valueTimes, side string) int {
 	const outOfRange = 100
 	var zero T
 	rank, cut := outOfRange+1, 48*time.Hour // of a day, in any time zone
 	switch any(zero).(type) {
 	case types.DateTime64:
-		rank, cut = outOfRange+4+c.precision, time.Second
+		// Exactly the digits past the precision.
+		rank, cut = outOfRange+4+c.precision, time.Second/time.Duration(math.Pow10(c.precision))
 	case types.DateTime:
 		rank, cut = outOfRange+3, time.Second
 	case types.Date32:
 		rank = outOfRange + 2
 	}
-	for _, t := range times {
+	for _, t := range times[side] {
 		// Out of range, a value is the nearest one the type has. 0 is read as
 		// no time, not as 1970.
 		held := time.Unix(0, 0)
