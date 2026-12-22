@@ -1,6 +1,7 @@
 package types
 
 import (
+	"math"
 	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -19,7 +20,10 @@ func (d Date) WriteBinaryDataTo(w *readerwriter.Writer) {
 	w.Uint8(uint8(helper.BinaryTypeIndexDate))
 }
 
-const minDate32 = int32(-25567) // 1900-01-01 00:00:00 +0000 UTC
+const (
+	minDate32 = int32(-25567) // 1900-01-01 00:00:00 +0000 UTC
+	maxDate32 = 120529        // 2299-12-31
+)
 
 // Date32 represents a ClickHouse Date32 value as the number of days since 1970-01-01 (signed).
 // It supports a wider range than [Date], from 1900-01-01 to 2299-12-31.
@@ -63,13 +67,13 @@ func (d DateTime64) WriteBinaryDataTo(w *readerwriter.Writer) {
 const daySeconds = 24 * 60 * 60
 
 // TimeToDate converts a [time.Time] to a ClickHouse [Date] value.
-// Returns 0 for times before the Unix epoch.
+// Returns 0 for times before the Unix epoch, and 2149-06-06, the maximum, for later ones.
 func TimeToDate(t time.Time) Date {
 	if t.Unix() <= 0 {
 		return 0
 	}
 	_, offset := t.Zone()
-	return Date((t.Unix() + int64(offset)) / daySeconds)
+	return Date(min((t.Unix()+int64(offset))/daySeconds, math.MaxUint16))
 }
 
 func (d Date) FromTime(v time.Time, precision int) Date {
@@ -139,24 +143,26 @@ func (d Date32) Append(b []byte, loc *time.Location, precision int) []byte {
 }
 
 // TimeToDate32 converts a [time.Time] to a ClickHouse [Date32] value.
-// Values before 1900-01-01 are clamped to the minimum Date32.
+// Values before 1900-01-01 are clamped to the minimum Date32, and values after
+// 2299-12-31 to the maximum.
 func TimeToDate32(t time.Time) Date32 {
 	_, offset := t.Zone()
-	d := int32((t.Unix() + int64(offset)) / daySeconds)
-	if d <= minDate32 {
-		return Date32(minDate32)
+	sec := t.Unix() + int64(offset)
+	d := sec / daySeconds
+	if sec%daySeconds < 0 {
+		d-- // a time of day before 1970 is still in its own day
 	}
-
-	return Date32(d)
+	return Date32(max(int64(minDate32), min(d, maxDate32)))
 }
 
 // TimeToDateTime converts a [time.Time] to a ClickHouse [DateTime] value.
-// Returns 0 for times before the Unix epoch.
+// Returns 0 for times before the Unix epoch, and 2106-02-07 06:28:15 UTC, the maximum,
+// for later ones.
 func TimeToDateTime(t time.Time) DateTime {
 	if t.Unix() <= 0 {
 		return 0
 	}
-	return DateTime(t.Unix())
+	return DateTime(min(t.Unix(), math.MaxUint32))
 }
 
 func (d DateTime) FromTime(v time.Time, precision int) DateTime {
@@ -186,12 +192,24 @@ var precisionFactor = [...]int64{
 }
 
 // TimeToDateTime64 converts a [time.Time] to a ClickHouse [DateTime64] value with the given precision.
-// Values before 1900-01-01 are clamped to the minimum DateTime64.
+// Values before 1900-01-01 are clamped to the minimum DateTime64, and values past what
+// the precision can hold (2262-04-11 for nanoseconds) to the maximum.
 func TimeToDateTime64(t time.Time, precision int) DateTime64 {
-	if t.Unix() <= minDateTime64 {
-		return DateTime64(minDateTime64)
+	// Not by UnixNano, which only holds the years 1678 to 2262.
+	perSecond := 1e9 / precisionFactor[precision]
+	sec := t.Unix()
+	if sec <= minDateTime64 {
+		return DateTime64(minDateTime64 * perSecond)
 	}
-	return DateTime64(t.UnixNano() / precisionFactor[precision])
+	if sec >= math.MaxInt64/perSecond {
+		return DateTime64(math.MaxInt64)
+	}
+	nsec := int64(t.Nanosecond())
+	ticks := sec*perSecond + nsec/precisionFactor[precision]
+	if ticks < 0 && nsec%precisionFactor[precision] != 0 {
+		ticks++ // digits past the precision are cut towards 1970
+	}
+	return DateTime64(ticks)
 }
 
 func (d DateTime64) FromTime(v time.Time, precision int) DateTime64 {
@@ -202,8 +220,8 @@ func (d DateTime64) ToTime(loc *time.Location, precision int) time.Time {
 	if d == 0 {
 		return time.Time{}
 	}
-	nsec := int64(d) * precisionFactor[precision]
-	return time.Unix(nsec/1e9, nsec%1e9).In(loc)
+	perSecond := 1e9 / precisionFactor[precision]
+	return time.Unix(int64(d)/perSecond, int64(d)%perSecond*precisionFactor[precision]).In(loc)
 }
 
 func (d DateTime64) Append(b []byte, loc *time.Location, precision int) []byte {
