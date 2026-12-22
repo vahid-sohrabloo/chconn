@@ -29,7 +29,11 @@ type Dynamic struct {
 	readMode             bool
 	columnsAppend        map[reflect.Type]ColumnCore
 	discriminatorsAppend []ColumnCore
-	columnsType          [][]byte
+	// appendRows is the row in its own column of each row appended, as far as
+	// RowAny needed it, and appendCounts how many each column has by then.
+	appendRows   []int
+	appendCounts map[ColumnCore]int
+	columnsType  [][]byte
 	// columnsRead          map[string]ColumnCore
 	sharedVariant    *SharedVariant
 	bitmapDeleteKeep bitmap.Bitmap
@@ -96,6 +100,7 @@ func (c *Dynamic) Reset() {
 	c.appendErr = nil
 	if c.withDynamicColumn {
 		c.discriminatorsAppend = c.discriminatorsAppend[:0]
+		c.forgetAppendRows()
 		for _, col := range c.columnsAppend {
 			col.Reset()
 		}
@@ -142,6 +147,7 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	c.readMode = false
 	clear(c.columnsAppend)
 	c.discriminatorsAppend = c.discriminatorsAppend[:0]
+	c.forgetAppendRows()
 	err := c.column.ReadHeader(r, serverInfo)
 	if err != nil {
 		return err
@@ -372,15 +378,23 @@ func (c *Dynamic) RowAny(row int) any {
 		if col == nil {
 			return nil
 		}
-		n := 0
-		for _, other := range c.discriminatorsAppend[:row] {
-			if other == col {
-				n++
-			}
+		if c.appendCounts == nil {
+			c.appendCounts = make(map[ColumnCore]int)
 		}
-		return col.RowAny(n)
+		for i := len(c.appendRows); i <= row; i++ {
+			other := c.discriminatorsAppend[i]
+			c.appendRows = append(c.appendRows, c.appendCounts[other])
+			c.appendCounts[other]++
+		}
+		return col.RowAny(c.appendRows[row])
 	}
 	return c.variant.RowAny(row)
+}
+
+// forgetAppendRows is for when rows were removed.
+func (c *Dynamic) forgetAppendRows() {
+	c.appendRows = c.appendRows[:0]
+	clear(c.appendCounts)
 }
 
 // RowIsNil returns true if the row is nil
@@ -494,6 +508,7 @@ func (c *Dynamic) Remove(n int) {
 			}
 		}
 		c.discriminatorsAppend = c.discriminatorsAppend[:n]
+		c.forgetAppendRows()
 		for _, col := range c.columnsAppend {
 			col.Remove(keepCount[col])
 		}
@@ -560,6 +575,7 @@ func (c *Dynamic) dynamicDeleteRows(del func(row int) bool) {
 	}
 
 	c.discriminatorsAppend = c.discriminatorsAppend[:keepIndex]
+	c.forgetAppendRows()
 
 	// Delete rows from each sub-column
 	for col, dels := range subDeletes {

@@ -487,4 +487,60 @@ func TestJSONStructScannerFields(t *testing.T) {
 	x := string([]byte{byte(helper.BinaryTypeIndexString), 1, 'y'})
 	require.NoError(t, sharedJSONRow(t, "JSON", map[string]any{}, map[string]string{"s": x}).Scan(0, &r))
 	assert.Equal(t, "y", r.S.String)
+	// A row without the path clears the last row's value.
+	require.NoError(t, sharedJSONRow(t, "JSON", map[string]any{}, map[string]string{"other": x}).Scan(0, &r))
+	assert.Equal(t, row{}, r)
+}
+
+func TestDynamicRowsBeforeInsert(t *testing.T) {
+	d := NewDynamic()
+	var want []any
+	for i := range 100_000 {
+		switch i % 3 {
+		case 0:
+			want = append(want, int64(i))
+		case 1:
+			want = append(want, strconv.Itoa(i))
+		default:
+			want = append(want, nil)
+		}
+		require.NoError(t, d.AppendAny(want[i]))
+		if i%1000 == 0 {
+			require.Equal(t, want[i], d.RowAny(i))
+		}
+	}
+	check := func() {
+		t.Helper()
+		require.Equal(t, len(want), d.NumRow())
+		for i, w := range slices.Backward(want) {
+			if got := d.RowAny(i); got != w {
+				t.Fatalf("row %d is %v, want %v", i, got, w)
+			}
+		}
+	}
+	check()
+	d.Delete(10, 20)
+	want = slices.Delete(want, 10, 20)
+	check()
+	d.Remove(500)
+	want = want[:500]
+	require.NoError(t, d.AppendAny("last"))
+	want = append(want, "last")
+	check()
+}
+
+func TestJSONRollbackOfFixedString(t *testing.T) {
+	j := NewJSON()
+	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(a FixedString(1), f Array(FixedString(1)), z UInt8)")}))
+	ok := map[string]any{"a": "x", "f": []string{"y"}, "z": uint8(1)}
+	require.NoError(t, j.AppendAny(ok))
+	require.Error(t, j.AppendAny(map[string]any{"a": "long"}))
+	require.Error(t, j.AppendAny(map[string]any{"a": "x", "f": []string{"y", "long"}}))
+	require.NoError(t, j.ValidateInsert())
+	// A row that is only refused later keeps its error, until it is removed.
+	require.NoError(t, j.AppendAny(map[string]any{"a": "x", "f": []string{"y", "long"}, "z": uint8(1)}))
+	require.Error(t, j.ValidateInsert())
+	j.Remove(1)
+	require.NoError(t, j.ValidateInsert())
+	assert.Equal(t, 1, j.NumRow())
 }

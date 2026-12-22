@@ -22,6 +22,7 @@ import (
 type FixedString struct {
 	column
 	size                 int
+	tooLongRow           int // the row of appendErr
 	numRow               int
 	vals                 []byte
 	gatherData           []byte
@@ -216,6 +217,7 @@ func (c *FixedString) pad(n int) {
 // setTooLong keeps the first error, so ValidateInsert reports the first bad row.
 func (c *FixedString) setTooLong(n int) {
 	if c.appendErr == nil {
+		c.tooLongRow = c.numRow
 		c.appendErr = fmt.Errorf("value of %d bytes does not fit FixedString(%d) at row %d", n, c.size, c.numRow)
 	}
 }
@@ -263,6 +265,9 @@ func (c *FixedString) AppendAny(value any) error {
 
 // Remove keeps the first n rows; it is equal to data = data[:n].
 func (c *FixedString) Remove(n int) {
+	if c.appendErr != nil && n <= c.tooLongRow {
+		c.appendErr = nil
+	}
 	c.unalias()
 	if n < 0 {
 		n = 0

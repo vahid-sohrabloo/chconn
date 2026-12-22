@@ -108,6 +108,10 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 	}
 	info := getStructFieldInfo(dest.Type())
 	n := c.sharedPathCount(row)
+	var scanned map[string]bool
+	if n > 0 {
+		scanned = make(map[string]bool, n)
+	}
 	for path, data := range c.sharedPaths(row) {
 		idx, ok := info.fields[path]
 		if !ok {
@@ -116,14 +120,22 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 		if err := scanShared(dest.FieldByIndex(idx), data, newJSONKeys(n)); err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
+		scanned[path] = true
 	}
 
 	for path, idx := range info.fields {
 		col, colRow, found := c.findColumnForPath(row, path)
+		fv := dest.FieldByIndex(idx)
 		if !found {
+			// The row has no value here. A Scanner is told, as it is of a NULL;
+			// another field keeps what it had, as with encoding/json.
+			if scanner, ok := reflect.TypeAssert[sql.Scanner](fv.Addr()); ok && !scanned[path] {
+				if err := scanner.Scan(nil); err != nil {
+					return fmt.Errorf("json: scan struct field %q: %w", path, err)
+				}
+			}
 			continue
 		}
-		fv := dest.FieldByIndex(idx)
 		if err := col.Scan(colRow, fv.Addr().Interface()); err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
