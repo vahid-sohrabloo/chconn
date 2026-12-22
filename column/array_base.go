@@ -83,6 +83,10 @@ func (c *ArrayBase) AppendAny(value any) error {
 	return nil
 }
 
+func (c *ArrayBase) timeRank() int {
+	return timeRank(c.dataColumn)
+}
+
 // Remove inserted value from index
 //
 // its equal to data = data[:n]

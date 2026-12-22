@@ -455,10 +455,31 @@ func TestJSONValueAndPathBelowIt(t *testing.T) {
 	want := map[string]any{"a": map[string]any{"b": "x"}}
 	assert.Equal(t, want, j.Row(0))
 	assert.JSONEq(t, `{"a":{"b":"x"}}`, string(j.ToJSON(0, false, nil)))
-	// The same with the value read last.
-	j = sharedJSONRow(t, "JSON", map[string]any{"a.b": "x"}, map[string]string{"a": x})
-	assert.Equal(t, want, j.Row(0))
-	assert.JSONEq(t, `{"a":{"b":"x"}}`, string(j.ToJSON(0, false, nil)))
+
+	// Both are kept, whichever is read first, and can be appended again.
+	want = map[string]any{"k": map[string]any{"a": "x", "a.b": "x", "a.b.c": "x", "a.d.e": "x"}}
+	paths := []string{"k.a", "k.a.b", "k.a.b.c", "k.a.d.e"}
+	for i := range 1 << len(paths) {
+		dynamic, sharedData := map[string]any{}, map[string]string{}
+		for bit, path := range paths {
+			if i&(1<<bit) != 0 {
+				dynamic[path] = "x"
+			} else {
+				sharedData[path] = x
+			}
+		}
+		j = sharedJSONRow(t, "JSON", dynamic, sharedData)
+		assert.Equal(t, want, j.Row(0), "%b", i)
+		text := j.ToJSON(0, false, nil)
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(text, &got))
+		assert.Equal(t, want, got, "%b", i)
+		assert.Len(t, text, len(`{"k":{"a":"x","a.b":"x","a.b.c":"x","a.d.e":"x"}}`))
+		again, out := NewJSON(), NewJSON()
+		require.NoError(t, again.AppendAny(j.Row(0)))
+		roundTripDynamicJSON(t, again, out)
+		assert.Equal(t, want, out.Row(0))
+	}
 }
 
 func TestJSONScanDecodeError(t *testing.T) {

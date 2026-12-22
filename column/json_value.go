@@ -80,30 +80,32 @@ func setNestedValue(m map[string]any, path string, val any) {
 	setNestedKeys(m, splitJSONPath(path), val)
 }
 
+// setNestedKeys sets val at the path parts. A JSON can hold both a value at a
+// path and paths below it, which a nested map cannot: the value then keeps its
+// key, and the paths below it are dotted keys next to it, as in
+// {"a": 1, "a.b": 2}. Appending that map gives the same paths again.
 func setNestedKeys(m map[string]any, parts []string, val any) {
 	current := m
-	for i := 0; i < len(parts)-1; i++ {
-		key := parts[i]
-		if next, ok := current[key]; ok {
-			if nextMap, ok := next.(map[string]any); ok {
-				current = nextMap
-			} else {
-				// overwrite non-map with a new map
-				nextMap = make(map[string]any)
-				current[key] = nextMap
-				current = nextMap
-			}
-		} else {
-			nextMap := make(map[string]any)
-			current[key] = nextMap
-			current = nextMap
+	for i, key := range parts[:len(parts)-1] {
+		next := current[key]
+		nextMap, ok := next.(map[string]any)
+		if !ok && next != nil && !isNilPointer(next) {
+			current[strings.Join(parts[i:], ".")] = val
+			return
 		}
+		if !ok {
+			nextMap = make(map[string]any)
+			current[key] = nextMap
+		}
+		current = nextMap
 	}
 	last := parts[len(parts)-1]
-	if _, ok := current[last].(map[string]any); ok {
+	if below, ok := current[last].(map[string]any); ok {
+		if val == nil || isNilPointer(val) {
+			return // a NULL holds no value to keep
+		}
 		if _, ok := val.(map[string]any); !ok {
-			// The paths below this one are set: they win, as in ToJSON.
-			return
+			flattenMap(below, last, current)
 		}
 	}
 	current[last] = val

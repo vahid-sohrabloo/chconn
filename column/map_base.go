@@ -40,6 +40,10 @@ func NewMapBase(
 	return a
 }
 
+func (c *MapBase) timeRank() int {
+	return timeRank(c.valueColumn)
+}
+
 func (c *MapBase) base() *MapBase {
 	return c
 }

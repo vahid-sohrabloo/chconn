@@ -306,3 +306,24 @@ func TestJSONTypedInDynamicInsert(t *testing.T) {
 	}, selectStrings(t, conn, o,
 		"SELECT assumeNotNull(concat(dynamicType(d), ' ', toJSONString(d), ' ', toString(n))) FROM test_json_typed_dynamic ORDER BY n"))
 }
+
+// The server lists Date before DateTime64 in a Variant: a time keeps its time
+// of day all the same.
+func TestVariantTimeInsert(t *testing.T) {
+	t.Parallel()
+	conn, _ := jsonTestConn(t)
+	ctx := context.Background()
+	o := &chconn.QueryOptions{Settings: chconn.Settings{
+		{Name: "allow_experimental_variant_type", Value: "1"}, {Name: "allow_suspicious_variant_types", Value: "1"},
+	}}
+	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS test_variant_time"))
+	require.NoError(t, conn.ExecWithOption(ctx,
+		"CREATE TABLE test_variant_time (v Variant(DateTime64(3, 'UTC'), Date, String)) Engine=Memory", o))
+	stmt, err := conn.InsertStreamWithOption(ctx, "INSERT INTO test_variant_time (v) VALUES", o)
+	require.NoError(t, err)
+	defer stmt.Close()
+	require.NoError(t, stmt.Append(time.Date(2020, 1, 2, 5, 6, 7, 123e6, time.UTC)))
+	require.NoError(t, stmt.Flush(ctx))
+	assert.Equal(t, []string{"DateTime64(3, 'UTC') 2020-01-02 05:06:07.123"}, selectStrings(t, conn, o,
+		"SELECT concat(toString(variantType(v)), ' ', assumeNotNull(toString(v))) FROM test_variant_time"))
+}

@@ -1020,7 +1020,7 @@ func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) ([]byte,
 }
 
 // jsonNode is an object being written from its dot-separated paths, or a
-// value in it when write is set. With both, as for a and a.b, it is the object.
+// value in it when write is set. With both, as for a and a.b, see setNestedKeys.
 type jsonNode struct {
 	write    func(b []byte) []byte
 	children map[string]*jsonNode
@@ -1048,13 +1048,38 @@ func (n *jsonNode) append(ignoreDoubleQuotes bool, b []byte) []byte {
 		return n.write(b)
 	}
 	b = append(b, '{')
-	for i, key := range n.keys {
-		if i > 0 {
+	start := len(b)
+	field := func(key string) {
+		if len(b) > start {
 			b = append(b, ',')
 		}
 		b = helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(key))
 		b = append(b, ':')
-		b = n.children[key].append(ignoreDoubleQuotes, b)
+	}
+	// below writes the paths under a value as dotted keys next to it.
+	var below func(n *jsonNode, path string)
+	below = func(n *jsonNode, path string) {
+		for _, key := range n.keys {
+			child, path := n.children[key], path+"."+key
+			if child.write != nil {
+				field(path)
+				b = child.write(b)
+			}
+			below(child, path)
+		}
+	}
+	for _, key := range n.keys {
+		child := n.children[key]
+		if child.write != nil && len(child.keys) > 0 {
+			if v := child.write(nil); string(v) != "null" {
+				field(key)
+				b = append(b, v...)
+				below(child, key)
+				continue
+			}
+		}
+		field(key)
+		b = child.append(ignoreDoubleQuotes, b)
 	}
 	return append(b, '}')
 }

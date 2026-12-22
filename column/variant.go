@@ -219,6 +219,33 @@ type exactAppender interface {
 	appendsExactly(value any) bool
 }
 
+// memberFor returns the first member that takes a value, or nil. Of the dates
+// and times that do, it is the one that keeps the most of a time.Time: the
+// server lists them by name, a Date first.
+func (c *Variant) memberFor(takes func(ColumnCore) bool) ColumnCore {
+	var best ColumnCore
+	for _, col := range c.columns {
+		if (best == nil || timeRank(best) > 0 && timeRank(col) > timeRank(best)) && takes(col) {
+			best = col
+		}
+	}
+	return best
+}
+
+// timeRanker is a column of dates or times, or of arrays or maps of them.
+type timeRanker interface {
+	timeRank() int
+}
+
+// timeRank orders columns by how much of a time.Time they keep; 0 is not a
+// column of times.
+func timeRank(col ColumnCore) int {
+	if r, ok := col.(timeRanker); ok {
+		return r.timeRank()
+	}
+	return 0
+}
+
 func (c *Variant) AppendAny(value any) error {
 	if value == nil {
 		c.AppendNil()
@@ -226,13 +253,12 @@ func (c *Variant) AppendAny(value any) error {
 	}
 	// A member of the value's own Go type comes first: Date and Decimal members
 	// also accept an int64, which belongs in an Int64 member.
-	for _, col := range c.columns {
-		if e, ok := col.(exactAppender); ok && e.appendsExactly(value) {
-			return col.AppendAny(value)
-		}
+	exactly := func(col ColumnCore) bool {
+		e, ok := col.(exactAppender)
+		return ok && e.appendsExactly(value)
 	}
-	for _, col := range c.columns {
-		if col.canAppend(value) {
+	for _, takes := range []func(ColumnCore) bool{exactly, func(col ColumnCore) bool { return col.canAppend(value) }} {
+		if col := c.memberFor(takes); col != nil {
 			return col.AppendAny(value)
 		}
 	}

@@ -174,6 +174,19 @@ func (c *Date[T]) canAppend(value any) bool {
 	return false
 }
 
+func (c *Date[T]) timeRank() int {
+	var zero T
+	switch any(zero).(type) {
+	case types.DateTime64:
+		return 4 + c.precision
+	case types.DateTime:
+		return 3
+	case types.Date32:
+		return 2
+	}
+	return 1
+}
+
 func (c *Date[T]) appendsExactly(value any) bool {
 	_, ok := value.(T)
 	return ok
