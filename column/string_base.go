@@ -568,7 +568,7 @@ func (c *StringBase[T]) gather(idx []int) {
 		}
 	}
 	vals := slices.Grow(c.gatherVals[:0], size)
-	pos := helper.ResetSlice(c.gatherPos, len(idx), false)
+	pos := slices.Grow(c.gatherPos[:0], len(idx))[:len(idx)]
 	for i, j := range idx {
 		var v []byte
 		if j >= 0 {
@@ -602,7 +602,7 @@ func (c *StringBase[T]) readSizeStream(num int) error {
 	if c.sizes, err = c.readGrowing(c.sizes[:0], num*8); err != nil {
 		return fmt.Errorf("error read string sizes: %w", err)
 	}
-	c.pos = helper.ResetSlice(c.pos, num, false)
+	c.pos = slices.Grow(c.pos[:0], num)[:num]
 	var start uint64
 	for i := range c.pos {
 		end := binary.LittleEndian.Uint64(c.sizes[i*8:])
@@ -792,7 +792,7 @@ func (c *StringBase[T]) ReadFromBytes(num int, data []byte) (int, error) {
 	c.Reset()
 	// Preallocate pos to num: avoids the log2(n) append growth + memmove on a
 	// fresh column, and reuses existing capacity when the column is reused.
-	c.pos = helper.ResetSlice(c.pos, num, false)
+	c.pos = slices.Grow(c.pos[:0], num)[:num]
 	off := 0
 	for i := range num {
 		l, n := binary.Uvarint(data[off:])

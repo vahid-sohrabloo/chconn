@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -319,5 +320,35 @@ func BenchmarkStringWriteSizeStream(b *testing.B) {
 		if _, err := c.WriteTo(w); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// The buffers of a String column are reused from block to block.
+func TestStringReadAllocs(t *testing.T) {
+	const rows = 1000
+	for _, revision := range []uint64{0, helper.DbmsMinRevisionWithStringSizeStream} {
+		src := NewString()
+		for i := range rows {
+			src.Append(strconv.Itoa(i))
+		}
+		var data bytes.Buffer
+		_, err := src.WriteTo(&readerwriter.RevisionWriter{Writer: &data, Revision: revision})
+		require.NoError(t, err)
+
+		in := bytes.NewReader(nil)
+		r := readerwriter.NewReader(in)
+		r.SetRevision(revision)
+		col := NewString()
+		require.NoError(t, col.SetColumnHeader(ColumnHeader{ChType: []byte("String")}))
+		require.NoError(t, col.ReadHeader(r, shared.EmptyServerInfo()))
+		read := func() {
+			in.Reset(data.Bytes())
+			if err := col.ReadRaw(rows); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read()
+		assert.Zero(t, testing.AllocsPerRun(20, read), "revision %d", revision)
+		assert.Equal(t, "999", col.Row(rows-1))
 	}
 }
