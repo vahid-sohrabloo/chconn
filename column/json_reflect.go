@@ -96,12 +96,13 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 		dest = dest.Elem()
 	}
 	info := getStructFieldInfo(dest.Type())
+	n := c.sharedPathCount(row)
 	for path, data := range c.sharedPaths(row) {
 		idx, ok := info.fields[path]
 		if !ok {
 			continue
 		}
-		if err := scanShared(dest.FieldByIndex(idx), data); err != nil {
+		if err := scanShared(dest.FieldByIndex(idx), data, newJSONKeys(n)); err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
 	}
@@ -127,8 +128,24 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value) error {
 	if err != nil {
 		return err
 	}
+	key, elem := dest.Type().Key(), dest.Type().Elem()
+	if !reflect.TypeFor[string]().AssignableTo(key) {
+		return ErrScanType{destType: "*" + dest.Type().String(), columnType: "*map[string]any"}
+	}
+	vals := make(map[string]reflect.Value, len(obj))
 	for k, v := range obj {
-		dest.SetMapIndex(reflect.ValueOf(k), reflect.ValueOf(v))
+		val := reflect.Zero(elem)
+		if v != nil {
+			val = reflect.ValueOf(v)
+			if !val.Type().AssignableTo(elem) {
+				return fmt.Errorf("json: scan path %q: %w", k,
+					ErrScanType{destType: "*" + elem.String(), columnType: "*" + val.Type().String()})
+			}
+		}
+		vals[k] = val
+	}
+	for k, val := range vals {
+		dest.SetMapIndex(reflect.ValueOf(k), val)
 	}
 	return nil
 }
@@ -150,61 +167,62 @@ func (c *JSON) findColumnForPath(row int, path string) (ColumnCore, int, bool) {
 }
 
 // scanShared sets dest to an encoded shared value.
-func scanShared(dest reflect.Value, data []byte) error {
-	val, err := decodeSharedValue(data)
+func scanShared(dest reflect.Value, data []byte, keys *jsonKeys) error {
+	r := newSharedReader(data, keys)
+	r.ticks = true
+	v, err := r.decode()
 	if err != nil {
 		return err
 	}
-	r := newSharedReader(data, nil)
-	t, err := r.readType(1)
-	if err != nil {
-		return err
+	return assignShared(dest, v)
+}
+
+// plainShared returns v without the sharedDateTime64 values in it.
+func plainShared(v any) any {
+	switch v := v.(type) {
+	case sharedDateTime64:
+		return v.time
+	case []any:
+		for i := range v {
+			v[i] = plainShared(v[i])
+		}
+	case map[string]any:
+		for k := range v {
+			v[k] = plainShared(v[k])
+		}
+	case map[any]any:
+		out := make(map[any]any, len(v))
+		for k, val := range v {
+			out[plainShared(k)] = plainShared(val)
+		}
+		return out
 	}
-	return assignShared(dest, val, t.dateTime64Precision())
+	return v
 }
 
 // assignShared sets dest to v, a decoded shared value: a scalar, an []any, a
 // map[any]any or, for a JSON object, a map[string]any. NULL sets the zero value.
-// precision is that of a DateTime64.
 //
 //nolint:gocyclo
-func assignShared(dest reflect.Value, v any, precision int) error {
+func assignShared(dest reflect.Value, v any) error {
 	if scanner, ok := reflect.TypeAssert[sql.Scanner](dest.Addr()); ok {
-		return scanner.Scan(v)
+		return scanner.Scan(plainShared(v))
 	}
 	if v == nil {
 		dest.SetZero()
 		return nil
 	}
-	// The column types of dates, which a path of its own scans into.
-	if tm, ok := v.(time.Time); ok {
-		switch d := dest.Addr().Interface().(type) {
-		case *types.Date:
-			*d = types.TimeToDate(tm)
-			return nil
-		case *types.Date32:
-			*d = types.TimeToDate32(tm)
-			return nil
-		case *types.DateTime:
-			*d = types.TimeToDateTime(tm)
-			return nil
-		case *types.DateTime64:
-			*d = types.TimeToDateTime64(tm, precision)
-			return nil
-		}
-	}
 	src := reflect.ValueOf(v)
 	switch {
-	case src.Type().AssignableTo(dest.Type()):
-		dest.Set(src)
-		return nil
 	case dest.Kind() == reflect.Pointer:
 		dest.Set(reflect.New(dest.Type().Elem()))
-		return assignShared(dest.Elem(), v, precision)
+		return assignShared(dest.Elem(), v)
+	case dest.Kind() == reflect.Interface:
+		src = reflect.ValueOf(plainShared(v))
 	case dest.Kind() == reflect.Slice && src.Kind() == reflect.Slice:
 		out := reflect.MakeSlice(dest.Type(), src.Len(), src.Len())
 		for i := range src.Len() {
-			if err := assignShared(out.Index(i), src.Index(i).Interface(), precision); err != nil {
+			if err := assignShared(out.Index(i), src.Index(i).Interface()); err != nil {
 				return err
 			}
 		}
@@ -217,10 +235,10 @@ func assignShared(dest reflect.Value, v any, precision int) error {
 		out := reflect.MakeMapWithSize(dest.Type(), src.Len())
 		for it := src.MapRange(); it.Next(); {
 			key, val := reflect.New(dest.Type().Key()).Elem(), reflect.New(dest.Type().Elem()).Elem()
-			if err := assignShared(key, it.Key().Interface(), precision); err != nil {
+			if err := assignShared(key, it.Key().Interface()); err != nil {
 				return err
 			}
-			if err := assignShared(val, it.Value().Interface(), precision); err != nil {
+			if err := assignShared(val, it.Value().Interface()); err != nil {
 				return err
 			}
 			out.SetMapIndex(key, val)
@@ -228,5 +246,59 @@ func assignShared(dest reflect.Value, v any, precision int) error {
 		dest.Set(out)
 		return nil
 	}
+	switch v := v.(type) {
+	case map[string]any:
+		if dest.Kind() == reflect.Struct {
+			return assignSharedObject(dest, v)
+		}
+	case sharedDateTime64:
+		if d, ok := reflect.TypeAssert[*types.DateTime64](dest.Addr()); ok {
+			*d = v.ticks
+			return nil
+		}
+		return assignShared(dest, v.time)
+	case time.Time:
+		// The column types of dates, which a path of its own scans into.
+		switch d := dest.Addr().Interface().(type) {
+		case *types.Date:
+			*d = types.TimeToDate(v)
+			return nil
+		case *types.Date32:
+			*d = types.TimeToDate32(v)
+			return nil
+		case *types.DateTime:
+			*d = types.TimeToDateTime(v)
+			return nil
+		}
+	}
+	if src.Type().AssignableTo(dest.Type()) {
+		dest.Set(src)
+		return nil
+	}
 	return ErrScanType{destType: "*" + dest.Type().String(), columnType: "*" + src.Type().String()}
+}
+
+// assignSharedObject sets the fields of the struct dest that obj has.
+func assignSharedObject(dest reflect.Value, obj map[string]any) error {
+	for path, idx := range getStructFieldInfo(dest.Type()).fields {
+		var v any = obj
+		found := true
+		for key := range strings.SplitSeq(path, ".") {
+			m, ok := v.(map[string]any)
+			if ok {
+				v, ok = m[key]
+			}
+			if !ok {
+				found = false
+				break
+			}
+		}
+		if !found {
+			continue
+		}
+		if err := assignShared(dest.FieldByIndex(idx), v); err != nil {
+			return fmt.Errorf("field %q: %w", path, err)
+		}
+	}
+	return nil
 }

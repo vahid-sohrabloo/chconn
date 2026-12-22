@@ -93,9 +93,11 @@ func (c *JSON) SetColumnHeader(ch ColumnHeader) error {
 		return fmt.Errorf("json: parse typed definitions: %w", err)
 	}
 	if len(c.typedPaths) == 0 {
-		if c.deferred, err = c.typedPathColumns(typed); err != nil {
+		deferred, err := c.typedPathColumns(typed)
+		if err != nil {
 			return fmt.Errorf("json: parse typed definitions: %w", err)
 		}
+		c.deferred = deferred
 		if c.isStringSerialization() || c.rows == 0 {
 			c.takeTypedPaths()
 		}
@@ -446,6 +448,9 @@ func (c *JSON) AppendAny(v any) error {
 		}
 		// Fall back to string serialization for string/[]byte values
 		if c.serializationVersion == jsonUnsetSerializationVersion || c.rows == 0 {
+			if c.isObjectSerialization() {
+				c.jsonStrings.Reset()
+			}
 			c.serializationVersion = jsonStringSerializationVersion
 		}
 		if c.serializationVersion == jsonStringSerializationVersion {
@@ -586,6 +591,14 @@ func (c *JSON) ensureObjectMode() error {
 	}
 	c.serializationVersion = jsonObjectV1SerializationVersion
 	c.rows = 0
+	// What an object block read before the strings left.
+	for _, col := range c.typedColumns {
+		col.Reset()
+	}
+	clear(c.dynamicPathIndex)
+	c.dynamicPaths = c.dynamicPaths[:0]
+	c.dynamicColumns = c.dynamicColumns[:0]
+	c.sharedData = nil
 	return nil
 }
 
@@ -619,15 +632,25 @@ func (c *JSON) rowObject(row int) (map[string]any, error) {
 		setNestedValue(obj, path, val)
 	}
 	var firstErr error
-	keys := newJSONKeys()
+	n := c.sharedPathCount(row)
+	keys := newJSONKeys(1)
 	for path, data := range c.sharedPaths(row) {
-		val, err := decodeSharedKeys(data, keys)
+		val, err := decodeSharedKeys(data, newJSONKeys(n))
 		if err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("json: path %q: %w", path, err)
 		}
 		setNestedKeys(obj, keys.split(path), val)
 	}
 	return obj, firstErr
+}
+
+// sharedPathCount returns how many paths of the row are in the shared data.
+func (c *JSON) sharedPathCount(row int) int {
+	n := 0
+	for range c.sharedPaths(row) {
+		n++
+	}
+	return n
 }
 
 // sharedPaths yields the paths of the row in the shared data and their values,
@@ -950,7 +973,8 @@ func (c *JSON) endBatchDelete() {
 
 func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 	var root jsonNode
-	keys := newJSONKeys()
+	n := c.sharedPathCount(row)
+	keys := newJSONKeys(1)
 	for i, path := range c.typedPaths {
 		root.add(splitJSONPath(path), func(b []byte) []byte { return c.typedColumns[i].ToJSON(row, ignoreDoubleQuotes, b) })
 	}
@@ -960,7 +984,7 @@ func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 		}
 	}
 	for path, data := range c.sharedPaths(row) {
-		root.add(keys.split(path), func(b []byte) []byte { return appendSharedKeys(data, keys, ignoreDoubleQuotes, b) })
+		root.add(keys.split(path), func(b []byte) []byte { return appendSharedKeys(data, newJSONKeys(n), ignoreDoubleQuotes, b) })
 	}
 	return root.append(ignoreDoubleQuotes, b)
 }

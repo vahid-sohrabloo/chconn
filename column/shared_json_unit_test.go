@@ -3,13 +3,16 @@ package column
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,6 +20,7 @@ import (
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // {"t": 5 (typed UInt8), "o": {"s": "x"}, "n": null} as JSON(t UInt8, SKIP k, SKIP REGEXP 'r').
@@ -108,7 +112,7 @@ func TestSharedJSONTypedPathsLimit(t *testing.T) {
 }
 
 func TestJSONKeysBound(t *testing.T) {
-	keys := newJSONKeys()
+	keys := newJSONKeys(1)
 	total := 0
 	for i := range 1000 {
 		total += len(keys.split(strings.Repeat(".", 500) + strconv.Itoa(i)))
@@ -232,4 +236,120 @@ func TestJSONTypedPathsParse(t *testing.T) {
 	assert.Equal(t, "Enum8('x)\\'' = 1, 'b\\\\' = 2, 'c, d' = 3)", string(typed[0].ChType))
 	assert.Equal(t, "SKIP", string(typed[1].Name))
 	assert.Equal(t, "Int64", string(typed[1].ChType))
+}
+
+func TestJSONModeSwitchForgetsOldRows(t *testing.T) {
+	str, obj := NewJSON(), NewJSON()
+	str.AppendMulti("{}", "{}")
+	obj.AppendMulti(map[string]any{"a": int64(1)}, map[string]any{"a": int64(2)})
+
+	// Strings, then objects, then no rows and a string.
+	j := NewJSON()
+	roundTripDynamicJSON(t, str, j)
+	roundTripDynamicJSON(t, obj, j)
+	j.Remove(0)
+	require.NoError(t, j.AppendAny("{}"))
+	assert.Equal(t, []any{"{}"}, j.Data())
+
+	// Objects, then strings, then no rows and an object.
+	j = NewJSON()
+	roundTripDynamicJSON(t, obj, j)
+	roundTripDynamicJSON(t, str, j)
+	j.Remove(0)
+	require.NoError(t, j.AppendAny(map[string]any{"b": int64(3)}))
+	out := NewJSON()
+	roundTripDynamicJSON(t, j, out)
+	assert.Equal(t, []any{map[string]any{"b": int64(3)}}, out.Data())
+}
+
+func TestJSONRefusedTypeKeepsDeferred(t *testing.T) {
+	j := NewJSON()
+	require.NoError(t, j.AppendAny(map[string]any{"a": int64(1)}))
+	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(a Int64)")}))
+	require.Error(t, j.ValidateInsert())
+	require.Error(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(b Array(JSON))")}))
+	require.Error(t, j.ValidateInsert())
+}
+
+// sharedArrayOfObjects is [{"s": "x", "m": <DateTime64(3)>, "n": <DateTime64(6)>, "i": {"k": 7}}].
+func sharedArrayOfObjects(milli, micro int64) []byte {
+	b := []byte{
+		byte(helper.BinaryTypeIndexArray), byte(helper.BinaryTypeIndexJSON), 0, 0, 0, 0, 0, 0, 1, 4,
+		1, 's', byte(helper.BinaryTypeIndexString), 1, 'x',
+		1, 'm', byte(helper.BinaryTypeIndexDateTime64UTC), 3,
+	}
+	b = binary.LittleEndian.AppendUint64(b, uint64(milli))
+	b = append(b, 1, 'n', byte(helper.BinaryTypeIndexDateTime64UTC), 6)
+	b = binary.LittleEndian.AppendUint64(b, uint64(micro))
+	return append(b, 3, 'i', '.', 'k', byte(helper.BinaryTypeIndexInt64), 7, 0, 0, 0, 0, 0, 0, 0)
+}
+
+func TestScanSharedObjects(t *testing.T) {
+	// 2290 is past what UnixNano holds.
+	far := time.Date(2290, 1, 1, 0, 0, 0, 123e6, time.UTC)
+	data := sharedArrayOfObjects(far.UnixMilli(), 1_700_000_000_123_456)
+	type item struct {
+		S string           `json:"s"`
+		M types.DateTime64 `json:"m"`
+		N types.DateTime64 `json:"n"`
+		I struct {
+			K int64 `json:"k"`
+		} `json:"i"`
+		Missing *string `json:"missing"`
+	}
+	var dest struct {
+		Items []item
+		Maps  []map[string]any
+		Any   any
+		Ticks []map[string]types.DateTime64
+	}
+	v := reflect.ValueOf(&dest).Elem()
+	require.NoError(t, scanShared(v.Field(0), data, newJSONKeys(1)))
+	require.Len(t, dest.Items, 1)
+	assert.Equal(t, "x", dest.Items[0].S)
+	assert.Equal(t, types.DateTime64(far.UnixMilli()), dest.Items[0].M)
+	assert.Equal(t, types.DateTime64(1_700_000_000_123_456), dest.Items[0].N)
+	assert.Equal(t, int64(7), dest.Items[0].I.K)
+
+	want, err := decodeSharedValue(data)
+	require.NoError(t, err)
+	require.NoError(t, scanShared(v.Field(1), data, newJSONKeys(1)))
+	assert.Equal(t, want.([]any)[0], any(dest.Maps[0]))
+	require.NoError(t, scanShared(v.Field(2), data, newJSONKeys(1)))
+	assert.Equal(t, want, dest.Any)
+	require.Error(t, scanShared(v.Field(3), data, newJSONKeys(1)))
+}
+
+func TestJSONScanIntoOtherMap(t *testing.T) {
+	src, j := NewJSON(), NewJSON()
+	src.Append(map[string]any{"a": int64(1), "b": "x"})
+	roundTripDynamicJSON(t, src, j)
+	m := map[string]string{"kept": "yes"}
+	require.Error(t, j.Scan(0, &m))
+	assert.Equal(t, map[string]string{"kept": "yes"}, m)
+	var ints map[int]any
+	require.Error(t, j.Scan(0, &ints))
+}
+
+// Row and ToJSON split the paths of a row at the same places.
+func TestJSONKeysSameForRowAndToJSON(t *testing.T) {
+	deep := strings.Repeat("k.", 998)
+	inner := []byte{byte(helper.BinaryTypeIndexJSON), 0, 0, 0, 0, 0, 0}
+	inner = binary.AppendUvarint(inner, 130)
+	for i := range 130 {
+		name := deep + strconv.Itoa(i)
+		inner = binary.AppendUvarint(inner, uint64(len(name)))
+		inner = append(inner, name...)
+		inner = append(inner, byte(helper.BinaryTypeIndexBool), 1)
+	}
+	src, j := NewJSON(), NewJSON()
+	src.Append(map[string]any{"a": true})
+	src.serializationVersion = jsonObjectV2SerializationVersion
+	data := NewMap(NewString(), NewString())
+	data.Append(map[string]string{strings.Repeat("o.", 998) + "p": string(inner), "q": string(inner)})
+	src.sharedData = data
+	roundTripDynamicJSON(t, src, j)
+	want, err := json.Marshal(j.Row(0))
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(j.ToJSON(0, false, nil)))
 }

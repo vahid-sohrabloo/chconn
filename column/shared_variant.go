@@ -152,6 +152,14 @@ type sharedReader struct {
 	depth int
 	// keys bounds the keys of the JSON objects of the row.
 	keys *jsonKeys
+	// ticks makes a DateTime64 a sharedDateTime64, for assignShared.
+	ticks bool
+}
+
+// sharedDateTime64 is a DateTime64 with the ticks it was sent as.
+type sharedDateTime64 struct {
+	time  time.Time
+	ticks types.DateTime64
 }
 
 func newSharedReader(data []byte, keys *jsonKeys) sharedReader {
@@ -248,11 +256,15 @@ func (r *sharedReader) errBudget() error {
 
 // decodeSharedValue decodes one value of a Dynamic's shared variant.
 func decodeSharedValue(data []byte) (any, error) {
-	return decodeSharedKeys(data, newJSONKeys())
+	return decodeSharedKeys(data, newJSONKeys(1))
 }
 
 func decodeSharedKeys(data []byte, keys *jsonKeys) (any, error) {
 	r := newSharedReader(data, keys)
+	return r.decode()
+}
+
+func (r *sharedReader) decode() (any, error) {
 	t, err := r.readType(1)
 	if err != nil {
 		return nil, err
@@ -594,7 +606,11 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return fixedValue(t, d), nil
+		v := fixedValue(t, d)
+		if r.ticks && (t.idx == helper.BinaryTypeIndexDateTime64UTC || t.idx == helper.BinaryTypeIndexDateTime64WithTimezone) {
+			return sharedDateTime64{time: v.(time.Time), ticks: types.DateTime64(binary.LittleEndian.Uint64(d))}, nil
+		}
+		return v, nil
 	}
 	switch t.idx {
 	case helper.BinaryTypeIndexNothing:
@@ -793,7 +809,7 @@ func (c *SharedVariant) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byt
 
 // appendSharedJSON appends a shared value as JSON: null when it cannot be decoded.
 func appendSharedJSON(data []byte, ignoreDoubleQuotes bool, b []byte) []byte {
-	return appendSharedKeys(data, newJSONKeys(), ignoreDoubleQuotes, b)
+	return appendSharedKeys(data, newJSONKeys(1), ignoreDoubleQuotes, b)
 }
 
 func appendSharedKeys(data []byte, keys *jsonKeys, ignoreDoubleQuotes bool, b []byte) []byte {
@@ -1009,18 +1025,4 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.AppendFormat(b, layout) }), nil
 	}
 	return append(b, "null"...), nil
-}
-
-// dateTime64Precision is the precision of the DateTime64 in t, or 0.
-func (t *sharedType) dateTime64Precision() int {
-	switch t.idx {
-	case helper.BinaryTypeIndexDateTime64UTC, helper.BinaryTypeIndexDateTime64WithTimezone:
-		return int(t.precision)
-	}
-	for i := range t.elems {
-		if p := t.elems[i].dateTime64Precision(); p > 0 {
-			return p
-		}
-	}
-	return 0
 }
