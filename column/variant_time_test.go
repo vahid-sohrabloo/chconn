@@ -57,6 +57,18 @@ func TestVariantTimeMember(t *testing.T) {
 	assert.Equal(t, 0, dates.NumRow())
 	assert.Equal(t, 1, times.NumRow())
 
+	v = NewVariant(milli, nano)
+	require.NoError(t, v.AppendAny(time.Date(2262, 4, 12, 0, 0, 0, 0, time.UTC))) // a few minutes past nanoseconds
+	assert.Equal(t, 1, milli.NumRow())
+	v.Reset()
+	byDate, byTime := NewMap(NewDate[types.Date](), NewString()), NewMap(NewDate[types.DateTime](), NewString())
+	v = NewVariant(byDate, byTime)
+	require.NoError(t, v.AppendAny(map[time.Time]string{tm: "x"}))
+	assert.Equal(t, 1, byTime.NumRow())
+	cyclic := map[string]any{}
+	cyclic["a"] = cyclic
+	require.Error(t, NewVariant(NewMapBase(NewString(), NewDynamic())).AppendAny(cyclic))
+
 	nullDates, nullTimes := NewDate[types.Date]().Nullable().Array(), NewDate[types.DateTime64]().SetPrecision(3).Nullable().Array()
 	v = NewVariant(nullDates, nullTimes)
 	require.NoError(t, v.AppendAny([]*time.Time{&tm, nil}))

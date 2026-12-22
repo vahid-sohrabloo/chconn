@@ -232,7 +232,7 @@ func (c *Variant) memberFor(value any, takes func(ColumnCore) bool) ColumnCore {
 	best := c.columns[first]
 	rank := func(col ColumnCore) int { return 0 }
 	if _, ok := best.(timeRanker); ok {
-		if times := timesIn(nil, reflect.ValueOf(value)); len(times) > 0 {
+		if times := timesIn(nil, reflect.ValueOf(value), 0); len(times) > 0 {
 			rank = func(col ColumnCore) int {
 				if r, ok := col.(timeRanker); ok {
 					return r.timeRank(times)
@@ -264,9 +264,16 @@ func timeRankOf(col ColumnCore, times []time.Time) int {
 	return 0
 }
 
+// maxTimesDepth is how deep timesIn looks: more than column types nest, and an
+// end for a value that contains itself.
+const maxTimesDepth = 8
+
 // timesIn appends the times in v: a time.Time, or slices, arrays, maps and
 // pointers of them.
-func timesIn(times []time.Time, v reflect.Value) []time.Time {
+func timesIn(times []time.Time, v reflect.Value, depth int) []time.Time {
+	if depth > maxTimesDepth {
+		return times
+	}
 	switch v.Kind() {
 	case reflect.Struct:
 		if t, ok := reflect.TypeAssert[time.Time](v); ok {
@@ -274,17 +281,18 @@ func timesIn(times []time.Time, v reflect.Value) []time.Time {
 		}
 	case reflect.Pointer, reflect.Interface:
 		if !v.IsNil() {
-			times = timesIn(times, v.Elem())
+			times = timesIn(times, v.Elem(), depth+1)
 		}
 	case reflect.Slice, reflect.Array:
 		if v.Type().Elem().Kind() != reflect.Uint8 {
 			for i := range v.Len() {
-				times = timesIn(times, v.Index(i))
+				times = timesIn(times, v.Index(i), depth+1)
 			}
 		}
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			times = timesIn(times, it.Value())
+			times = timesIn(times, it.Key(), depth+1)
+			times = timesIn(times, it.Value(), depth+1)
 		}
 	}
 	return times

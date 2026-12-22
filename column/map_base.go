@@ -42,7 +42,7 @@ func NewMapBase(
 }
 
 func (c *MapBase) timeRank(times []time.Time) int {
-	return timeRankOf(c.valueColumn, times)
+	return timeRankOf(c.keyColumn, times) + timeRankOf(c.valueColumn, times)
 }
 
 func (c *MapBase) base() *MapBase {
@@ -139,14 +139,14 @@ func (c *MapBase) AppendAny(value any) error {
 		if err != nil {
 			c.keyColumn.Remove(start)
 			c.valueColumn.Remove(start)
-			return fmt.Errorf("coult not append key %v to key column: %w", k, err)
+			return fmt.Errorf("could not append key of type %T to key column: %w", k, err)
 		}
 		val := mapVal.MapIndex(key).Interface()
 		err = c.valueColumn.AppendAny(val)
 		if err != nil {
 			c.keyColumn.Remove(start)
 			c.valueColumn.Remove(start)
-			return fmt.Errorf("coult not append value %v to value column: %w", val, err)
+			return fmt.Errorf("could not append value of type %T to value column: %w", val, err)
 		}
 	}
 

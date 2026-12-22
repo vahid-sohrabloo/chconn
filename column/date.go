@@ -177,12 +177,12 @@ func (c *Date[T]) canAppend(value any) bool {
 func (c *Date[T]) timeRank(times []time.Time) int {
 	const outOfRange = 100
 	var zero T
-	rank := outOfRange + 1
+	rank, cut := outOfRange+1, 48*time.Hour // of a day, in any time zone
 	switch any(zero).(type) {
 	case types.DateTime64:
-		rank = outOfRange + 4 + c.precision
+		rank, cut = outOfRange+4+c.precision, time.Second
 	case types.DateTime:
-		rank = outOfRange + 3
+		rank, cut = outOfRange+3, time.Second
 	case types.Date32:
 		rank = outOfRange + 2
 	}
@@ -193,7 +193,7 @@ func (c *Date[T]) timeRank(times []time.Time) int {
 		if v := zero.FromTime(t, c.precision); v != zero {
 			held = v.ToTime(time.UTC, c.precision)
 		}
-		if held.Sub(t).Abs() > 48*time.Hour {
+		if held.Sub(t).Abs() >= cut {
 			return rank - outOfRange
 		}
 	}

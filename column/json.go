@@ -541,7 +541,9 @@ func (c *JSON) appendPaths(jv *JSONValue) error {
 
 func (c *JSON) appendMap(m map[string]any) error {
 	flat := make(map[string]any, len(m))
-	flattenMap(m, flat)
+	if err := flattenMap(m, flat); err != nil {
+		return err
+	}
 	jv := &JSONValue{valuesByPath: flat}
 	return c.appendJSONValue(jv)
 }

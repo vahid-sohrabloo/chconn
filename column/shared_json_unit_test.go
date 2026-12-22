@@ -670,8 +670,14 @@ func TestJSONRowOrder(t *testing.T) {
 		}
 	}
 	flat := map[string]any{}
-	flattenMap(map[string]any{"": map[string]any{"b": 1}, "b": 2}, flat)
+	require.NoError(t, flattenMap(map[string]any{"": map[string]any{"b": 1}, "b": 2}, flat))
 	assert.Equal(t, map[string]any{".b": 1, "b": 2}, flat)
+	j := NewJSON()
+	require.ErrorContains(t, j.AppendAny(map[string]any{"a": map[string]any{"b": 1}, "a.b": 2}), "twice")
+	cyclic := map[string]any{}
+	cyclic["a"] = cyclic
+	require.ErrorContains(t, j.AppendAny(cyclic), "deep")
+	assert.Equal(t, 0, j.NumRow())
 }
 
 // noNaN returns v, a row, with nil for a NaN, as JSON has it.

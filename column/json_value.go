@@ -1,6 +1,7 @@
 package column
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -149,17 +150,30 @@ func buildJSONRow(leaves []jsonLeaf, sorted bool) (map[string]any, bool) {
 	return row, true
 }
 
-// flattenMap flattens a nested map[string]any into dot-separated paths.
-func flattenMap(m, out map[string]any) {
-	var below func(m map[string]any, prefix string)
-	below = func(m map[string]any, prefix string) {
-		for k, v := range m {
-			if nested, ok := v.(map[string]any); ok {
-				below(nested, prefix+k+".")
-			} else {
-				out[prefix+k] = v
-			}
+// flattenMap flattens a nested map[string]any into dot-separated paths. Two keys
+// that name the same path, as in {"a": {"b": 1}, "a.b": 2}, are an error.
+func flattenMap(m, out map[string]any) error {
+	var below func(m map[string]any, prefix string, depth int) error
+	below = func(m map[string]any, prefix string, depth int) error {
+		if depth > maxJSONPathDepth {
+			//nolint:err113
+			return fmt.Errorf("json: objects nested more than %d deep", maxJSONPathDepth)
 		}
+		for k, v := range m {
+			path := prefix + k
+			if nested, ok := v.(map[string]any); ok {
+				if err := below(nested, path+".", depth+1); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, ok := out[path]; ok {
+				//nolint:err113
+				return fmt.Errorf("json: path %q is given twice", path)
+			}
+			out[path] = v
+		}
+		return nil
 	}
-	below(m, "")
+	return below(m, "", 1)
 }
