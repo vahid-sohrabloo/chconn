@@ -40,8 +40,5 @@ const (
 	// then all the bytes, where before each value had its length in front.
 	DbmsMinRevisionWithStringSizeStream = 54492
 
-	// ClientTCPVersion stays below 54482: from there on the server sends
-	// columns in the Replicated serialization, and from 54483 Nullable columns
-	// in the Sparse one. The columns read neither.
-	ClientTCPVersion = DbmsMinRevisionWithCompressedLogsProfileEvents
+	ClientTCPVersion = DbmsMinRevisionWithStringSizeStream
 )
