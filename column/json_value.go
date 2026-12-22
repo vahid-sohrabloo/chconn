@@ -99,7 +99,14 @@ func setNestedKeys(m map[string]any, parts []string, val any) {
 			current = nextMap
 		}
 	}
-	current[parts[len(parts)-1]] = val
+	last := parts[len(parts)-1]
+	if _, ok := current[last].(map[string]any); ok {
+		if _, ok := val.(map[string]any); !ok {
+			// The paths below this one are set: they win, as in ToJSON.
+			return
+		}
+	}
+	current[last] = val
 }
 
 // flattenMap flattens a nested map[string]any into dot-separated paths.

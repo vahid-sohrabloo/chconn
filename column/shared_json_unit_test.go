@@ -2,6 +2,7 @@ package column
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -232,10 +233,10 @@ func TestJSONTypedPathsParse(t *testing.T) {
 	require.NotNil(t, n)
 	assert.Equal(t, uint64(8), *n)
 	require.Len(t, typed, 2)
-	assert.Equal(t, "a", string(typed[0].Name))
-	assert.Equal(t, "Enum8('x)\\'' = 1, 'b\\\\' = 2, 'c, d' = 3)", string(typed[0].ChType))
-	assert.Equal(t, "SKIP", string(typed[1].Name))
-	assert.Equal(t, "Int64", string(typed[1].ChType))
+	assert.Equal(t, "a", string(typed[1].Name))
+	assert.Equal(t, "Enum8('x)\\'' = 1, 'b\\\\' = 2, 'c, d' = 3)", string(typed[1].ChType))
+	assert.Equal(t, "SKIP", string(typed[0].Name))
+	assert.Equal(t, "Int64", string(typed[0].ChType))
 }
 
 func TestJSONModeSwitchForgetsOldRows(t *testing.T) {
@@ -352,4 +353,138 @@ func TestJSONKeysSameForRowAndToJSON(t *testing.T) {
 	want, err := json.Marshal(j.Row(0))
 	require.NoError(t, err)
 	assert.JSONEq(t, string(want), string(j.ToJSON(0, false, nil)))
+}
+
+// The output of a nested object counts once against the limit of the whole.
+func TestSharedJSONNestedOutputLimit(t *testing.T) {
+	// Array(Enum8('LL...' = 1)) of 10,000 values: 10 MB of JSON.
+	label := strings.Repeat("L", 1000)
+	value := []byte{byte(helper.BinaryTypeIndexArray), byte(helper.BinaryTypeIndexEnum8), 1}
+	value = binary.AppendUvarint(value, uint64(len(label)))
+	value = append(value, label...)
+	value = append(value, 1)
+	value = binary.AppendUvarint(value, 10_000)
+	value = append(value, bytes.Repeat([]byte{1}, 10_000)...)
+	for range 8 {
+		object := []byte{byte(helper.BinaryTypeIndexJSON), 0, 0, 0, 0, 0, 0, 2, 1, 'a'}
+		object = append(object, value...)
+		object = append(object, 1, 'z', byte(helper.BinaryTypeIndexBool), 1)
+		value = object
+	}
+	out := string(appendSharedJSON(value, false, nil))
+	assert.Greater(t, len(out), 10_000_000)
+	assert.True(t, strings.HasSuffix(out, `],"z":true}`+strings.Repeat(`,"z":true}`, 7)))
+}
+
+func TestJSONFailedReadHasNoRows(t *testing.T) {
+	src, j := NewJSON(), NewJSON()
+	src.Append(map[string]any{"a": int64(1)})
+	roundTripDynamicJSON(t, src, j)
+	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(a Int64)")}))
+	require.Error(t, j.ReadHeader(readerwriter.NewReader(strings.NewReader("")), &shared.ServerInfo{}))
+	assert.Zero(t, j.NumRow())
+	assert.Empty(t, j.Data())
+}
+
+// Typed paths are read and written in the order of their names, as the server
+// has them, however the type lists them.
+func TestJSONTypedPathsOrder(t *testing.T) {
+	header := func(j *JSON, typ string) *JSON {
+		require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte(typ)}))
+		return j
+	}
+	src := header(NewJSON(), "JSON(b UInt8, a UInt8)")
+	require.NoError(t, src.AppendAny(map[string]any{"a": uint8(1), "b": uint8(2)}))
+	header(src, "JSON(a UInt8, b UInt8)")
+	require.NoError(t, src.ValidateInsert())
+	var b bytes.Buffer
+	_, err := src.WriteTo(&b)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{1, 2}, b.Bytes()[:2])
+	dst := header(NewJSON(), "JSON(b UInt8, a UInt8)")
+	roundTripDynamicJSON(t, src, dst)
+	assert.Equal(t, map[string]any{"a": uint8(1), "b": uint8(2)}, dst.Row(0))
+	assert.Equal(t, uint8(1), dst.typedColumns[0].RowAny(0))
+}
+
+func TestJSONInVariantAndDynamic(t *testing.T) {
+	row := map[string]any{"x": uint8(7)}
+	for _, outer := range []ColumnCore{NewDynamic(NewJSON()), NewVariant(NewJSON(), NewString())} {
+		require.NoError(t, outer.AppendAny(row))
+		require.NoError(t, outer.AppendAny(nil))
+		require.NoError(t, outer.AppendAny(row))
+		assert.Equal(t, 3, outer.NumRow())
+		require.NoError(t, outer.ValidateInsert())
+		require.Error(t, outer.AppendAny(map[string]any{"x": struct{}{}}))
+		assert.Equal(t, 3, outer.NumRow())
+		require.NoError(t, outer.ValidateInsert())
+	}
+	j := NewJSON()
+	d := NewDynamic(j)
+	require.NoError(t, d.AppendAny(row))
+	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(x UInt8)")}))
+	require.Error(t, d.ValidateInsert())
+}
+
+func TestJSONRowBeforeInsert(t *testing.T) {
+	j := NewJSON()
+	j.AppendMulti(map[string]any{"a": int64(1)}, map[string]any{"a": "x", "b": 2}, map[string]any{"a": int64(3)})
+	assert.Equal(t, []any{
+		map[string]any{"a": int64(1)}, map[string]any{"a": "x", "b": int64(2)}, map[string]any{"a": int64(3)},
+	}, j.Data())
+	require.Error(t, j.AppendAny((*JSONValue)(nil)))
+	assert.Equal(t, 3, j.NumRow())
+}
+
+func sharedJSONRow(t *testing.T, typ string, row map[string]any, sharedData map[string]string) *JSON {
+	t.Helper()
+	src, j := NewJSON(), NewJSON()
+	require.NoError(t, src.SetColumnHeader(ColumnHeader{ChType: []byte(typ)}))
+	require.NoError(t, src.AppendAny(row))
+	data := NewMap(NewString(), NewString())
+	data.Append(sharedData)
+	src.sharedData = data
+	roundTripDynamicJSON(t, src, j)
+	return j
+}
+
+func TestJSONValueAndPathBelowIt(t *testing.T) {
+	x := string([]byte{byte(helper.BinaryTypeIndexString), 1, 'x'})
+	j := sharedJSONRow(t, "JSON(a Nullable(String))", map[string]any{}, map[string]string{"a.b": x})
+	want := map[string]any{"a": map[string]any{"b": "x"}}
+	assert.Equal(t, want, j.Row(0))
+	assert.JSONEq(t, `{"a":{"b":"x"}}`, string(j.ToJSON(0, false, nil)))
+	// The same with the value read last.
+	j = sharedJSONRow(t, "JSON", map[string]any{"a.b": "x"}, map[string]string{"a": x})
+	assert.Equal(t, want, j.Row(0))
+	assert.JSONEq(t, `{"a":{"b":"x"}}`, string(j.ToJSON(0, false, nil)))
+}
+
+func TestJSONScanDecodeError(t *testing.T) {
+	bad := string([]byte{byte(helper.BinaryTypeIndexString), 2, 'x'})
+	j := sharedJSONRow(t, "JSON", map[string]any{"ok": int64(1)}, map[string]string{"bad": bad})
+	var s string
+	var b []byte
+	var m map[string]any
+	for _, dest := range []any{&s, &b, &m} {
+		require.ErrorIs(t, j.Scan(0, dest), io.ErrUnexpectedEOF)
+	}
+	assert.JSONEq(t, `{"ok":"1","bad":null}`, s)
+}
+
+func TestJSONStructScannerFields(t *testing.T) {
+	type row struct {
+		S sql.NullString `json:"s"`
+		N sql.NullString `json:"n"`
+	}
+	src, j := NewJSON(), NewJSON()
+	require.NoError(t, src.AppendAny(row{S: sql.NullString{String: "x", Valid: true}}))
+	roundTripDynamicJSON(t, src, j)
+	assert.Equal(t, map[string]any{"s": "x"}, j.Row(0))
+	var r row
+	require.NoError(t, j.Scan(0, &r))
+	assert.Equal(t, row{S: sql.NullString{String: "x", Valid: true}}, r)
+	x := string([]byte{byte(helper.BinaryTypeIndexString), 1, 'y'})
+	require.NoError(t, sharedJSONRow(t, "JSON", map[string]any{}, map[string]string{"s": x}).Scan(0, &r))
+	assert.Equal(t, "y", r.S.String)
 }

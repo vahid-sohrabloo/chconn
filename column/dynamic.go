@@ -366,6 +366,20 @@ func (c *Dynamic) Row(row int) any {
 //
 // A shared variant value that cannot be decoded is nil; use Scan to get its error.
 func (c *Dynamic) RowAny(row int) any {
+	if c.withDynamicColumn && !c.readMode {
+		// Appended and not sent yet: the row is the nth of its type's column.
+		col := c.discriminatorsAppend[row]
+		if col == nil {
+			return nil
+		}
+		n := 0
+		for _, other := range c.discriminatorsAppend[:row] {
+			if other == col {
+				n++
+			}
+		}
+		return col.RowAny(n)
+	}
 	return c.variant.RowAny(row)
 }
 
@@ -407,7 +421,13 @@ func (c *Dynamic) SetColumnHeader(ch ColumnHeader) error {
 // Validate is validate the column for insert and select.
 // it uses internally
 func (c *Dynamic) ValidateInsert() error {
-	return c.appendErr
+	if c.appendErr != nil {
+		return c.appendErr
+	}
+	if !c.withDynamicColumn {
+		return c.variant.ValidateInsert()
+	}
+	return nil
 }
 
 func (c *Dynamic) chconnType() string {

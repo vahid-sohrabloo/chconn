@@ -809,25 +809,34 @@ func (c *SharedVariant) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byt
 
 // appendSharedJSON appends a shared value as JSON: null when it cannot be decoded.
 func appendSharedJSON(data []byte, ignoreDoubleQuotes bool, b []byte) []byte {
-	return appendSharedKeys(data, newJSONKeys(1), ignoreDoubleQuotes, b)
+	b, _ = appendSharedKeys(data, newJSONKeys(1), ignoreDoubleQuotes, b)
+	return b
 }
 
-func appendSharedKeys(data []byte, keys *jsonKeys, ignoreDoubleQuotes bool, b []byte) []byte {
+func appendSharedKeys(data []byte, keys *jsonKeys, ignoreDoubleQuotes bool, b []byte) ([]byte, error) {
 	if len(data) == 0 {
-		return append(b, "null"...)
+		return append(b, "null"...), nil
 	}
 	r := newSharedReader(data, keys)
 	outMax := sharedJSONCap(len(b), len(data))
 	r.outMax = outMax
 	t, err := r.readType(1)
 	if err != nil {
-		return append(b, "null"...)
+		return append(b, "null"...), err
 	}
 	out, err := r.appendJSON(&t, ignoreDoubleQuotes, b)
-	if err != nil || len(r.data) != 0 || len(out) > outMax {
-		return append(b, "null"...)
+	switch {
+	case err != nil:
+	case len(r.data) != 0:
+		//nolint:err113
+		err = fmt.Errorf("shared variant: %d bytes after the value", len(r.data))
+	case len(out) > outMax:
+		//nolint:err113
+		err = fmt.Errorf("shared variant: JSON of more than %d bytes", outMax)
+	default:
+		return out, nil
 	}
-	return out
+	return append(b, "null"...), err
 }
 
 func appendQuoted(b []byte, ignoreDoubleQuotes bool, appendValue func([]byte) []byte) []byte {
@@ -938,16 +947,19 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 		return r.appendJSON(&t.elems[0], ignoreDoubleQuotes, b)
 	case helper.BinaryTypeIndexJSON:
 		var root jsonNode
+		held := 0
 		err := r.eachJSONPath(t, func(path string, t *sharedType) error {
 			v, err := r.appendJSON(t, ignoreDoubleQuotes, nil)
 			// Held until the whole object is read, so it counts now.
 			r.outMax -= len(v)
+			held += len(v)
 			root.add(r.keys.split(path), func(b []byte) []byte { return append(b, v...) })
 			return err
 		})
 		if err != nil {
 			return b, err
 		}
+		r.outMax += held
 		return root.append(ignoreDoubleQuotes, b), nil
 	case helper.BinaryTypeIndexDynamic:
 		err := r.dynamicValue(func(t *sharedType) (err error) {

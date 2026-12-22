@@ -2,6 +2,7 @@ package column
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"reflect"
 	"strings"
@@ -57,7 +58,8 @@ func collectStructFields(t reflect.Type, index []int, prefix string, out map[str
 			continue
 		}
 
-		if f.Type.Kind() == reflect.Struct && f.Type != reflect.TypeFor[time.Time]() {
+		if f.Type.Kind() == reflect.Struct && f.Type != reflect.TypeFor[time.Time]() &&
+			!reflect.PointerTo(f.Type).Implements(reflect.TypeFor[sql.Scanner]()) {
 			collectStructFields(f.Type, fieldIndex, path, out)
 			continue
 		}
@@ -66,7 +68,7 @@ func collectStructFields(t reflect.Type, index []int, prefix string, out map[str
 	}
 }
 
-func structToJSONValue(rv reflect.Value) *JSONValue {
+func structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
 	}
@@ -83,9 +85,18 @@ func structToJSONValue(rv reflect.Value) *JSONValue {
 			}
 			fv = fv.Elem()
 		}
-		jv.SetValueAtPath(path, fv.Interface())
+		val := fv.Interface()
+		if valuer, ok := val.(driver.Valuer); ok && fv.Kind() == reflect.Struct {
+			// Such as a sql.NullString.
+			v, err := valuer.Value()
+			if err != nil {
+				return nil, fmt.Errorf("json: value of path %q: %w", path, err)
+			}
+			val = v
+		}
+		jv.SetValueAtPath(path, val)
 	}
-	return jv
+	return jv, nil
 }
 
 func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {

@@ -156,20 +156,16 @@ func jsonTypedPaths(chType []byte) (typed []helper.ColumnData, maxDynamicPaths *
 		}
 		typed = append(typed, entry)
 	}
+	// The order the server sends and expects them in, whatever the type says.
+	slices.SortFunc(typed, func(a, b helper.ColumnData) int { return bytes.Compare(a.Name, b.Name) })
 	return typed, maxDynamicPaths, nil
 }
 
-// sameTypedPaths reports whether a and b are the same paths and types, in any order.
+// sameTypedPaths reports whether a and b, both sorted, are the same paths and types.
 func sameTypedPaths(a, b []helper.ColumnData) bool {
-	schema := func(typed []helper.ColumnData) []string {
-		out := make([]string, len(typed))
-		for i, t := range typed {
-			out[i] = string(t.Name) + " " + string(t.ChType)
-		}
-		slices.Sort(out)
-		return out
-	}
-	return slices.Equal(schema(a), schema(b))
+	return slices.EqualFunc(a, b, func(a, b helper.ColumnData) bool {
+		return bytes.Equal(a.Name, b.Name) && bytes.Equal(a.ChType, b.ChType)
+	})
 }
 
 // typedPathColumns makes the columns of the typed paths, or returns nil when
@@ -200,6 +196,7 @@ func (c *JSON) takeTypedPaths() {
 	if c.deferred == nil {
 		return
 	}
+	c.rows = 0
 	c.typedPaths, c.typedColumns = c.deferred.paths, c.deferred.columns
 	c.deferred = nil
 	for i, path := range c.typedPaths {
@@ -431,6 +428,10 @@ func (c *JSON) Append(v any) {
 func (c *JSON) AppendAny(v any) error {
 	switch val := v.(type) {
 	case *JSONValue:
+		if val == nil {
+			//nolint:err113
+			return fmt.Errorf("json: cannot append a nil *JSONValue")
+		}
 		return c.appendJSONValue(val)
 	case JSONValue:
 		return c.appendJSONValue(&val)
@@ -443,7 +444,10 @@ func (c *JSON) AppendAny(v any) error {
 			rv = rv.Elem()
 		}
 		if rv.Kind() == reflect.Struct {
-			jv := structToJSONValue(rv)
+			jv, err := structToJSONValue(rv)
+			if err != nil {
+				return err
+			}
 			return c.appendJSONValue(jv)
 		}
 		// Fall back to string serialization for string/[]byte values
@@ -454,7 +458,11 @@ func (c *JSON) AppendAny(v any) error {
 			c.serializationVersion = jsonStringSerializationVersion
 		}
 		if c.serializationVersion == jsonStringSerializationVersion {
-			return c.jsonStrings.AppendAny(v)
+			if err := c.jsonStrings.AppendAny(v); err != nil {
+				return err
+			}
+			c.preHookAppend()
+			return nil
 		}
 		return fmt.Errorf("json: cannot append value of type %T in object mode", v)
 	}
@@ -485,6 +493,7 @@ func (c *JSON) appendJSONValue(jv *JSONValue) error {
 		}
 		return err
 	}
+	c.preHookAppend()
 	return nil
 }
 
@@ -726,12 +735,13 @@ func (c *JSON) Scan(row int, dest any) error {
 			*d = &obj
 			return err
 		case *string:
-			b := c.objectToJSON(row, false, nil)
+			b, err := c.objectToJSON(row, false, nil)
 			*d = string(b)
-			return nil
+			return err
 		case *[]byte:
-			*d = c.objectToJSON(row, false, (*d)[:0])
-			return nil
+			b, err := c.objectToJSON(row, false, (*d)[:0])
+			*d = b
+			return err
 		case *any:
 			obj, err := c.rowObject(row)
 			*d = obj
@@ -971,8 +981,11 @@ func (c *JSON) endBatchDelete() {
 	c.rows = c.rowsKept
 }
 
-func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
+// objectToJSON appends the row as JSON. The error is that of the first shared
+// value that cannot be decoded, which is null in it.
+func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) ([]byte, error) {
 	var root jsonNode
+	var firstErr error
 	n := c.sharedPathCount(row)
 	keys := newJSONKeys(1)
 	for i, path := range c.typedPaths {
@@ -984,13 +997,20 @@ func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 		}
 	}
 	for path, data := range c.sharedPaths(row) {
-		root.add(keys.split(path), func(b []byte) []byte { return appendSharedKeys(data, newJSONKeys(n), ignoreDoubleQuotes, b) })
+		root.add(keys.split(path), func(b []byte) []byte {
+			b, err := appendSharedKeys(data, newJSONKeys(n), ignoreDoubleQuotes, b)
+			if err != nil && firstErr == nil {
+				firstErr = fmt.Errorf("json: path %q: %w", path, err)
+			}
+			return b
+		})
 	}
-	return root.append(ignoreDoubleQuotes, b)
+	b = root.append(ignoreDoubleQuotes, b)
+	return b, firstErr
 }
 
 // jsonNode is an object being written from its dot-separated paths, or a
-// value in it when write is set.
+// value in it when write is set. With both, as for a and a.b, it is the object.
 type jsonNode struct {
 	write    func(b []byte) []byte
 	children map[string]*jsonNode
@@ -1014,7 +1034,7 @@ func (n *jsonNode) add(path []string, write func(b []byte) []byte) {
 }
 
 func (n *jsonNode) append(ignoreDoubleQuotes bool, b []byte) []byte {
-	if n.write != nil {
+	if n.write != nil && len(n.keys) == 0 {
 		return n.write(b)
 	}
 	b = append(b, '{')
@@ -1035,7 +1055,8 @@ func (c *JSON) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 		return append(b, c.jsonStrings.Row(row)...)
 	}
 	if c.isObjectSerialization() {
-		return c.objectToJSON(row, ignoreDoubleQuotes, b)
+		b, _ = c.objectToJSON(row, ignoreDoubleQuotes, b)
+		return b
 	}
 	return append(b, 'n', 'u', 'l', 'l')
 }
