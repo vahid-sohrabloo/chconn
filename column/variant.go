@@ -3,9 +3,11 @@ package column
 import (
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
@@ -219,31 +221,73 @@ type exactAppender interface {
 	appendsExactly(value any) bool
 }
 
-// memberFor returns the first member that takes a value, or nil. Of the dates
-// and times that do, it is the one that keeps the most of a time.Time: the
-// server lists them by name, a Date first.
-func (c *Variant) memberFor(takes func(ColumnCore) bool) ColumnCore {
-	var best ColumnCore
-	for _, col := range c.columns {
-		if (best == nil || timeRank(best) > 0 && timeRank(col) > timeRank(best)) && takes(col) {
-			best = col
+// memberFor returns the first member that takes value, or nil. When value holds
+// times, it is the member that keeps the most of them: the server lists its
+// members by name, a Date before a DateTime64.
+func (c *Variant) memberFor(value any, takes func(ColumnCore) bool) ColumnCore {
+	first := slices.IndexFunc(c.columns, takes)
+	if first < 0 {
+		return nil
+	}
+	best := c.columns[first]
+	rank := func(col ColumnCore) int { return 0 }
+	if _, ok := best.(timeRanker); ok {
+		if times := timesIn(nil, reflect.ValueOf(value)); len(times) > 0 {
+			rank = func(col ColumnCore) int {
+				if r, ok := col.(timeRanker); ok {
+					return r.timeRank(times)
+				}
+				return 0
+			}
+		}
+	}
+	bestRank := rank(best)
+	for _, col := range c.columns[first+1:] {
+		if r := rank(col); r > bestRank && takes(col) {
+			best, bestRank = col, r
 		}
 	}
 	return best
 }
 
-// timeRanker is a column of dates or times, or of arrays or maps of them.
+// timeRanker is a column of dates or times, or one that holds such columns.
 type timeRanker interface {
-	timeRank() int
+	// timeRank orders columns by how much of times they keep. One whose range
+	// does not reach a time is below all that hold them; 0 is no time column.
+	timeRank(times []time.Time) int
 }
 
-// timeRank orders columns by how much of a time.Time they keep; 0 is not a
-// column of times.
-func timeRank(col ColumnCore) int {
+func timeRankOf(col ColumnCore, times []time.Time) int {
 	if r, ok := col.(timeRanker); ok {
-		return r.timeRank()
+		return r.timeRank(times)
 	}
 	return 0
+}
+
+// timesIn appends the times in v: a time.Time, or slices, arrays, maps and
+// pointers of them.
+func timesIn(times []time.Time, v reflect.Value) []time.Time {
+	switch v.Kind() {
+	case reflect.Struct:
+		if t, ok := reflect.TypeAssert[time.Time](v); ok {
+			times = append(times, t)
+		}
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			times = timesIn(times, v.Elem())
+		}
+	case reflect.Slice, reflect.Array:
+		if v.Type().Elem().Kind() != reflect.Uint8 {
+			for i := range v.Len() {
+				times = timesIn(times, v.Index(i))
+			}
+		}
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			times = timesIn(times, it.Value())
+		}
+	}
+	return times
 }
 
 func (c *Variant) AppendAny(value any) error {
@@ -258,7 +302,7 @@ func (c *Variant) AppendAny(value any) error {
 		return ok && e.appendsExactly(value)
 	}
 	for _, takes := range []func(ColumnCore) bool{exactly, func(col ColumnCore) bool { return col.canAppend(value) }} {
-		if col := c.memberFor(takes); col != nil {
+		if col := c.memberFor(value, takes); col != nil {
 			return col.AppendAny(value)
 		}
 	}

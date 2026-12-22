@@ -16,6 +16,7 @@ func TestVariantTimeMember(t *testing.T) {
 	tm := time.Date(2020, 1, 2, 5, 6, 7, 123e6, time.UTC)
 	date, date32 := NewDate[types.Date](), NewDate[types.Date32]()
 	dateTime := NewDate[types.DateTime]()
+	nano := NewDate[types.DateTime64]().SetPrecision(9)
 	milli, micro := NewDate[types.DateTime64]().SetPrecision(3), NewDate[types.DateTime64]().SetPrecision(6)
 	for _, tc := range []struct {
 		members []ColumnCore
@@ -27,6 +28,7 @@ func TestVariantTimeMember(t *testing.T) {
 		{[]ColumnCore{date, date32, dateTime}, dateTime},
 		{[]ColumnCore{date, date32}, date32},
 		{[]ColumnCore{NewString(), date}, date},
+		{[]ColumnCore{milli, nano}, nano},
 	} {
 		v := NewVariant(tc.members...)
 		require.NoError(t, v.AppendAny(tm))
@@ -34,11 +36,31 @@ func TestVariantTimeMember(t *testing.T) {
 		v.Reset()
 	}
 
+	v := NewVariant(date, milli, nano)
+	require.NoError(t, v.AppendAny(time.Date(2280, 1, 1, 0, 0, 0, 0, time.UTC)))
+	assert.Equal(t, 1, milli.NumRow())
+	v.Reset()
+	v = NewVariant(date, dateTime)
+	require.NoError(t, v.AppendAny(time.Unix(0, 0)))
+	require.NoError(t, v.AppendAny(time.Date(2140, 1, 1, 5, 0, 0, 0, time.UTC))) // past what a DateTime holds
+	assert.Equal(t, 1, dateTime.NumRow())
+	assert.Equal(t, 1, date.NumRow())
+	v.Reset()
+	// An integer is no time: it goes to the first member, as before.
+	require.NoError(t, v.AppendAny(int64(43205)))
+	assert.Equal(t, 1, date.NumRow())
+	v.Reset()
+
 	dates, times := NewDate[types.Date]().Array(), NewDate[types.DateTime64]().SetPrecision(3).Array()
-	v := NewVariant(dates, times)
+	v = NewVariant(dates, times)
 	require.NoError(t, v.AppendAny([]time.Time{tm}))
 	assert.Equal(t, 0, dates.NumRow())
 	assert.Equal(t, 1, times.NumRow())
+
+	nullDates, nullTimes := NewDate[types.Date]().Nullable().Array(), NewDate[types.DateTime64]().SetPrecision(3).Nullable().Array()
+	v = NewVariant(nullDates, nullTimes)
+	require.NoError(t, v.AppendAny([]*time.Time{&tm, nil}))
+	assert.Equal(t, 1, nullTimes.NumRow())
 
 	// A value of a member's own type still goes to that member.
 	v = NewVariant(date, milli)

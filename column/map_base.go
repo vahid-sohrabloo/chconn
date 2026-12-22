@@ -5,6 +5,7 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/kelindar/bitmap"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -40,8 +41,8 @@ func NewMapBase(
 	return a
 }
 
-func (c *MapBase) timeRank() int {
-	return timeRank(c.valueColumn)
+func (c *MapBase) timeRank(times []time.Time) int {
+	return timeRankOf(c.valueColumn, times)
 }
 
 func (c *MapBase) base() *MapBase {

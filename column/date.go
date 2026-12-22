@@ -174,17 +174,30 @@ func (c *Date[T]) canAppend(value any) bool {
 	return false
 }
 
-func (c *Date[T]) timeRank() int {
+func (c *Date[T]) timeRank(times []time.Time) int {
+	const outOfRange = 100
 	var zero T
+	rank := outOfRange + 1
 	switch any(zero).(type) {
 	case types.DateTime64:
-		return 4 + c.precision
+		rank = outOfRange + 4 + c.precision
 	case types.DateTime:
-		return 3
+		rank = outOfRange + 3
 	case types.Date32:
-		return 2
+		rank = outOfRange + 2
 	}
-	return 1
+	for _, t := range times {
+		// Out of range, a value is the nearest one the type has. 0 is read as
+		// no time, not as 1970.
+		held := time.Unix(0, 0)
+		if v := zero.FromTime(t, c.precision); v != zero {
+			held = v.ToTime(time.UTC, c.precision)
+		}
+		if held.Sub(t).Abs() > 48*time.Hour {
+			return rank - outOfRange
+		}
+	}
+	return rank
 }
 
 func (c *Date[T]) appendsExactly(value any) bool {

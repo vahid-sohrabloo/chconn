@@ -693,13 +693,13 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 		}
 		return r.readValue(&t.elems[d])
 	case helper.BinaryTypeIndexJSON:
-		ret := make(map[string]any)
+		var leaves []jsonLeaf
 		err := r.eachJSONPath(t, func(path string, t *sharedType) error {
 			v, err := r.readValue(t)
-			setNestedKeys(ret, r.keys.split(path), v)
+			leaves = append(leaves, jsonLeaf{path, r.keys.split(path), v})
 			return err
 		})
-		return ret, err
+		return jsonRow(leaves), err
 	case helper.BinaryTypeIndexDynamic:
 		var ret any
 		err := r.dynamicValue(func(t *sharedType) (err error) {
@@ -949,11 +949,18 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 		var root jsonNode
 		held := 0
 		err := r.eachJSONPath(t, func(path string, t *sharedType) error {
+			start := *r
 			v, err := r.appendJSON(t, ignoreDoubleQuotes, nil)
 			// Held until the whole object is read, so it counts now.
 			r.outMax -= len(v)
 			held += len(v)
-			root.add(r.keys.split(path), func(b []byte) []byte { return append(b, v...) })
+			root.add(r.keys.split(path), func(b []byte) []byte { return append(b, v...) }, func() bool {
+				if string(v) != "null" {
+					return false
+				}
+				val, err := start.readValue(t) // a NaN is null in JSON too
+				return val == nil || err != nil
+			})
 			return err
 		})
 		if err != nil {

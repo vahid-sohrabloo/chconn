@@ -541,7 +541,7 @@ func (c *JSON) appendPaths(jv *JSONValue) error {
 
 func (c *JSON) appendMap(m map[string]any) error {
 	flat := make(map[string]any, len(m))
-	flattenMap(m, "", flat)
+	flattenMap(m, flat)
 	jv := &JSONValue{valuesByPath: flat}
 	return c.appendJSONValue(jv)
 }
@@ -628,29 +628,27 @@ func (c *JSON) NumRow() int {
 // Go types of a SharedVariant: a date is a time.Time, an array an []any. The error is that of the first
 // shared value that cannot be decoded, which is nil in the map.
 func (c *JSON) rowObject(row int) (map[string]any, error) {
-	obj := make(map[string]any, len(c.typedPaths)+len(c.dynamicPaths))
+	n := c.sharedPathCount(row)
+	leaves := make([]jsonLeaf, 0, len(c.typedPaths)+len(c.dynamicPaths)+n)
 	for i, path := range c.typedPaths {
-		val := c.typedColumns[i].RowAny(row)
-		setNestedValue(obj, path, val)
+		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.typedColumns[i].RowAny(row)})
 	}
 	for i, path := range c.dynamicPaths {
 		if c.dynamicColumns[i].RowIsNil(row) {
 			continue
 		}
-		val := c.dynamicColumns[i].RowAny(row)
-		setNestedValue(obj, path, val)
+		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.dynamicColumns[i].RowAny(row)})
 	}
 	var firstErr error
-	n := c.sharedPathCount(row)
 	keys := newJSONKeys(1)
 	for path, data := range c.sharedPaths(row) {
 		val, err := decodeSharedKeys(data, newJSONKeys(n))
 		if err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("json: path %q: %w", path, err)
 		}
-		setNestedKeys(obj, keys.split(path), val)
+		leaves = append(leaves, jsonLeaf{path, keys.split(path), val})
 	}
-	return obj, firstErr
+	return jsonRow(leaves), firstErr
 }
 
 // sharedPathCount returns how many paths of the row are in the shared data.
@@ -999,11 +997,13 @@ func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) ([]byte,
 	n := c.sharedPathCount(row)
 	keys := newJSONKeys(1)
 	for i, path := range c.typedPaths {
-		root.add(splitJSONPath(path), func(b []byte) []byte { return c.typedColumns[i].ToJSON(row, ignoreDoubleQuotes, b) })
+		root.add(splitJSONPath(path), func(b []byte) []byte { return c.typedColumns[i].ToJSON(row, ignoreDoubleQuotes, b) },
+			func() bool { return isNilPointer(c.typedColumns[i].RowAny(row)) })
 	}
 	for i, path := range c.dynamicPaths {
 		if !c.dynamicColumns[i].RowIsNil(row) {
-			root.add(splitJSONPath(path), func(b []byte) []byte { return c.dynamicColumns[i].ToJSON(row, ignoreDoubleQuotes, b) })
+			root.add(splitJSONPath(path), func(b []byte) []byte { return c.dynamicColumns[i].ToJSON(row, ignoreDoubleQuotes, b) },
+				func() bool { return false })
 		}
 	}
 	for path, data := range c.sharedPaths(row) {
@@ -1013,6 +1013,9 @@ func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) ([]byte,
 				firstErr = fmt.Errorf("json: path %q: %w", path, err)
 			}
 			return b
+		}, func() bool {
+			v, err := decodeSharedKeys(data, newJSONKeys(n))
+			return v == nil || err != nil
 		})
 	}
 	b = root.append(ignoreDoubleQuotes, b)
@@ -1020,14 +1023,15 @@ func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) ([]byte,
 }
 
 // jsonNode is an object being written from its dot-separated paths, or a
-// value in it when write is set. With both, as for a and a.b, see setNestedKeys.
+// value in it when write is set. With both, as for a and a.b, see jsonRow.
 type jsonNode struct {
 	write    func(b []byte) []byte
+	isNull   func() bool // only asked when there are paths below
 	children map[string]*jsonNode
 	keys     []string // in the order added
 }
 
-func (n *jsonNode) add(path []string, write func(b []byte) []byte) {
+func (n *jsonNode) add(path []string, write func(b []byte) []byte, isNull func() bool) {
 	for _, part := range path {
 		child, ok := n.children[part]
 		if !ok {
@@ -1040,7 +1044,7 @@ func (n *jsonNode) add(path []string, write func(b []byte) []byte) {
 		}
 		n = child
 	}
-	n.write = write
+	n.write, n.isNull = write, isNull
 }
 
 func (n *jsonNode) append(ignoreDoubleQuotes bool, b []byte) []byte {
@@ -1071,9 +1075,9 @@ func (n *jsonNode) append(ignoreDoubleQuotes bool, b []byte) []byte {
 	for _, key := range n.keys {
 		child := n.children[key]
 		if child.write != nil && len(child.keys) > 0 {
-			if v := child.write(nil); string(v) != "null" {
+			if !child.isNull() {
 				field(key)
-				b = append(b, v...)
+				b = child.write(b)
 				below(child, key)
 				continue
 			}

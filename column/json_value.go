@@ -1,6 +1,9 @@
 package column
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // JSONValue is a path-based value store for object-mode JSON inserts.
 // Paths use dot notation (e.g. "a.b.c") to represent nested keys.
@@ -33,11 +36,11 @@ func (j *JSONValue) ValuesByPath() map[string]any {
 
 // NestedMap converts the flat dot-separated paths into a nested map[string]any.
 func (j *JSONValue) NestedMap() map[string]any {
-	result := make(map[string]any, len(j.valuesByPath))
+	leaves := make([]jsonLeaf, 0, len(j.valuesByPath))
 	for path, val := range j.valuesByPath {
-		setNestedValue(result, path, val)
+		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), val})
 	}
-	return result
+	return jsonRow(leaves)
 }
 
 // maxJSONPathDepth is how many keys a path may name. A longer path is one key:
@@ -75,53 +78,88 @@ func (k *jsonKeys) split(path string) []string {
 	return splitJSONPath(path)
 }
 
-// setNestedValue sets a value in a nested map using a dot-separated path.
-func setNestedValue(m map[string]any, path string, val any) {
-	setNestedKeys(m, splitJSONPath(path), val)
+// jsonLeaf is a value of a JSON row and its path.
+type jsonLeaf struct {
+	path string
+	keys []string
+	val  any
 }
 
-// setNestedKeys sets val at the path parts. A JSON can hold both a value at a
-// path and paths below it, which a nested map cannot: the value then keeps its
-// key, and the paths below it are dotted keys next to it, as in
-// {"a": 1, "a.b": 2}. Appending that map gives the same paths again.
-func setNestedKeys(m map[string]any, parts []string, val any) {
-	current := m
-	for i, key := range parts[:len(parts)-1] {
-		next := current[key]
-		nextMap, ok := next.(map[string]any)
-		if !ok && next != nil && !isNilPointer(next) {
-			current[strings.Join(parts[i:], ".")] = val
-			return
-		}
-		if !ok {
-			nextMap = make(map[string]any)
-			current[key] = nextMap
-		}
-		current = nextMap
+// jsonLeafObject marks an object that is the value of a path, and not made of
+// paths, while a row is built.
+type jsonLeafObject map[string]any
+
+// jsonRow builds the nested map of a row. A JSON can hold both a value at a path
+// and paths below it, which a nested map cannot: the value then keeps its key,
+// and the paths below it are dotted keys next to it, as in {"a": 1, "a.b": 2}.
+// A NULL holds no value to keep: the paths below replace it. Whatever the order
+// of the leaves, the result is the same.
+func jsonRow(leaves []jsonLeaf) map[string]any {
+	row, ok := buildJSONRow(leaves, false)
+	if !ok {
+		// A path sorts before the paths below it.
+		slices.SortStableFunc(leaves, func(a, b jsonLeaf) int { return strings.Compare(a.path, b.path) })
+		row, _ = buildJSONRow(leaves, true)
 	}
-	last := parts[len(parts)-1]
-	if below, ok := current[last].(map[string]any); ok {
-		if val == nil || isNilPointer(val) {
-			return // a NULL holds no value to keep
+	return row
+}
+
+// buildJSONRow builds the row of leaves sorted by path, or, when they are not
+// sorted, only one without paths below a value: it is false for another.
+func buildJSONRow(leaves []jsonLeaf, sorted bool) (map[string]any, bool) {
+	row := make(map[string]any, len(leaves))
+	var objects []func()
+	for _, leaf := range leaves {
+		current, key := row, leaf.keys[len(leaf.keys)-1]
+		for i, k := range leaf.keys[:len(leaf.keys)-1] {
+			held, exists := current[k]
+			next, ok := held.(map[string]any)
+			if !ok {
+				if exists && !sorted {
+					return nil, false
+				}
+				if held != nil && !isNilPointer(held) {
+					key = strings.Join(leaf.keys[i:], ".")
+					break
+				}
+				next = make(map[string]any)
+				current[k] = next
+			}
+			current = next
 		}
-		if _, ok := val.(map[string]any); !ok {
-			flattenMap(below, last, current)
+		if !sorted {
+			if _, exists := current[key]; exists {
+				return nil, false
+			}
 		}
+		if object, ok := leaf.val.(map[string]any); ok {
+			current[key] = jsonLeafObject(object)
+			objects = append(objects, func() {
+				if held, ok := current[key].(jsonLeafObject); ok {
+					current[key] = map[string]any(held)
+				}
+			})
+			continue
+		}
+		current[key] = leaf.val
 	}
-	current[last] = val
+	for _, unmark := range objects {
+		unmark()
+	}
+	return row, true
 }
 
 // flattenMap flattens a nested map[string]any into dot-separated paths.
-func flattenMap(m map[string]any, prefix string, out map[string]any) {
-	for k, v := range m {
-		path := k
-		if prefix != "" {
-			path = prefix + "." + k
-		}
-		if nested, ok := v.(map[string]any); ok {
-			flattenMap(nested, path, out)
-		} else {
-			out[path] = v
+func flattenMap(m, out map[string]any) {
+	var below func(m map[string]any, prefix string)
+	below = func(m map[string]any, prefix string) {
+		for k, v := range m {
+			if nested, ok := v.(map[string]any); ok {
+				below(nested, prefix+k+".")
+			} else {
+				out[prefix+k] = v
+			}
 		}
 	}
+	below(m, "")
 }
