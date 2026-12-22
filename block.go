@@ -202,7 +202,7 @@ func (b *block) writeColumnsBuffer(columns ...column.ColumnCore) error {
 		if _, err := b.headerWriter.WriteTo(b.c.writerToCompress); err != nil {
 			return &writeError{"block: write header block data for column " + string(column.Name), err}
 		}
-		if _, err := columns[i].WriteTo(b.c.writerToCompress); err != nil {
+		if _, err := columns[i].WriteTo(&b.c.columnWriter); err != nil {
 			return &writeError{"block: write block data for column " + string(column.Name), err}
 		}
 	}

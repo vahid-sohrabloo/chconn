@@ -209,6 +209,9 @@ type conn struct {
 	writer           *readerwriter.Writer
 	writerTo         io.Writer
 	writerToCompress io.Writer
+	// columnWriter writes the data of columns to writerToCompress, laid out
+	// by the negotiated revision.
+	columnWriter readerwriter.RevisionWriter
 
 	reader   *readerwriter.Reader
 	compress bool
@@ -412,6 +415,9 @@ func connect(ctx context.Context, config *Config, fallbackConfig *FallbackConfig
 	}
 
 	c.sendAddendum()
+
+	c.reader.SetRevision(c.negotiatedVersion())
+	c.columnWriter = readerwriter.RevisionWriter{Writer: c.writerToCompress, Revision: c.negotiatedVersion()}
 
 	c.block = newBlock(c)
 	c.profileEvent = newProfileEvent()

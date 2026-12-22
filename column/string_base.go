@@ -21,11 +21,19 @@ type stringPos struct {
 // StringBase is a column of String ClickHouse data type with generic type
 type StringBase[T ~string] struct {
 	column
-	numRow               int
-	vals                 []byte
-	pos                  []stringPos
+	numRow int
+	// vals holds the values in the layout the column was last read or written
+	// in: bare, the values one after another as from revision 54492, or each
+	// with its length in front, as before.
+	vals []byte
+	pos  []stringPos
+	bare bool
+	// bareNext is the layout Reset sets, that of the last read or write.
+	bareNext             bool
 	gatherVals           []byte
 	gatherPos            []stringPos
+	sizes                []byte
+	writeBuf             []byte
 	indexRemoveKeepIndex int
 }
 
@@ -201,7 +209,9 @@ func (c *StringBase[T]) Each(f func(i int, b []byte) bool) {
 
 func (c *StringBase[T]) appendLen(x int) {
 	c.preHookAppend()
-	c.vals = binary.AppendUvarint(c.vals, uint64(x))
+	if !c.bare {
+		c.vals = binary.AppendUvarint(c.vals, uint64(x))
+	}
 	c.pos = append(c.pos, stringPos{start: len(c.vals), end: len(c.vals) + x})
 }
 
@@ -308,7 +318,9 @@ func (c *StringBase[T]) Delete(start, end int) {
 	endByteRemove := c.pos[end-1].end
 
 	// Adjust for the length prefix at start position
-	startByteRemove -= helper.NumberByteForUvarint(uint64(c.pos[start].end - c.pos[start].start))
+	if !c.bare {
+		startByteRemove -= helper.NumberByteForUvarint(uint64(c.pos[start].end - c.pos[start].start))
+	}
 
 	// Calculate bytes being removed
 	bytesRemoved := endByteRemove - startByteRemove
@@ -346,7 +358,9 @@ func (c *StringBase[T]) DeleteFunc(del func(row int) bool) {
 		strLen := oldPos.end - oldPos.start
 
 		// Add the length prefix to new values
-		newVals = binary.AppendUvarint(newVals, uint64(strLen))
+		if !c.bare {
+			newVals = binary.AppendUvarint(newVals, uint64(strLen))
+		}
 
 		// Set new position start (after the length prefix)
 		var newPos0 stringPos
@@ -397,7 +411,10 @@ func (c *StringBase[T]) endBatchDelete() {
 	for i := range keep {
 		old := c.pos[i]
 		strLen := old.end - old.start
-		prefixLen := helper.NumberByteForUvarint(uint64(strLen))
+		prefixLen := 0
+		if !c.bare {
+			prefixLen = helper.NumberByteForUvarint(uint64(strLen))
+		}
 		segStart := old.start - prefixLen
 		segLen := prefixLen + strLen
 
@@ -467,6 +484,9 @@ func (c *StringBase[T]) Reset() {
 	c.vals = c.vals[:0]
 	c.pos = c.pos[:0]
 	c.vals = c.vals[:0]
+	// The column is empty: lay the values appended next out as the last
+	// read or write, so writing them back needs no conversion.
+	c.bare = c.bareNext
 }
 
 // SetWriteBufferSize set write buffer (number of bytes)
@@ -485,8 +505,12 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 	if c.hasKinds() {
 		return c.readKinds(c, num)
 	}
+	c.bareNext = c.r.Revision() >= helper.DbmsMinRevisionWithStringSizeStream
 	c.Reset()
 	c.numRow = num
+	if c.bare {
+		return c.readSizeStream(num)
+	}
 	// Each value takes at least the byte of its length.
 	if err := c.r.CheckLen(c.numRow, 1); err != nil {
 		return fmt.Errorf("error read string: %w", err)
@@ -535,8 +559,11 @@ func (c *StringBase[T]) gather(idx []int) {
 	for _, j := range idx {
 		if j >= 0 {
 			p := c.pos[j]
-			size += helper.NumberByteForUvarint(uint64(p.end-p.start)) + p.end - p.start
-		} else {
+			size += p.end - p.start
+			if !c.bare {
+				size += helper.NumberByteForUvarint(uint64(p.end - p.start))
+			}
+		} else if !c.bare {
 			size++
 		}
 	}
@@ -547,7 +574,9 @@ func (c *StringBase[T]) gather(idx []int) {
 		if j >= 0 {
 			v = c.vals[c.pos[j].start:c.pos[j].end]
 		}
-		vals = binary.AppendUvarint(vals, uint64(len(v)))
+		if !c.bare {
+			vals = binary.AppendUvarint(vals, uint64(len(v)))
+		}
 		start := len(vals)
 		vals = append(vals, v...)
 		pos[i] = stringPos{start: start, end: len(vals)}
@@ -559,6 +588,59 @@ func (c *StringBase[T]) gather(idx []int) {
 
 // maxStringChunk bounds how far vals grows ahead of the bytes read.
 const maxStringChunk = 1 << 20
+
+// readSizeStream reads num values laid out as from revision 54492: the end of
+// each value, counted from the start of the first, then all of their bytes.
+func (c *StringBase[T]) readSizeStream(num int) error {
+	if num > math.MaxInt/8 {
+		return fmt.Errorf("error read string sizes: invalid row count %d: %w", num, io.ErrUnexpectedEOF)
+	}
+	if err := c.r.CheckLen(num, 8); err != nil {
+		return fmt.Errorf("error read string sizes: %w", err)
+	}
+	var err error
+	if c.sizes, err = c.readGrowing(c.sizes[:0], num*8); err != nil {
+		return fmt.Errorf("error read string sizes: %w", err)
+	}
+	c.pos = helper.ResetSlice(c.pos, num, false)
+	var start uint64
+	for i := range c.pos {
+		end := binary.LittleEndian.Uint64(c.sizes[i*8:])
+		if end < start || end > math.MaxInt {
+			//nolint:err113
+			return fmt.Errorf("error read string: row %d ends at %d, before its start %d or past the int range", i, end, start)
+		}
+		c.pos[i] = stringPos{start: int(start), end: int(end)}
+		start = end
+	}
+	if err := c.r.CheckLen(int(start), 1); err != nil {
+		return fmt.Errorf("error read string: %w", err)
+	}
+	if c.vals, err = c.readGrowing(c.vals, int(start)); err != nil {
+		return fmt.Errorf("error read string: %w", err)
+	}
+	return nil
+}
+
+// readGrowing reads n bytes into buf, which is empty. It grows buf as the
+// bytes arrive, at most doubling, so a corrupt n can't allocate much more than
+// the input holds.
+func (c *StringBase[T]) readGrowing(buf []byte, n int) ([]byte, error) {
+	for len(buf) < n {
+		read := len(buf)
+		more := min(n-read, max(read, maxStringChunk))
+		buf = slices.Grow(buf, more)[:read+more]
+		if _, err := c.r.Read(buf[read:]); err != nil {
+			// The column began before: data that ends here is cut short. ==
+			// on purpose, as in readValue.
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			return buf, err
+		}
+	}
+	return buf, nil
+}
 
 // readValue reads one length-prefixed value into vals.
 func (c *StringBase[T]) readValue() error {
@@ -628,8 +710,43 @@ func (c *StringBase[T]) structType() string {
 // WriteTo write data to ClickHouse.
 // it uses internally
 func (c *StringBase[T]) WriteTo(w io.Writer) (int64, error) {
-	nw, err := w.Write(c.vals)
-	return int64(nw), err
+	bare := readerwriter.Revision(w) >= helper.DbmsMinRevisionWithStringSizeStream
+	c.bareNext = bare
+	if !bare {
+		if !c.bare {
+			nw, err := w.Write(c.vals)
+			return int64(nw), err
+		}
+		buf := c.writeBuf[:0]
+		for _, p := range c.pos {
+			buf = binary.AppendUvarint(buf, uint64(p.end-p.start))
+			buf = append(buf, c.vals[p.start:p.end]...)
+		}
+		c.writeBuf = buf
+		nw, err := w.Write(buf)
+		return int64(nw), err
+	}
+	if len(c.pos) == 0 {
+		return 0, nil
+	}
+	buf := c.writeBuf[:0]
+	var end uint64
+	for _, p := range c.pos {
+		end += uint64(p.end - p.start)
+		buf = binary.LittleEndian.AppendUint64(buf, end)
+	}
+	if !c.bare {
+		for _, p := range c.pos {
+			buf = append(buf, c.vals[p.start:p.end]...)
+		}
+	}
+	c.writeBuf = buf
+	nw, err := w.Write(buf)
+	if err != nil || !c.bare {
+		return int64(nw), err
+	}
+	nv, err := w.Write(c.vals[:end])
+	return int64(nw + nv), err
 }
 
 // HeaderWriter writes header data to writer
@@ -638,7 +755,9 @@ func (c *StringBase[T]) HeaderWriter(w *readerwriter.Writer) {
 }
 
 func (c *StringBase[T]) appendEmpty() {
-	c.vals = append(c.vals, 0)
+	if !c.bare {
+		c.vals = append(c.vals, 0)
+	}
 	c.pos = append(c.pos, stringPos{start: len(c.vals), end: len(c.vals)})
 	c.numRow++
 }
@@ -669,6 +788,7 @@ func (c *StringBase[T]) ReadFromBytes(num int, data []byte) (int, error) {
 	if num > len(data) {
 		return 0, fmt.Errorf("string column %q: %d rows do not fit %d bytes", c.columnHeader.Name, num, len(data))
 	}
+	c.bareNext = false
 	c.Reset()
 	// Preallocate pos to num: avoids the log2(n) append growth + memmove on a
 	// fresh column, and reuses existing capacity when the column is reused.

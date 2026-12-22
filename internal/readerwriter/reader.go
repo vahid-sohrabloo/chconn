@@ -14,6 +14,7 @@ type Reader struct {
 	input          io.Reader
 	compressReader io.Reader
 	scratch        [binary.MaxVarintLen64]byte
+	revision       uint64
 }
 
 // NewReader get new Reader
@@ -22,6 +23,17 @@ func NewReader(input io.Reader) *Reader {
 		input:      input,
 		mainReader: input,
 	}
+}
+
+// SetRevision sets the protocol revision of the data read, which some
+// columns are laid out by. It is 0, that of Native files, until set.
+func (r *Reader) SetRevision(revision uint64) {
+	r.revision = revision
+}
+
+// Revision returns the protocol revision of the data read.
+func (r *Reader) Revision() uint64 {
+	return r.revision
 }
 
 // SetCompress set compress status

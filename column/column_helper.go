@@ -376,6 +376,29 @@ func gatherOffsets(out, offsets []uint64, idx, nested []int) (rowOffsets []uint6
 	return rowOffsets, nested
 }
 
+// readPrefixedStrings runs read with the String values in the layout of before
+// revision 54492, each with its length in front, whatever the revision. The
+// server keeps that layout in the dictionary of a LowCardinality column, and
+// in the shared data of a JSON column and a JSON column sent as strings.
+func readPrefixedStrings(r *readerwriter.Reader, read func() error) error {
+	revision := r.Revision()
+	if revision < helper.DbmsMinRevisionWithStringSizeStream {
+		return read()
+	}
+	r.SetRevision(helper.DbmsMinRevisionWithStringSizeStream - 1)
+	defer r.SetRevision(revision)
+	return read()
+}
+
+// prefixedStringsWriter returns w for writing String values in the layout of
+// before revision 54492, as readPrefixedStrings reads them.
+func prefixedStringsWriter(w io.Writer) io.Writer {
+	if rw, ok := w.(*readerwriter.RevisionWriter); ok {
+		return rw.Writer
+	}
+	return w
+}
+
 // nonNullReader is a Nullable column. Its Sparse values are the rows that are
 // not NULL, without a null map.
 type nonNullReader interface {

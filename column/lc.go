@@ -321,7 +321,7 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 		c.oldIndicesType = 0
 		c.readDict = c.readDict[:0]
 		c.keys = c.keys[:0]
-		if err := c.dictColumn.ReadRaw(0); err != nil {
+		if err := readPrefixedStrings(c.r, func() error { return c.dictColumn.ReadRaw(0) }); err != nil {
 			return err
 		}
 		if c.nullable {
@@ -345,7 +345,7 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 	if err != nil {
 		return fmt.Errorf("error reading dictionary size: %w", err)
 	}
-	err = c.dictColumn.ReadRaw(int(dictionarySize))
+	err = readPrefixedStrings(c.r, func() error { return c.dictColumn.ReadRaw(int(dictionarySize)) })
 	if err != nil {
 		return fmt.Errorf("error reading dictionary: %w", err)
 	}
@@ -505,7 +505,7 @@ func (c *LowCardinality[T]) WriteTo(w io.Writer) (int64, error) {
 		return n, fmt.Errorf("error writing dictionarySize: %w", err)
 	}
 
-	nwd, err := c.dictColumn.WriteTo(w)
+	nwd, err := c.dictColumn.WriteTo(prefixedStringsWriter(w))
 	n += nwd
 	if err != nil {
 		return n, fmt.Errorf("error writing dictionary: %w", err)

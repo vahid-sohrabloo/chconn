@@ -13,6 +13,22 @@ type Writer struct {
 	scratch [binary.MaxVarintLen64]byte
 }
 
+// RevisionWriter is a writer for the data of columns that tells them the
+// protocol revision to lay it out by.
+type RevisionWriter struct {
+	io.Writer
+	Revision uint64
+}
+
+// Revision returns the protocol revision of the data written to w: that of a
+// *RevisionWriter, and 0, that of Native files, for any other writer.
+func Revision(w io.Writer) uint64 {
+	if rw, ok := w.(*RevisionWriter); ok {
+		return rw.Revision
+	}
+	return 0
+}
+
 // NewWriter get new writer
 func NewWriter() *Writer {
 	return &Writer{

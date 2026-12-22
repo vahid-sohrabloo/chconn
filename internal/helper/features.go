@@ -36,6 +36,9 @@ const (
 	DbmsMinRevisionWithClientAgentInClientInfo           = 54485
 	DbmsMinProtocolVersionWithInternalQueryFlag          = 54486
 	DbmsMinProtocolVersionWithInterserverCurrentRoles    = 54488
+	// From this revision a String column holds the end offset of each value,
+	// then all the bytes, where before each value had its length in front.
+	DbmsMinRevisionWithStringSizeStream = 54492
 
 	// ClientTCPVersion stays below 54482: from there on the server sends
 	// columns in the Replicated serialization, and from 54483 Nullable columns
