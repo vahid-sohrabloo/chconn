@@ -1,0 +1,101 @@
+package column
+
+import (
+	"bytes"
+	"encoding/binary"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
+	"github.com/vahid-sohrabloo/chconn/v3/shared"
+)
+
+func readBlock(t testing.TB, c ColumnCore, rows int, data []byte) {
+	t.Helper()
+	require.NoError(t, c.ReadHeader(readerwriter.NewReader(bytes.NewReader(data)), &shared.ServerInfo{}))
+	require.NoError(t, c.ReadRaw(rows))
+}
+
+func uint64Block(first, rows uint64) []byte {
+	var b []byte
+	for i := range rows {
+		b = binary.LittleEndian.AppendUint64(b, first+i)
+	}
+	return b
+}
+
+// A column reads block after block into the same memory, also when a block is
+// smaller than the one before.
+func TestBaseReusesMemory(t *testing.T) {
+	c := New[uint64]()
+	readBlock(t, c, 100, uint64Block(0, 100))
+	first := &c.Data()[0]
+	kept := c.Read(nil)
+	for i, rows := range []uint64{100, 10, 0, 100, 60} {
+		from := uint64(1000 * (i + 1))
+		readBlock(t, c, int(rows), uint64Block(from, rows))
+		assert.Equal(t, int(rows), c.NumRow())
+		if rows > 0 {
+			assert.Same(t, first, &c.Data()[0])
+			assert.Equal(t, from, c.Row(0))
+			assert.Equal(t, from+rows-1, c.Row(int(rows)-1))
+		}
+	}
+	assert.Equal(t, uint64(99), kept[99], "Read copies")
+
+	block := uint64Block(5, 1000)
+	r := bytes.NewReader(block)
+	reader := readerwriter.NewReader(r)
+	require.NoError(t, c.ReadHeader(reader, &shared.ServerInfo{}))
+	require.NoError(t, c.ReadRaw(1000))
+	assert.Zero(t, testing.AllocsPerRun(20, func() {
+		r.Reset(block)
+		if err := c.ReadRaw(1000); err != nil {
+			t.Fatal(err)
+		}
+	}))
+}
+
+// Rows of arrays, strings and nullable values are copies: they stay as they
+// are when the next block is read.
+func TestRowsOutliveTheirBlock(t *testing.T) {
+	block := func(first uint64) []byte {
+		b := uint64Block(3, 1) // one row of three elements
+		return append(b, uint64Block(first, 3)...)
+	}
+	c := New[uint64]().Array()
+	readBlock(t, c, 1, block(1))
+	row, data := c.Row(0), c.Data()
+	readBlock(t, c, 1, block(100))
+	assert.Equal(t, []uint64{1, 2, 3}, row)
+	assert.Equal(t, [][]uint64{{1, 2, 3}}, data)
+
+	n := New[uint64]().Nullable()
+	readBlock(t, n, 2, append([]byte{0, 1}, uint64Block(1, 2)...))
+	p, all := n.RowP(0), n.DataP()
+	readBlock(t, n, 2, append([]byte{0, 0}, uint64Block(100, 2)...))
+	assert.Equal(t, uint64(1), *p)
+	assert.Equal(t, uint64(1), *all[0])
+	assert.Nil(t, all[1])
+}
+
+// Memory given to ReadFromBytes, which can be a file mapped for reading, is
+// never written to when the column is used again.
+func TestReadFromBytesMemoryIsNotReused(t *testing.T) {
+	data := uint64Block(1, 100)
+	before := slices.Clone(data)
+	for name, use := range map[string]func(c *Base[uint64]){
+		"read":         func(c *Base[uint64]) { readBlock(t, c, 50, uint64Block(7, 50)) },
+		"append":       func(c *Base[uint64]) { c.Reset(); c.Append(7) },
+		"gather twice": func(c *Base[uint64]) { c.gather([]int{1, 0}); c.gather([]int{1, 0}); c.gather([]int{0, 1}) },
+	} {
+		c := New[uint64]()
+		_, err := c.ReadFromBytes(100, data)
+		require.NoError(t, err)
+		use(c)
+		assert.Equal(t, before, data, name)
+	}
+}

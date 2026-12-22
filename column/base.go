@@ -51,6 +51,7 @@ type Base[T BaseType] struct {
 	kind                 reflect.Kind
 	rtype                reflect.Type
 	values               []T
+	aliased              bool // values is memory of the caller of ReadFromBytes
 	params               []any
 	decimalType          decimalType
 	isEnum8              bool
@@ -74,7 +75,8 @@ func New[T BaseType]() *Base[T] {
 
 // Data get all the data in current block as a slice.
 //
-// NOTE: the return slice only valid in current block, if you want to use it after, you should copy it. or use Read
+// NOTE: the slice is only valid until the next block is read: the column reads the next block into the
+// same memory. To keep the values, copy the slice or use Read.
 func (c *Base[T]) Data() []T {
 	return c.values
 }
@@ -239,6 +241,11 @@ func (c *Base[T]) LowCardinality[R interface{ *LowCardinality[T] }]() R {
 // If an error occurs, you can safely call insert again.
 func (c *Base[T]) Reset() {
 	c.numRow = 0
+	if c.aliased {
+		// Memory of the caller, which is not to be written to.
+		c.values, c.aliased = nil, false
+		return
+	}
 	c.values = c.values[:0]
 }
 
@@ -277,6 +284,9 @@ func (c *Base[T]) gather(idx []int) {
 			out[i] = c.values[j]
 		}
 	}
+	if c.aliased {
+		c.values, c.aliased = nil, false
+	}
 	c.gatherData, c.values = c.values, out
 	c.numRow = len(idx)
 }
@@ -286,7 +296,7 @@ func (c *Base[T]) readBuffer() error {
 		return err
 	}
 	// Reset the values slice to the correct length
-	c.values = helper.ResetSlice(c.values, c.numRow, true)
+	c.values = helper.ResetSlice(c.values, c.numRow, false)
 	if c.numRow > 0 {
 		// Read directly into our typed slice through the byte view
 		_, err := c.r.Read(helper.ConvertToByte(c.values, c.size))
