@@ -29,7 +29,11 @@ type Dynamic struct {
 	readMode             bool
 	columnsAppend        map[reflect.Type]ColumnCore
 	discriminatorsAppend []ColumnCore
-	columnsType          [][]byte
+	// appendRows is the row in its own column of each row appended, as far as
+	// RowAny needed it, and appendCounts how many each column has by then.
+	appendRows   []int
+	appendCounts map[ColumnCore]int
+	columnsType  [][]byte
 	// columnsRead          map[string]ColumnCore
 	sharedVariant    *SharedVariant
 	bitmapDeleteKeep bitmap.Bitmap
@@ -93,8 +97,10 @@ func (c *Dynamic) NumRow() int {
 // When inserting, buffers are reset only after the operation is successful.
 // If an error occurs, you can safely call insert again.
 func (c *Dynamic) Reset() {
+	c.appendErr = nil
 	if c.withDynamicColumn {
 		c.discriminatorsAppend = c.discriminatorsAppend[:0]
+		c.forgetAppendRows()
 		for _, col := range c.columnsAppend {
 			col.Reset()
 		}
@@ -137,9 +143,11 @@ func (c *Dynamic) ReadRaw(num int) error {
 }
 
 func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
+	c.appendErr = nil
 	c.readMode = false
 	clear(c.columnsAppend)
 	c.discriminatorsAppend = c.discriminatorsAppend[:0]
+	c.forgetAppendRows()
 	err := c.column.ReadHeader(r, serverInfo)
 	if err != nil {
 		return err
@@ -343,6 +351,9 @@ func (c *Dynamic) AppendMulti(v ...any) {
 // A value kept in the shared variant that cannot be decoded (an unsupported
 // or malformed type) is nil; use Scan to get its error.
 func (c *Dynamic) Data() []any {
+	if c.withDynamicColumn && !c.readMode {
+		return c.Read(make([]any, 0, c.NumRow()))
+	}
 	return c.variant.Data()
 }
 
@@ -350,6 +361,13 @@ func (c *Dynamic) Data() []any {
 //
 // A shared variant value that cannot be decoded is nil, as in Data.
 func (c *Dynamic) Read(value []any) []any {
+	if c.withDynamicColumn && !c.readMode {
+		// Rows not sent yet, or none.
+		for i := range c.NumRow() {
+			value = append(value, c.RowAny(i))
+		}
+		return value
+	}
 	return c.variant.Read(value)
 }
 
@@ -364,7 +382,29 @@ func (c *Dynamic) Row(row int) any {
 //
 // A shared variant value that cannot be decoded is nil; use Scan to get its error.
 func (c *Dynamic) RowAny(row int) any {
+	if c.withDynamicColumn && !c.readMode {
+		// Appended and not sent yet: the row is the nth of its type's column.
+		col := c.discriminatorsAppend[row]
+		if col == nil {
+			return nil
+		}
+		if c.appendCounts == nil {
+			c.appendCounts = make(map[ColumnCore]int)
+		}
+		for i := len(c.appendRows); i <= row; i++ {
+			other := c.discriminatorsAppend[i]
+			c.appendRows = append(c.appendRows, c.appendCounts[other])
+			c.appendCounts[other]++
+		}
+		return col.RowAny(c.appendRows[row])
+	}
 	return c.variant.RowAny(row)
+}
+
+// forgetAppendRows is for when rows were removed.
+func (c *Dynamic) forgetAppendRows() {
+	c.appendRows = c.appendRows[:0]
+	clear(c.appendCounts)
 }
 
 // RowIsNil returns true if the row is nil
@@ -405,6 +445,12 @@ func (c *Dynamic) SetColumnHeader(ch ColumnHeader) error {
 // Validate is validate the column for insert and select.
 // it uses internally
 func (c *Dynamic) ValidateInsert() error {
+	if c.appendErr != nil {
+		return c.appendErr
+	}
+	if !c.withDynamicColumn {
+		return c.variant.ValidateInsert()
+	}
 	return nil
 }
 
@@ -472,6 +518,7 @@ func (c *Dynamic) Remove(n int) {
 			}
 		}
 		c.discriminatorsAppend = c.discriminatorsAppend[:n]
+		c.forgetAppendRows()
 		for _, col := range c.columnsAppend {
 			col.Remove(keepCount[col])
 		}
@@ -538,6 +585,7 @@ func (c *Dynamic) dynamicDeleteRows(del func(row int) bool) {
 	}
 
 	c.discriminatorsAppend = c.discriminatorsAppend[:keepIndex]
+	c.forgetAppendRows()
 
 	// Delete rows from each sub-column
 	for col, dels := range subDeletes {

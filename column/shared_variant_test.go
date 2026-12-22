@@ -122,8 +122,7 @@ func TestSharedVariantDecodeInvalid(t *testing.T) {
 	}{
 		{"trailing bytes", "07 fb 00", "after"},
 		{"unknown type", "ff 00", "unsupported"},
-		{"Dynamic", "2b 20 00", "unsupported"},
-		{"JSON", "30 00", "unsupported"},
+		{"JSON version", "30 01", "version"},
 		{"custom", "2c 00", "unsupported"},
 		{"AggregateFunction", "25 00", "unsupported"},
 		{"huge array", "1e 01 ffffffffffffffff7f", "elements"},

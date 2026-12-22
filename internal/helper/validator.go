@@ -152,28 +152,36 @@ func IsJSON(chType []byte) bool {
 
 type ColumnData struct {
 	ChType, Name []byte
+	// Quoted is set when the name was in backticks.
+	Quoted bool
 }
 
+// TypesInParentheses splits what is between the parentheses of a type at its commas.
 func TypesInParentheses(b []byte) ([]ColumnData, error) {
 	if len(b) == 0 {
 		return nil, nil
 	}
 	var columns []ColumnData
 	var openFunc int
-	var hasBacktick bool
+	var quote byte // the open quote, or 0
+	var escaped bool
 	cur := 0
 	for i, char := range b {
-		if char == '`' {
-			if !hasBacktick {
-				hasBacktick = true
-				continue
-			}
-			if b[i-1] != '\\' {
-				hasBacktick = false
+		if quote != 0 {
+			// The names of an Enum, and quoted identifiers: a backslash escapes
+			// the next byte.
+			switch {
+			case escaped:
+				escaped = false
+			case char == '\\':
+				escaped = true
+			case char == quote:
+				quote = 0
 			}
 			continue
 		}
-		if hasBacktick {
+		if char == '\'' || char == '`' {
+			quote = char
 			continue
 		}
 		if char == ',' {
@@ -186,8 +194,10 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 					return nil, err
 				}
 				columns = append(columns, colData)
-				//  add 2 to skip the ', '
-				cur = i + 2
+				// The server writes ", "; a type given by a user may not.
+				for cur = i + 1; cur < len(b) && b[cur] == ' '; {
+					cur++
+				}
 			}
 			continue
 		}
@@ -217,14 +227,29 @@ func SplitNameType(b []byte) (ColumnData, error) {
 	// for example: `date f` Array(String)
 	if b[0] == '`' {
 		b = b[1:]
-		for i, char := range b {
-			if char == '`' && (i == 0 || b[i-1] != '\\') {
+		var name []byte // the name without its escapes, when it has any
+		start := 0
+		for i := 0; i < len(b); i++ {
+			switch b[i] {
+			case '\\':
+				if i+1 < len(b) {
+					name = append(name, b[start:i]...)
+					i++
+					start = i
+				}
+			case '`':
 				if i+2 > len(b) {
 					return ColumnData{}, fmt.Errorf("missing type after %s", b)
 				}
+				if start > 0 {
+					name = append(name, b[start:i]...)
+				} else {
+					name = b[:i]
+				}
 				return ColumnData{
-					Name:   b[:i],
+					Name:   name,
 					ChType: b[i+2:],
+					Quoted: true,
 				}, nil
 			}
 		}

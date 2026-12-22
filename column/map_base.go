@@ -40,6 +40,10 @@ func NewMapBase(
 	return a
 }
 
+func (c *MapBase) base() *MapBase {
+	return c
+}
+
 // Each run the given function for each row in the column with start and end offsets.
 //
 // in some cases  like Map(K,Array(Nullable)) you can't read the data with generic for this situations. you can use this function.
@@ -547,7 +551,7 @@ func (c *MapBase) WriteTo(w io.Writer) (int64, error) {
 		return nw, fmt.Errorf("write value data: %w", errDataColumn)
 	}
 
-	return nw + n, errDataColumn
+	return nw, nil
 }
 
 // HeaderWriter writes header data to writer

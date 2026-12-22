@@ -66,6 +66,7 @@ func (c *Variant) Array() *Array[any] {
 // When inserting, buffers are reset only after the operation is successful.
 // If an error occurs, you can safely call insert again.
 func (c *Variant) Reset() {
+	c.appendErr = nil
 	c.discriminators.Reset()
 	c.discriminatorsIndexPos = c.discriminatorsIndexPos[:0]
 	clear(c.discriminatorCounts[:])
@@ -137,6 +138,7 @@ func (c *Variant) ReadRaw(num int) error {
 }
 
 func (c *Variant) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
+	c.appendErr = nil
 	err := c.column.ReadHeader(r, serverInfo)
 	if err != nil {
 		return err
@@ -344,6 +346,9 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 // Validate is validate the column  for insert and select.
 // it uses internally
 func (c *Variant) ValidateInsert() error {
+	if c.appendErr != nil {
+		return c.appendErr
+	}
 	var columnsRowNumber int
 	for _, col := range c.columns {
 		columnsRowNumber += col.NumRow()

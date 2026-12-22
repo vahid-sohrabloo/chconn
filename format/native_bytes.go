@@ -53,6 +53,8 @@ func (br *BytesReader) ReadBlock() (int, []column.ColumnCore, error) {
 //
 // Returns (numRows, cols, bytesConsumed, err). cols is nil when into is non-nil
 // (the caller already holds the populated slice). On error, consumed may be 0.
+//
+//nolint:gocyclo
 func readBlockFromBytes(plain []byte, into []column.ColumnCore) (numRows int, cols []column.ColumnCore, consumed int, err error) {
 	br := &BytesReader{data: plain}
 
@@ -121,16 +123,22 @@ func readBlockFromBytes(plain []byte, into []column.ColumnCore) (numRows int, co
 			// Streaming fallback for LowCardinality, Nullable, Array, Map, etc.
 			// Wrap the remaining slice without copying the whole buffer.
 			// readerwriter.Reader has no read-ahead, so bytesRdr.Len() is exact.
+			if nRows == 0 {
+				// No data, not even a serialization prefix.
+				col.Reset()
+				if into == nil {
+					buildCols = append(buildCols, col)
+				}
+				continue
+			}
 			remaining := plain[br.off:]
 			bytesRdr := bytes.NewReader(remaining)
 			r := readerwriter.NewReader(bytesRdr)
 			if err := col.ReadHeader(r, serverInfo); err != nil {
 				return 0, nil, 0, fmt.Errorf("native: read header for column %q: %w", string(nameCopy), err)
 			}
-			if nRows > 0 {
-				if err := col.ReadRaw(int(nRows)); err != nil {
-					return 0, nil, 0, fmt.Errorf("native: read data for column %q: %w", string(nameCopy), err)
-				}
+			if err := col.ReadRaw(int(nRows)); err != nil {
+				return 0, nil, 0, fmt.Errorf("native: read data for column %q: %w", string(nameCopy), err)
 			}
 			br.off += len(remaining) - bytesRdr.Len()
 		}

@@ -21,7 +21,10 @@ import (
 // use New[[N]byte]().
 type FixedString struct {
 	column
-	size                 int
+	size int
+	// tooLongRow is the row of appendErr, or 0 once rows moved: the error then
+	// stays until all rows are gone.
+	tooLongRow           int
 	numRow               int
 	vals                 []byte
 	gatherData           []byte
@@ -216,6 +219,7 @@ func (c *FixedString) pad(n int) {
 // setTooLong keeps the first error, so ValidateInsert reports the first bad row.
 func (c *FixedString) setTooLong(n int) {
 	if c.appendErr == nil {
+		c.tooLongRow = c.numRow
 		c.appendErr = fmt.Errorf("value of %d bytes does not fit FixedString(%d) at row %d", n, c.size, c.numRow)
 	}
 }
@@ -263,6 +267,9 @@ func (c *FixedString) AppendAny(value any) error {
 
 // Remove keeps the first n rows; it is equal to data = data[:n].
 func (c *FixedString) Remove(n int) {
+	if c.appendErr != nil && n <= c.tooLongRow {
+		c.appendErr = nil
+	}
 	c.unalias()
 	if n < 0 {
 		n = 0
@@ -283,6 +290,7 @@ func (c *FixedString) Delete(start, end int) {
 	if end > c.numRow {
 		end = c.numRow
 	}
+	c.tooLongRow = 0
 	c.vals = slices.Delete(c.vals, start*c.size, end*c.size)
 	c.numRow -= end - start
 }
@@ -290,6 +298,7 @@ func (c *FixedString) Delete(start, end int) {
 // DeleteFunc removes every row for which del returns true.
 func (c *FixedString) DeleteFunc(del func(row int) bool) {
 	c.unalias()
+	c.tooLongRow = 0
 	keep := 0
 	for i := range c.numRow {
 		if del(i) {
@@ -306,6 +315,7 @@ func (c *FixedString) DeleteFunc(del func(row int) bool) {
 
 func (c *FixedString) startBatchDelete() {
 	c.unalias()
+	c.tooLongRow = 0
 	c.indexRemoveKeepIndex = 0
 }
 
@@ -405,6 +415,7 @@ func (c *FixedString) ReadRaw(num int) error {
 // default value.
 func (c *FixedString) gather(idx []int) {
 	c.unalias()
+	c.tooLongRow = 0
 	out := helper.ResetSlice(c.gatherData, len(idx)*c.size, false)
 	for i, j := range idx {
 		row := out[i*c.size : (i+1)*c.size]

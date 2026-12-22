@@ -103,6 +103,8 @@ func (c *SharedVariant) rowValue(row int) (any, error) {
 const (
 	// sharedMaxDepth bounds how deep a shared value's type nests.
 	sharedMaxDepth = 32
+	// sharedMaxTypedPaths is the server's limit on the typed paths of a JSON.
+	sharedMaxTypedPaths = 1000
 	// sharedMaxEmptyElements is how many Array and Map elements a shared value
 	// may hold beyond one per byte: elements of no bytes (Nothing) are not
 	// bounded by its bytes.
@@ -121,6 +123,8 @@ type sharedType struct {
 	elems []sharedType
 	// names are the field names of a named Tuple.
 	names []string
+	// paths are the typed paths of a JSON, by name: an index in elems.
+	paths map[string]int
 	// empty is set when a value of the type takes no bytes: Nothing, or a
 	// Tuple of such types.
 	empty bool
@@ -144,10 +148,22 @@ type sharedReader struct {
 	// outMax is the most bytes JSON output may reach: Enum and Tuple field
 	// names repeat for every element, so a small value could write a lot.
 	outMax int
+	// depth is how many Dynamic values the one being read is inside of.
+	depth int
+	// keys bounds the keys of the JSON objects of the row.
+	keys *jsonKeys
+	// ticks makes a DateTime64 a sharedDateTime64, for assignShared.
+	ticks bool
 }
 
-func newSharedReader(data []byte) sharedReader {
-	return sharedReader{data: data, size: len(data), budget: sharedMaxEmptyElements + len(data)}
+// sharedDateTime64 is a DateTime64 with the ticks it was sent as.
+type sharedDateTime64 struct {
+	time  time.Time
+	ticks types.DateTime64
+}
+
+func newSharedReader(data []byte, keys *jsonKeys) sharedReader {
+	return sharedReader{data: data, size: len(data), budget: sharedMaxEmptyElements + len(data), keys: keys}
 }
 
 var errSharedTruncated = fmt.Errorf("shared variant: truncated value: %w", io.ErrUnexpectedEOF)
@@ -240,7 +256,15 @@ func (r *sharedReader) errBudget() error {
 
 // decodeSharedValue decodes one value of a Dynamic's shared variant.
 func decodeSharedValue(data []byte) (any, error) {
-	r := newSharedReader(data)
+	return decodeSharedKeys(data, newJSONKeys(1))
+}
+
+func decodeSharedKeys(data []byte, keys *jsonKeys) (any, error) {
+	r := newSharedReader(data, keys)
+	return r.decode()
+}
+
+func (r *sharedReader) decode() (any, error) {
 	t, err := r.readType(1)
 	if err != nil {
 		return nil, err
@@ -370,6 +394,10 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 		t.elems, _, err = r.elems(depth, 2, false)
 	case helper.BinaryTypeIndexUnnamedTuple, helper.BinaryTypeIndexNamedTuple, helper.BinaryTypeIndexNested:
 		err = r.readTuple(&t, depth)
+	case helper.BinaryTypeIndexJSON:
+		err = r.readJSONType(&t, depth)
+	case helper.BinaryTypeIndexDynamic:
+		_, err = r.u8() // max_types
 	case helper.BinaryTypeIndexVariant:
 		var n int
 		if n, err = r.items("Variant members"); err == nil {
@@ -412,6 +440,88 @@ func (r *sharedReader) readTuple(t *sharedType, depth int) error {
 		*t = sharedType{idx: helper.BinaryTypeIndexArray, elems: []sharedType{tuple}}
 	}
 	return nil
+}
+
+// readJSONType reads the parameters of a JSON type and keeps its typed paths.
+func (r *sharedReader) readJSONType(t *sharedType, depth int) error {
+	version, err := r.u8()
+	if err != nil {
+		return err
+	}
+	if version != 0 {
+		//nolint:err113
+		return fmt.Errorf("shared variant: unknown JSON type version %d", version)
+	}
+	if _, err := r.uvarint(); err != nil { // max_dynamic_paths
+		return err
+	}
+	if _, err := r.u8(); err != nil { // max_dynamic_types
+		return err
+	}
+	n, err := r.items("JSON typed paths")
+	if err != nil {
+		return err
+	}
+	if n > sharedMaxTypedPaths {
+		//nolint:err113
+		return fmt.Errorf("shared variant: JSON of %d typed paths, more than %d", n, sharedMaxTypedPaths)
+	}
+	if t.elems, t.names, err = r.elems(depth, n, true); err != nil {
+		return err
+	}
+	t.paths = make(map[string]int, n)
+	for i, name := range t.names {
+		t.paths[name] = i
+	}
+	// The paths to skip, then the regular expressions of paths to skip.
+	for range 2 {
+		n, err := r.items("JSON paths to skip")
+		if err != nil {
+			return err
+		}
+		for range n {
+			if _, err := r.bytes(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// eachJSONPath reads a value of the JSON type t: a count of paths, then each
+// path and its value, which read must consume.
+func (r *sharedReader) eachJSONPath(t *sharedType, read func(path string, t *sharedType) error) error {
+	n, err := r.items("JSON paths")
+	if err != nil {
+		return err
+	}
+	for range n {
+		b, err := r.bytes()
+		if err != nil {
+			return err
+		}
+		path := string(b)
+		if i, ok := t.paths[path]; ok {
+			err = read(path, &t.elems[i])
+		} else {
+			err = read(path, &sharedType{idx: helper.BinaryTypeIndexDynamic})
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dynamicValue reads a Dynamic value: its type, then what read consumes.
+func (r *sharedReader) dynamicValue(read func(t *sharedType) error) error {
+	r.depth++
+	defer func() { r.depth-- }()
+	t, err := r.readType(r.depth + 1)
+	if err != nil {
+		return err
+	}
+	return read(&t)
 }
 
 func (r *sharedReader) readEnum(t *sharedType) error {
@@ -496,7 +606,11 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return fixedValue(t, d), nil
+		v := fixedValue(t, d)
+		if r.ticks && (t.idx == helper.BinaryTypeIndexDateTime64UTC || t.idx == helper.BinaryTypeIndexDateTime64WithTimezone) {
+			return sharedDateTime64{time: v.(time.Time), ticks: types.DateTime64(binary.LittleEndian.Uint64(d))}, nil
+		}
+		return v, nil
 	}
 	switch t.idx {
 	case helper.BinaryTypeIndexNothing:
@@ -578,6 +692,21 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 			return nil, fmt.Errorf("shared variant: discriminator %d names none of the %d Variant members", d, len(t.elems))
 		}
 		return r.readValue(&t.elems[d])
+	case helper.BinaryTypeIndexJSON:
+		ret := make(map[string]any)
+		err := r.eachJSONPath(t, func(path string, t *sharedType) error {
+			v, err := r.readValue(t)
+			setNestedKeys(ret, r.keys.split(path), v)
+			return err
+		})
+		return ret, err
+	case helper.BinaryTypeIndexDynamic:
+		var ret any
+		err := r.dynamicValue(func(t *sharedType) (err error) {
+			ret, err = r.readValue(t)
+			return err
+		})
+		return ret, err
 	}
 	//nolint:err113
 	return nil, fmt.Errorf("shared variant: unsupported binary type 0x%02x", uint8(t.idx))
@@ -675,21 +804,39 @@ func sharedJSONCap(prefix, size int) int {
 }
 
 func (c *SharedVariant) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
-	data := c.RowBytes(row)
+	return appendSharedJSON(c.RowBytes(row), ignoreDoubleQuotes, b)
+}
+
+// appendSharedJSON appends a shared value as JSON: null when it cannot be decoded.
+func appendSharedJSON(data []byte, ignoreDoubleQuotes bool, b []byte) []byte {
+	b, _ = appendSharedKeys(data, newJSONKeys(1), ignoreDoubleQuotes, b)
+	return b
+}
+
+func appendSharedKeys(data []byte, keys *jsonKeys, ignoreDoubleQuotes bool, b []byte) ([]byte, error) {
 	if len(data) == 0 {
-		return append(b, "null"...)
+		return append(b, "null"...), nil
 	}
-	r := newSharedReader(data)
-	r.outMax = sharedJSONCap(len(b), len(data))
+	r := newSharedReader(data, keys)
+	outMax := sharedJSONCap(len(b), len(data))
+	r.outMax = outMax
 	t, err := r.readType(1)
 	if err != nil {
-		return append(b, "null"...)
+		return append(b, "null"...), err
 	}
 	out, err := r.appendJSON(&t, ignoreDoubleQuotes, b)
-	if err != nil || len(r.data) != 0 || len(out) > r.outMax {
-		return append(b, "null"...)
+	switch {
+	case err != nil:
+	case len(r.data) != 0:
+		//nolint:err113
+		err = fmt.Errorf("shared variant: %d bytes after the value", len(r.data))
+	case len(out) > outMax:
+		//nolint:err113
+		err = fmt.Errorf("shared variant: JSON of more than %d bytes", outMax)
+	default:
+		return out, nil
 	}
-	return out
+	return append(b, "null"...), err
 }
 
 func appendQuoted(b []byte, ignoreDoubleQuotes bool, appendValue func([]byte) []byte) []byte {
@@ -798,6 +945,28 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 		return r.appendJSON(&t.elems[inner], ignoreDoubleQuotes, b)
 	case helper.BinaryTypeIndexLowCardinality:
 		return r.appendJSON(&t.elems[0], ignoreDoubleQuotes, b)
+	case helper.BinaryTypeIndexJSON:
+		var root jsonNode
+		held := 0
+		err := r.eachJSONPath(t, func(path string, t *sharedType) error {
+			v, err := r.appendJSON(t, ignoreDoubleQuotes, nil)
+			// Held until the whole object is read, so it counts now.
+			r.outMax -= len(v)
+			held += len(v)
+			root.add(r.keys.split(path), func(b []byte) []byte { return append(b, v...) })
+			return err
+		})
+		if err != nil {
+			return b, err
+		}
+		r.outMax += held
+		return root.append(ignoreDoubleQuotes, b), nil
+	case helper.BinaryTypeIndexDynamic:
+		err := r.dynamicValue(func(t *sharedType) (err error) {
+			b, err = r.appendJSON(t, ignoreDoubleQuotes, b)
+			return err
+		})
+		return b, err
 	}
 
 	v, err := r.readUncharged(t)
