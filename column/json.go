@@ -1062,10 +1062,15 @@ func (c *JSON) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 }
 
 func (c *JSON) FullType() string {
-	if len(c.columnHeader.Name) == 0 {
-		return "JSON"
+	// With its typed paths: in a Dynamic, the type tells how to read the data.
+	chType := string(helper.FilterSimpleAggregate(c.columnHeader.ChType))
+	if chType == "" {
+		chType = helper.JSONStr
 	}
-	return string(c.columnHeader.Name) + " JSON"
+	if len(c.columnHeader.Name) == 0 {
+		return chType
+	}
+	return string(c.columnHeader.Name) + " " + chType
 }
 
 func (c *JSON) Array() *Array[any] {

@@ -284,3 +284,25 @@ func TestJSONAppendUnsupportedValue(t *testing.T) {
 	d.Reset()
 	require.NoError(t, d.ValidateInsert())
 }
+
+// A JSON with typed paths in a Dynamic is sent with its whole type.
+func TestJSONTypedInDynamicInsert(t *testing.T) {
+	t.Parallel()
+	conn, o := jsonTestConn(t)
+	skipIfCHBelow(t, conn.ServerInfo(), 25, 3, "JSON object insert")
+	ctx := context.Background()
+	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS test_json_typed_dynamic"))
+	require.NoError(t, conn.ExecWithOption(ctx, "CREATE TABLE test_json_typed_dynamic (d Dynamic, n UInt8) Engine=Memory", o))
+	j := column.NewJSON()
+	require.NoError(t, j.SetColumnHeader(column.ColumnHeader{ChType: []byte("JSON(a UInt8)")}))
+	d, n := column.NewDynamic(j), column.New[uint8]()
+	for i := range 3 {
+		require.NoError(t, d.AppendAny(map[string]any{"a": uint8(i), "b": "x"}))
+		n.Append(uint8(i + 10))
+	}
+	require.NoError(t, conn.InsertWithOption(ctx, "INSERT INTO test_json_typed_dynamic (d, n) VALUES", o, d, n))
+	assert.Equal(t, []string{
+		`JSON(a UInt8) {"a":0,"b":"x"} 10`, `JSON(a UInt8) {"a":1,"b":"x"} 11`, `JSON(a UInt8) {"a":2,"b":"x"} 12`,
+	}, selectStrings(t, conn, o,
+		"SELECT assumeNotNull(concat(dynamicType(d), ' ', toJSONString(d), ' ', toString(n))) FROM test_json_typed_dynamic ORDER BY n"))
+}
