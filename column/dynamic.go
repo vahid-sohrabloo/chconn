@@ -351,6 +351,9 @@ func (c *Dynamic) AppendMulti(v ...any) {
 // A value kept in the shared variant that cannot be decoded (an unsupported
 // or malformed type) is nil; use Scan to get its error.
 func (c *Dynamic) Data() []any {
+	if c.withDynamicColumn && !c.readMode {
+		return c.Read(make([]any, 0, c.NumRow()))
+	}
 	return c.variant.Data()
 }
 
@@ -358,6 +361,13 @@ func (c *Dynamic) Data() []any {
 //
 // A shared variant value that cannot be decoded is nil, as in Data.
 func (c *Dynamic) Read(value []any) []any {
+	if c.withDynamicColumn && !c.readMode {
+		// Rows not sent yet, or none.
+		for i := range c.NumRow() {
+			value = append(value, c.RowAny(i))
+		}
+		return value
+	}
 	return c.variant.Read(value)
 }
 

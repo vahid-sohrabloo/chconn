@@ -59,6 +59,28 @@ func TestNativeEmptyBlockWithPrefix(t *testing.T) {
 	}
 }
 
+// The columns of an empty block can be read like any other, also of types that
+// only know their members from the prefix.
+func TestNativeEmptyBlockDynamic(t *testing.T) {
+	for _, chType := range []string{"Dynamic", "JSON", "Variant(String, UInt8)", "Array(Dynamic)"} {
+		data := append([]byte{1, 0, 1, 'c', byte(len(chType))}, chType...)
+		fromStream, err := format.NewNativeReader().ReadBlock(bytes.NewReader(data), nil)
+		require.NoError(t, err)
+		_, fromBytes, err := format.OpenBytes(data).ReadBlock()
+		require.NoError(t, err)
+		for _, col := range []column.ColumnCore{fromStream[0], fromBytes[0]} {
+			assert.Equal(t, 0, col.NumRow(), chType)
+			if c, ok := col.(interface {
+				Data() []any
+				Read([]any) []any
+			}); ok {
+				assert.Empty(t, c.Data(), chType)
+				assert.Empty(t, c.Read(nil), chType)
+			}
+		}
+	}
+}
+
 // A value that could not be appended is an error of the block, not a lost row.
 func TestNativeWriteBlockAppendError(t *testing.T) {
 	col := column.NewDynamic()

@@ -558,6 +558,7 @@ func TestDynamicRowsBeforeInsert(t *testing.T) {
 		}
 	}
 	check()
+	assert.Equal(t, want, d.Data())
 	d.Delete(10, 20)
 	want = slices.Delete(want, 10, 20)
 	check()
