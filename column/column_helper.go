@@ -121,6 +121,25 @@ type ColumnHeader struct {
 	// elements holds the serialization of each element of a Tuple column that
 	// has a custom one; it is nil otherwise.
 	elements *[]ColumnHeader
+	// kinds keeps the element headers between blocks, so a header read again
+	// for a block of the same Tuple type allocates nothing.
+	kinds *tupleKinds
+}
+
+// tupleKinds are the headers of the elements of a Tuple, split from of, a copy
+// of its type that their types point into.
+type tupleKinds struct {
+	of       []byte
+	elements []ColumnHeader
+}
+
+// ClearSerializationKinds sets the serialization of a column that has no
+// custom one. It keeps what lets ReadSerializationKinds read the header of the
+// next block without allocating.
+//
+// NOTE: its for internal use only
+func (h *ColumnHeader) ClearSerializationKinds() {
+	h.IsSparse, h.isReplicated, h.elements = false, false, nil
 }
 
 // ReadSerializationKinds reads the serialization of a column that has a custom
@@ -136,7 +155,7 @@ func (h *ColumnHeader) readSerializationKinds(r *readerwriter.Reader, topLevel b
 	if err != nil {
 		return fmt.Errorf("read serialization kind: %w", err)
 	}
-	h.IsSparse, h.isReplicated = false, false
+	h.ClearSerializationKinds()
 	switch kind {
 	case serializationKindDefault:
 	case serializationKindSparse:
@@ -171,14 +190,21 @@ func (h *ColumnHeader) readSerializationKinds(r *readerwriter.Reader, topLevel b
 	// The server reads a Tuple marked Sparse as a full one: its elements are
 	// Sparse or not each on its own.
 	h.IsSparse = false
-	elements, err := helper.TypesInParentheses(chType[helper.LenTupleStr : len(chType)-1])
-	if err != nil {
-		return fmt.Errorf("tuple invalid types %w", err)
+	if h.kinds == nil || !bytes.Equal(h.kinds.of, chType) {
+		of := bytes.Clone(chType)
+		elements, err := helper.TypesInParentheses(of[helper.LenTupleStr : len(of)-1])
+		if err != nil {
+			return fmt.Errorf("tuple invalid types %w", err)
+		}
+		headers := make([]ColumnHeader, len(elements))
+		for i, e := range elements {
+			headers[i].ChType = e.ChType
+		}
+		h.kinds = &tupleKinds{of: of, elements: headers}
 	}
-	headers := make([]ColumnHeader, len(elements))
-	h.elements = &headers
-	for i, e := range elements {
-		headers[i].ChType = e.ChType
+	h.elements = &h.kinds.elements
+	headers := h.kinds.elements
+	for i := range headers {
 		if err := headers[i].readSerializationKinds(r, false); err != nil {
 			return fmt.Errorf("tuple element %d: %w", i, err)
 		}

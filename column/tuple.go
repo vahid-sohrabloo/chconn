@@ -1,6 +1,7 @@
 package column
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"reflect"
@@ -26,6 +27,11 @@ type Tuple struct {
 	isNamed bool
 	isEmpty bool
 	columns []ColumnCore
+	// elementTypes are the element types split from typesOf, a copy of the
+	// type they point into, kept so the header of each block of the same
+	// type is set without splitting it again.
+	elementTypes []helper.ColumnData
+	typesOf      []byte
 }
 
 // NewTuple create a new tuple of Tuple(T1,T2,.....,Tn) ClickHouse data type
@@ -266,10 +272,15 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 		}
 	}
 
-	columnsTuple, err := helper.TypesInParentheses(chType[helper.LenTupleStr : len(chType)-1])
-	if err != nil {
-		return fmt.Errorf("tuple invalid types %w", err)
+	if c.typesOf == nil || !bytes.Equal(c.typesOf, chType) {
+		of := bytes.Clone(chType)
+		types, err := helper.TypesInParentheses(of[helper.LenTupleStr : len(of)-1])
+		if err != nil {
+			return fmt.Errorf("tuple invalid types %w", err)
+		}
+		c.elementTypes, c.typesOf = types, of
 	}
+	columnsTuple := c.elementTypes
 	if len(columnsTuple) == 0 {
 		columnsTuple = emptyTypeColumns
 		c.isEmpty = true

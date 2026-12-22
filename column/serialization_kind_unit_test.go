@@ -69,3 +69,60 @@ func TestReadSerializationKinds(t *testing.T) {
 	_, err = read("Tuple(UInt8, String)", 0, 0)
 	require.Error(t, err)
 }
+
+// A header read again, as for each block, keeps its element headers while the
+// type does not change, and follows a type that does.
+func TestReadSerializationKindsReused(t *testing.T) {
+	var h ColumnHeader
+	read := func(chType string, kinds ...byte) {
+		t.Helper()
+		h.ChType = []byte(chType)
+		if len(kinds) == 0 {
+			h.ClearSerializationKinds()
+			return
+		}
+		require.NoError(t, h.ReadSerializationKinds(readerwriter.NewReader(bytes.NewReader(kinds))))
+	}
+	sparse := func() []bool {
+		var out []bool
+		for _, e := range *h.elements {
+			out = append(out, e.IsSparse)
+		}
+		return out
+	}
+
+	read("Tuple(UInt8, String)", 0, 1, 0)
+	first := h.elements
+	assert.Equal(t, []bool{true, false}, sparse())
+	read("Tuple(UInt8, String)", 0, 0, 1)
+	assert.Same(t, first, h.elements)
+	assert.Equal(t, []bool{false, true}, sparse())
+	read("Tuple(UInt8, String)")
+	assert.Nil(t, h.elements)
+	read("Tuple(UInt8, String)", 0, 1, 1)
+	assert.Same(t, first, h.elements)
+	assert.Equal(t, []bool{true, true}, sparse())
+
+	read("Tuple(UInt8, String, Tuple(Int8))", 0, 0, 1, 0, 1)
+	assert.NotSame(t, first, h.elements)
+	assert.Equal(t, []bool{false, true, false}, sparse())
+	assert.Equal(t, "Tuple(Int8)", string((*h.elements)[2].ChType))
+	assert.True(t, (*(*h.elements)[2].elements)[0].IsSparse)
+
+	read("String", 1)
+	assert.Nil(t, h.elements)
+	assert.True(t, h.IsSparse)
+	read("String", 4)
+	assert.False(t, h.IsSparse)
+	assert.True(t, h.isReplicated)
+	read("String")
+	assert.False(t, h.isReplicated)
+
+	// The element types do not point into the type read, which the caller
+	// may reuse.
+	chType := []byte("Tuple(UInt8, String)")
+	h.ChType = chType
+	require.NoError(t, h.ReadSerializationKinds(readerwriter.NewReader(bytes.NewReader([]byte{0, 1, 0}))))
+	copy(chType, "XXXXXXXXXXXXXXXXXXXX")
+	assert.Equal(t, "UInt8", string((*h.elements)[0].ChType))
+}
