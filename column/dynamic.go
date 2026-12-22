@@ -119,8 +119,16 @@ func (c *Dynamic) SetWriteBufferSize(row int) {
 	c.variant.SetWriteBufferSize(row)
 }
 
+// gather replaces the rows by the rows idx names, in order; -1 is NULL.
+func (c *Dynamic) gather(idx []int) {
+	c.variant.gather(idx)
+}
+
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *Dynamic) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	err := c.variant.ReadRaw(num)
 	if err == nil {
 		c.readMode = true

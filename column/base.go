@@ -56,7 +56,7 @@ type Base[T BaseType] struct {
 	isEnum8              bool
 	isEnum16             bool
 	enumStringMap        map[int16]string
-	sparseData           []T
+	gatherData           []T
 	indexRemoveKeepIndex int
 }
 
@@ -253,34 +253,32 @@ func (c *Base[T]) SetWriteBufferSize(row int) {
 
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *Base[T]) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	c.Reset()
 	c.numRow = num
-
-	if c.columnHeader.IsSparse {
-		totalRowsRead, err := c.readSparse(num)
-		if err != nil {
-			return fmt.Errorf("read sparse: %w", err)
-		}
-		c.numRow = totalRowsRead
-	}
 	if err := c.readBuffer(); err != nil {
 		return fmt.Errorf("read data: %w", err)
 	}
 	c.readBufferHook()
-
-	if c.columnHeader.IsSparse {
-		c.itemsTotalSparse -= 1
-		items := c.Data()
-		c.sparseData = helper.ResetSlice(c.sparseData, int(c.itemsTotalSparse), true)
-
-		for i, itemNumber := range c.sparseIndexes {
-			c.sparseData[itemNumber-1] = items[i]
-		}
-
-		c.numRow = int(c.itemsTotalSparse)
-		c.values = c.sparseData[:c.numRow]
-	}
 	return nil
+}
+
+// gather replaces the rows by the rows idx names, in order; -1 is the
+// default value.
+func (c *Base[T]) gather(idx []int) {
+	out := helper.ResetSlice(c.gatherData, len(idx), false)
+	var zero T
+	for i, j := range idx {
+		if j < 0 {
+			out[i] = zero
+		} else {
+			out[i] = c.values[j]
+		}
+	}
+	c.gatherData, c.values = c.values, out
+	c.numRow = len(idx)
 }
 
 func (c *Base[T]) readBuffer() error {

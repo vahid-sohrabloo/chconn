@@ -2,8 +2,10 @@ package column
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"strconv"
 	"time"
@@ -49,6 +51,7 @@ type ColumnCore interface {
 	getLocationInParent() uint8
 	setVariantParent(p *Variant)
 	writeBinaryDataTo(w *readerwriter.Writer)
+	gather(idx []int)
 }
 
 // Column is a generic interface for typed ClickHouse columns.
@@ -81,14 +84,30 @@ type column struct {
 	variantParent    *Variant
 	hasVariantParent bool
 	appendErr        error
-	itemsTotalSparse uint64
-	sparseIndexes    []uint64
+	// kindRows and kindBytes are reused while a column in the Sparse or
+	// Replicated serialization is read.
+	kindRows  []int
+	kindBytes []byte
 }
 
-// The serialization kinds the server writes for a column.
+// The serialization kinds of a column, as a column header names them.
 const (
-	serializationKindDefault = 0
-	serializationKindSparse  = 1
+	serializationKindDefault            = 0
+	serializationKindSparse             = 1
+	serializationKindDetached           = 2
+	serializationKindDetachedOverSparse = 3
+	serializationKindReplicated         = 4
+	// serializationKindCombination is followed by the number of kinds in the
+	// stack, then each kind of the stack as a kindStack value.
+	serializationKindCombination = 5
+)
+
+// The kinds of a combination, innermost first; a stack always starts with
+// the default one, and Sparse can sit inside Replicated.
+const (
+	kindStackDefault    = 0
+	kindStackSparse     = 1
+	kindStackReplicated = 3
 )
 
 // ColumnHeader holds the metadata for a column as received from the ClickHouse server.
@@ -96,9 +115,31 @@ type ColumnHeader struct {
 	ChType   []byte
 	Name     []byte
 	IsSparse bool
+	// isReplicated is set for a column in the Replicated serialization: its
+	// distinct rows, then which of them each row repeats.
+	isReplicated bool
 	// elements holds the serialization of each element of a Tuple column that
 	// has a custom one; it is nil otherwise.
 	elements *[]ColumnHeader
+	// kinds keeps the element headers between blocks, so a header read again
+	// for a block of the same Tuple type allocates nothing.
+	kinds *tupleKinds
+}
+
+// tupleKinds are the headers of the elements of a Tuple, split from of, a copy
+// of its type that their types point into.
+type tupleKinds struct {
+	of       []byte
+	elements []ColumnHeader
+}
+
+// ClearSerializationKinds sets the serialization of a column that has no
+// custom one. It keeps what lets ReadSerializationKinds read the header of the
+// next block without allocating.
+//
+// NOTE: its for internal use only
+func (h *ColumnHeader) ClearSerializationKinds() {
+	h.IsSparse, h.isReplicated, h.elements = false, false, nil
 }
 
 // ReadSerializationKinds reads the serialization of a column that has a custom
@@ -106,17 +147,37 @@ type ColumnHeader struct {
 //
 // NOTE: its for internal use only
 func (h *ColumnHeader) ReadSerializationKinds(r *readerwriter.Reader) error {
+	return h.readSerializationKinds(r, true)
+}
+
+func (h *ColumnHeader) readSerializationKinds(r *readerwriter.Reader, topLevel bool) error {
 	kind, err := r.ReadByte()
 	if err != nil {
 		return fmt.Errorf("read serialization kind: %w", err)
 	}
+	h.ClearSerializationKinds()
 	switch kind {
 	case serializationKindDefault:
 	case serializationKindSparse:
 		h.IsSparse = true
+	case serializationKindReplicated:
+		h.isReplicated = true
+	case serializationKindCombination:
+		if err := h.readKindStack(r); err != nil {
+			return err
+		}
+	case serializationKindDetached, serializationKindDetachedOverSparse:
+		// Servers detach columns only for one another.
+		//nolint:err113
+		return fmt.Errorf("unsupported serialization kind %d (detached) of type %s", kind, h.ChType)
 	default:
 		//nolint:err113
 		return fmt.Errorf("unsupported serialization kind %d of type %s", kind, h.ChType)
+	}
+	// Only a whole column is replicated, never an element of a Tuple.
+	if h.isReplicated && !topLevel {
+		//nolint:err113
+		return fmt.Errorf("replicated serialization of tuple element of type %s", h.ChType)
 	}
 
 	chType := helper.FilterSimpleAggregate(h.ChType)
@@ -126,17 +187,57 @@ func (h *ColumnHeader) ReadSerializationKinds(r *readerwriter.Reader) error {
 	if !helper.IsTuple(chType) {
 		return nil
 	}
-	elements, err := helper.TypesInParentheses(chType[helper.LenTupleStr : len(chType)-1])
-	if err != nil {
-		return fmt.Errorf("tuple invalid types %w", err)
+	// The server reads a Tuple marked Sparse as a full one: its elements are
+	// Sparse or not each on its own.
+	h.IsSparse = false
+	if h.kinds == nil || !bytes.Equal(h.kinds.of, chType) {
+		of := bytes.Clone(chType)
+		elements, err := helper.TypesInParentheses(of[helper.LenTupleStr : len(of)-1])
+		if err != nil {
+			return fmt.Errorf("tuple invalid types %w", err)
+		}
+		headers := make([]ColumnHeader, len(elements))
+		for i, e := range elements {
+			headers[i].ChType = e.ChType
+		}
+		h.kinds = &tupleKinds{of: of, elements: headers}
 	}
-	headers := make([]ColumnHeader, len(elements))
-	h.elements = &headers
-	for i, e := range elements {
-		headers[i].ChType = e.ChType
-		if err := headers[i].ReadSerializationKinds(r); err != nil {
+	h.elements = &h.kinds.elements
+	headers := h.kinds.elements
+	for i := range headers {
+		if err := headers[i].readSerializationKinds(r, false); err != nil {
 			return fmt.Errorf("tuple element %d: %w", i, err)
 		}
+	}
+	return nil
+}
+
+// readKindStack reads the kinds of a combination. They must start with the
+// default one and keep the order the server nests them in; the detached kind (2)
+// is never sent to a client.
+func (h *ColumnHeader) readKindStack(r *readerwriter.Reader) error {
+	n, err := r.Uvarint()
+	if err != nil {
+		return fmt.Errorf("read serialization kind count: %w", err)
+	}
+	if n == 0 || n > 4 {
+		//nolint:err113
+		return fmt.Errorf("unsupported serialization kind stack of %d kinds of type %s", n, h.ChType)
+	}
+	order := []byte{kindStackDefault, kindStackSparse, kindStackReplicated}
+	for i := range n {
+		kind, err := r.ReadByte()
+		if err != nil {
+			return fmt.Errorf("read serialization kind: %w", err)
+		}
+		at := bytes.IndexByte(order, kind)
+		if at < 0 || (i == 0) != (kind == kindStackDefault) {
+			//nolint:err113
+			return fmt.Errorf("unsupported serialization kind %d at %d in the kind stack of type %s", kind, i, h.ChType)
+		}
+		order = order[at+1:]
+		h.IsSparse = h.IsSparse || kind == kindStackSparse
+		h.isReplicated = h.isReplicated || kind == kindStackReplicated
 	}
 	return nil
 }
@@ -205,33 +306,225 @@ func (c *column) AppendErr() error {
 	return c.appendErr
 }
 
-func (c *column) readSparse(num int) (int, error) {
-	const EndOfGranuleFlag uint64 = 1 << 62
+// hasKinds reports whether the column is read in the Sparse or Replicated
+// serialization.
+func (c *column) hasKinds() bool {
+	return c.columnHeader.IsSparse || c.columnHeader.isReplicated
+}
 
-	c.sparseIndexes = c.sparseIndexes[:0]
-	c.itemsTotalSparse = 0
-	nonDefaultItems := 0
-	endOfGranule := false
+// readKinds reads num rows of the column self, which embeds c, in the Sparse
+// or Replicated serialization, or both: Sparse inside Replicated.
+//
+// Replicated holds the column's distinct rows, and which of them each row
+// repeats. Sparse holds the rows that are not the default, and where they
+// are. Both read the rows they hold as a full column, then expand them.
+func (c *column) readKinds(self ColumnCore, num int) error {
+	header := c.columnHeader
+	c.columnHeader.IsSparse, c.columnHeader.isReplicated = false, false
+	defer func() {
+		c.columnHeader.IsSparse, c.columnHeader.isReplicated = header.IsSparse, header.isReplicated
+	}()
 
-	for !endOfGranule {
-		groupSize, err := c.r.Uvarint()
-		if err != nil {
-			return 0, err
-		}
-		endOfGranule = (groupSize & EndOfGranuleFlag) != 0
-		groupSize &= ^EndOfGranuleFlag
-
-		c.itemsTotalSparse += groupSize + 1
-		// The groups cover the num rows, and one more past the last.
-		if c.itemsTotalSparse > uint64(num)+1 {
-			return 0, fmt.Errorf("sparse groups cover more than the %d rows: %w", num, io.ErrUnexpectedEOF)
-		}
-		if !endOfGranule {
-			nonDefaultItems++
-			c.sparseIndexes = append(c.sparseIndexes, c.itemsTotalSparse)
+	rows := num
+	var err error
+	c.kindRows = c.kindRows[:0]
+	if header.isReplicated {
+		if rows, err = c.readReplicatedIndexes(num); err != nil {
+			return fmt.Errorf("read replicated indexes: %w", err)
 		}
 	}
-	return nonDefaultItems, nil
+	values := rows
+	var nonDefault []int
+	if header.IsSparse {
+		if nonDefault, values, err = c.readSparseOffsets(rows); err != nil {
+			return fmt.Errorf("read sparse: %w", err)
+		}
+	}
+	if n, ok := self.(nonNullReader); ok && header.IsSparse {
+		err = n.readNonNull(values)
+	} else {
+		err = self.ReadRaw(values)
+	}
+	if err != nil {
+		return err
+	}
+	if n := self.NumRow(); n != values {
+		return fmt.Errorf("read %d rows, want %d: %w", n, values, io.ErrUnexpectedEOF)
+	}
+
+	idx := c.kindRows
+	switch {
+	case header.isReplicated && header.IsSparse:
+		// nonDefault turns a row of the replicated column into a value.
+		for i, row := range idx {
+			idx[i] = nonDefault[row]
+		}
+	case header.IsSparse:
+		idx = nonDefault
+	}
+	self.gather(idx)
+	return nil
+}
+
+// gatherNullMap returns, in out, the null map of the rows idx names; -1 is NULL.
+func gatherNullMap(out, nulls []byte, idx []int) []byte {
+	out = helper.ResetSlice(out, len(idx), false)
+	for i, j := range idx {
+		if j < 0 {
+			out[i] = 1
+		} else {
+			out[i] = nulls[j]
+		}
+	}
+	return out
+}
+
+// gatherOffsets returns, in out, the offsets of the rows idx names, of a
+// column whose rows are ranges of a nested column, as Array and Map are; -1
+// is an empty row. It appends to nested the rows of the nested column they
+// hold.
+func gatherOffsets(out, offsets []uint64, idx, nested []int) (rowOffsets []uint64, nestedRows []int) {
+	rowOffsets = helper.ResetSlice(out, len(idx), false)
+	var end uint64
+	for i, j := range idx {
+		if j >= 0 {
+			var start uint64
+			if j > 0 {
+				start = offsets[j-1]
+			}
+			for k := start; k < offsets[j]; k++ {
+				nested = append(nested, int(k))
+			}
+			end += offsets[j] - start
+		}
+		rowOffsets[i] = end
+	}
+	return rowOffsets, nested
+}
+
+// readPrefixedStrings runs read with the String values in the layout of before
+// revision 54492, each with its length in front, whatever the revision. The
+// server keeps that layout in the dictionary of a LowCardinality column, and
+// in the shared data of a JSON column and a JSON column sent as strings.
+func readPrefixedStrings(r *readerwriter.Reader, read func() error) error {
+	revision := r.Revision()
+	if revision < helper.DbmsMinRevisionWithStringSizeStream {
+		return read()
+	}
+	r.SetRevision(helper.DbmsMinRevisionWithStringSizeStream - 1)
+	defer r.SetRevision(revision)
+	return read()
+}
+
+// prefixedStringsWriter returns w for writing String values in the layout of
+// before revision 54492, as readPrefixedStrings reads them.
+func prefixedStringsWriter(w io.Writer) io.Writer {
+	if rw, ok := w.(*readerwriter.RevisionWriter); ok {
+		return rw.Writer
+	}
+	return w
+}
+
+// nonNullReader is a Nullable column. Its Sparse values are the rows that are
+// not NULL, without a null map.
+type nonNullReader interface {
+	readNonNull(num int) error
+}
+
+// readReplicatedIndexes reads, for each of num rows, the row it repeats, into
+// kindRows, and returns the number of rows they index.
+func (c *column) readReplicatedIndexes(num int) (int, error) {
+	n, err := c.r.Uvarint()
+	if err != nil {
+		return 0, fmt.Errorf("read rows: %w", err)
+	}
+	if n != uint64(num) {
+		//nolint:err113
+		return 0, fmt.Errorf("the column holds %d rows, the block %d", n, num)
+	}
+	width, err := c.r.ReadByte()
+	if err != nil {
+		return 0, fmt.Errorf("read index width: %w", err)
+	}
+	if width != 1 && width != 2 && width != 4 && width != 8 {
+		//nolint:err113
+		return 0, fmt.Errorf("unsupported index width %d", width)
+	}
+	if err := c.r.CheckLen(num, int(width)); err != nil {
+		return 0, err
+	}
+	c.kindBytes = helper.ResetSlice(c.kindBytes, num*int(width), false)
+	if _, err := c.r.Read(c.kindBytes); err != nil {
+		return 0, err
+	}
+	rows, err := c.r.Uvarint()
+	if err != nil {
+		return 0, fmt.Errorf("read distinct rows: %w", err)
+	}
+	if rows > math.MaxInt32 {
+		return 0, fmt.Errorf("%d distinct rows: %w", rows, io.ErrUnexpectedEOF)
+	}
+	c.kindRows = helper.ResetSlice(c.kindRows, num, false)
+	b := c.kindBytes
+	for i := range c.kindRows {
+		var v uint64
+		switch width {
+		case 1:
+			v = uint64(b[i])
+		case 2:
+			v = uint64(binary.LittleEndian.Uint16(b[2*i:]))
+		case 4:
+			v = uint64(binary.LittleEndian.Uint32(b[4*i:]))
+		default:
+			v = binary.LittleEndian.Uint64(b[8*i:])
+		}
+		if v >= rows {
+			return 0, fmt.Errorf("row %d repeats row %d of %d: %w", i, v, rows, io.ErrUnexpectedEOF)
+		}
+		c.kindRows[i] = int(v)
+	}
+	return int(rows), nil
+}
+
+// readSparseOffsets reads where the values of num sparse rows are, and returns
+// for each row its value, or -1 for the default, and the number of values.
+// The result is reused.
+func (c *column) readSparseOffsets(num int) (rows []int, values int, err error) {
+	const endOfGranuleFlag uint64 = 1 << 62
+
+	// The rows are appended after the replicated indexes in kindRows, so a
+	// corrupt group count allocates no more than the rows of the block.
+	start := len(c.kindRows)
+	rows = c.kindRows
+	for {
+		groupSize, err := c.r.Uvarint()
+		if err != nil {
+			return nil, 0, err
+		}
+		endOfGranule := groupSize&endOfGranuleFlag != 0
+		groupSize &^= endOfGranuleFlag
+		// The groups cover the num rows: each of groupSize defaults then a
+		// value, the last of groupSize defaults only.
+		if groupSize > uint64(num-(len(rows)-start)) {
+			return nil, 0, fmt.Errorf("sparse groups cover more than the %d rows: %w", num, io.ErrUnexpectedEOF)
+		}
+		for range groupSize {
+			rows = append(rows, -1)
+		}
+		if endOfGranule {
+			break
+		}
+		if len(rows)-start == num {
+			return nil, 0, fmt.Errorf("sparse groups cover more than the %d rows: %w", num, io.ErrUnexpectedEOF)
+		}
+		rows = append(rows, values)
+		values++
+	}
+	if len(rows)-start != num {
+		return nil, 0, fmt.Errorf("sparse groups cover %d of the %d rows: %w", len(rows)-start, num, io.ErrUnexpectedEOF)
+	}
+	c.kindRows = rows[:start]
+	return rows[start:], values, nil
 }
 
 func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore, error) {

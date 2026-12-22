@@ -296,8 +296,24 @@ func (c *LowCardinality[T]) SetWriteBufferSize(row int) {
 	c.dictColumn.SetWriteBufferSize(row)
 }
 
+// gather replaces the rows by the rows idx names, in order; -1 is the
+// first value of the dictionary, the default one.
+func (c *LowCardinality[T]) gather(idx []int) {
+	keys := make([]uint32, len(idx))
+	for i, j := range idx {
+		if j >= 0 {
+			keys[i] = c.keys[j]
+		}
+	}
+	c.keys = keys
+	c.numRow = len(idx)
+}
+
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *LowCardinality[T]) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	clear(c.dict)
 	c.numRow = num
 	if c.numRow == 0 {
@@ -305,7 +321,7 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 		c.oldIndicesType = 0
 		c.readDict = c.readDict[:0]
 		c.keys = c.keys[:0]
-		if err := c.dictColumn.ReadRaw(0); err != nil {
+		if err := readPrefixedStrings(c.r, func() error { return c.dictColumn.ReadRaw(0) }); err != nil {
 			return err
 		}
 		if c.nullable {
@@ -329,7 +345,7 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 	if err != nil {
 		return fmt.Errorf("error reading dictionary size: %w", err)
 	}
-	err = c.dictColumn.ReadRaw(int(dictionarySize))
+	err = readPrefixedStrings(c.r, func() error { return c.dictColumn.ReadRaw(int(dictionarySize)) })
 	if err != nil {
 		return fmt.Errorf("error reading dictionary: %w", err)
 	}
@@ -489,7 +505,7 @@ func (c *LowCardinality[T]) WriteTo(w io.Writer) (int64, error) {
 		return n, fmt.Errorf("error writing dictionarySize: %w", err)
 	}
 
-	nwd, err := c.dictColumn.WriteTo(w)
+	nwd, err := c.dictColumn.WriteTo(prefixedStringsWriter(w))
 	n += nwd
 	if err != nil {
 		return n, fmt.Errorf("error writing dictionary: %w", err)

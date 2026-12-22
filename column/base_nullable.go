@@ -17,9 +17,11 @@ import (
 // BaseNullable is a column of Nullable(T) ClickHouse data type
 type BaseNullable[T BaseType] struct {
 	column
-	numRow               int
-	dataColumn           *Base[T]
-	values               []byte
+	numRow     int
+	dataColumn *Base[T]
+	values     []byte
+	// gatherNullMap is reused by gather.
+	gatherNullMap        []byte
 	indexRemoveKeepIndex int
 }
 
@@ -328,8 +330,26 @@ func (c *BaseNullable[T]) SetWriteBufferSize(row int) {
 	c.dataColumn.SetWriteBufferSize(row)
 }
 
+// readNonNull reads num values that are not NULL, as a Sparse column holds them.
+func (c *BaseNullable[T]) readNonNull(num int) error {
+	c.Reset()
+	c.numRow = num
+	c.values = helper.ResetSlice(c.values, num, true)
+	return c.dataColumn.ReadRaw(num)
+}
+
+// gather replaces the rows by the rows idx names, in order; -1 is NULL.
+func (c *BaseNullable[T]) gather(idx []int) {
+	c.gatherNullMap, c.values = c.values, gatherNullMap(c.gatherNullMap, c.values, idx)
+	c.dataColumn.gather(idx)
+	c.numRow = len(idx)
+}
+
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *BaseNullable[T]) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	c.Reset()
 	c.numRow = num
 

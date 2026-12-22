@@ -81,6 +81,18 @@ func (c *ClientInfo) write(ch *conn) {
 	if ch.negotiatedVersion() >= helper.DbmsMinRevisionWithJWTInInterserver {
 		ch.writer.String("") // jwt — not used by external clients
 	}
+
+	if ch.negotiatedVersion() >= helper.DbmsMinRevisionWithClientAgentInClientInfo {
+		ch.writer.String("") // client_agent
+	}
+
+	if ch.negotiatedVersion() >= helper.DbmsMinProtocolVersionWithInternalQueryFlag {
+		ch.writer.Uint8(0) // is_internal
+	}
+
+	if ch.negotiatedVersion() >= helper.DbmsMinProtocolVersionWithInterserverCurrentRoles {
+		ch.writer.Uint8(0) // no current roles, which only servers send to one another
+	}
 }
 
 func (c *ClientInfo) fillOSUserHostNameAndVersionInfo() {

@@ -310,11 +310,33 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 	return nil
 }
 
+// gather replaces the rows by the rows idx names, in order; -1 is an empty
+// object.
+func (c *JSON) gather(idx []int) {
+	c.rows = len(idx)
+	if c.isStringSerialization() {
+		c.jsonStrings.gather(idx)
+		return
+	}
+	for _, col := range c.typedColumns {
+		col.gather(idx)
+	}
+	for _, col := range c.dynamicColumns {
+		col.gather(idx)
+	}
+	if c.sharedData != nil {
+		c.sharedData.gather(idx)
+	}
+}
+
 func (c *JSON) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	c.rows = num
 
 	if c.isStringSerialization() {
-		return c.jsonStrings.ReadRaw(num)
+		return readPrefixedStrings(c.r, func() error { return c.jsonStrings.ReadRaw(num) })
 	}
 	if c.isObjectSerialization() {
 		// Read typed columns first
@@ -347,7 +369,7 @@ func (c *JSON) ReadRaw(num int) error {
 			}
 		} else if c.sharedData != nil {
 			// V2/V3: SharedData is a Map(String, String) column
-			if err := c.sharedData.ReadRaw(num); err != nil {
+			if err := readPrefixedStrings(c.r, func() error { return c.sharedData.ReadRaw(num) }); err != nil {
 				return fmt.Errorf("json: read shared data column: %w", err)
 			}
 			if n := c.sharedData.NumRow(); n != num {
@@ -631,7 +653,7 @@ func (c *JSON) WriteTo(w io.Writer) (int64, error) {
 		c.serializationVersion = jsonStringSerializationVersion
 	}
 	if c.serializationVersion == jsonStringSerializationVersion {
-		return c.jsonStrings.WriteTo(w)
+		return c.jsonStrings.WriteTo(prefixedStringsWriter(w))
 	}
 	// Object mode: write typed columns then dynamic columns
 	var n int64
@@ -658,7 +680,7 @@ func (c *JSON) WriteTo(w io.Writer) (int64, error) {
 		}
 		n += int64(nw)
 	} else if c.sharedData != nil && c.serializationVersion != jsonObjectV1SerializationVersion {
-		nw, err := c.sharedData.WriteTo(w)
+		nw, err := c.sharedData.WriteTo(prefixedStringsWriter(w))
 		n += nw
 		if err != nil {
 			return n, fmt.Errorf("json: write shared data: %w", err)

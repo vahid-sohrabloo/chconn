@@ -17,8 +17,10 @@ import (
 // FixedStringNullable is a column of Nullable(FixedString(N)) ClickHouse data type.
 type FixedStringNullable struct {
 	column
-	dataColumn           *FixedString
-	values               []byte
+	dataColumn *FixedString
+	values     []byte
+	// gatherNullMap is reused by gather.
+	gatherNullMap        []byte
 	indexRemoveKeepIndex int
 }
 
@@ -305,8 +307,24 @@ func (c *FixedStringNullable) SetWriteBufferSize(row int) {
 	c.dataColumn.SetWriteBufferSize(row)
 }
 
+// readNonNull reads num values that are not NULL, as a Sparse column holds them.
+func (c *FixedStringNullable) readNonNull(num int) error {
+	c.Reset()
+	c.values = helper.ResetSlice(c.values, num, true)
+	return c.dataColumn.ReadRaw(num)
+}
+
+// gather replaces the rows by the rows idx names, in order; -1 is NULL.
+func (c *FixedStringNullable) gather(idx []int) {
+	c.gatherNullMap, c.values = c.values, gatherNullMap(c.gatherNullMap, c.values, idx)
+	c.dataColumn.gather(idx)
+}
+
 // ReadRaw reads raw data from the reader. It runs automatically.
 func (c *FixedStringNullable) ReadRaw(num int) error {
+	if c.hasKinds() {
+		return c.readKinds(c, num)
+	}
 	c.Reset()
 	if err := c.r.CheckLen(num, 1); err != nil {
 		return fmt.Errorf("read nullable data: %w", err)
