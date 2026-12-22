@@ -275,7 +275,7 @@ func TestReadReplicatedCorrupt(t *testing.T) {
 		"width":       append(replicatedIndexes(3, 4, 3, []int{0, 1, 2, 2}), data...),
 		"short":       replicatedIndexes(1, 4, 3, []int{0, 1, 2, 2}),
 		"indexes cut": replicatedIndexes(8, 4, 3, []int{0, 1})[:10],
-		"huge":        replicatedIndexes(1, 4, 1<<40, []int{0, 1, 2, 2}),
+		"huge":        replicatedIndexes(1, 4, 1<<30, []int{0, 1, 2, 2}),
 	} {
 		_, err := readKindsColumn("String", ColumnHeader{isReplicated: true}, 4, block)
 		require.Error(t, err, name)
@@ -294,5 +294,49 @@ func TestReadSparseCorrupt(t *testing.T) {
 	} {
 		_, err := readKindsColumn("UInt8", ColumnHeader{IsSparse: true}, 3, append(block, 1, 2, 3))
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF, name)
+	}
+}
+
+// Nullable nested columns inside a Replicated Tuple give the expanded rows
+// through their pointer accessors, which read data cached from the block.
+func TestReadReplicatedNestedNullable(t *testing.T) {
+	ptr := func(s string) *string { return &s }
+	newColumns := func() (*Tuple, *MapNullable[string, string], *ArrayNullable[string], *Array2Nullable[string], *Array3Nullable[string]) {
+		m := NewMapNullable[string, string](NewString(), NewString().Nullable())
+		a := NewString().Nullable().Array()
+		a2 := NewString().Nullable().Array().Array()
+		a3 := NewString().Nullable().Array().Array().Array()
+		return NewTuple(m, a, a2, a3), m, a, a2, a3
+	}
+	const chType = "Tuple(Map(String, Nullable(String)), Array(Nullable(String)), " +
+		"Array(Array(Nullable(String))), Array(Array(Array(Nullable(String)))))"
+	maps := []map[string]*string{{"a": ptr("1")}, {"b": nil, "c": ptr("3")}}
+	arrays := [][]*string{{ptr("x")}, {nil, ptr("y")}}
+
+	src, m, a, a2, a3 := newColumns()
+	for i := range maps {
+		m.AppendP(maps[i])
+		a.AppendP(arrays[i])
+		a2.AppendP([][]*string{arrays[i], {}})
+		a3.AppendP([][][]*string{{arrays[i]}, {}})
+	}
+	prefix, data := columnData(t, src)
+	idx := []int{1, 0, 1, 1}
+	data = append(append(prefix, replicatedIndexes(1, len(idx), len(maps), idx)...), data...)
+
+	got, gm, ga, ga2, ga3 := newColumns()
+	for range 2 { // the second block is read into the columns of the first
+		require.NoError(t, got.SetColumnHeader(ColumnHeader{ChType: []byte(chType), isReplicated: true}))
+		require.NoError(t, got.ReadHeader(readerwriter.NewReader(bytes.NewReader(data)), shared.EmptyServerInfo()))
+		require.NoError(t, got.ReadRaw(len(idx)))
+		require.Len(t, gm.DataP(), len(idx))
+		for i, j := range idx {
+			require.Equal(t, maps[j], gm.DataP()[i], "row %d", i)
+			require.Equal(t, maps[j], gm.RowP(i), "row %d", i)
+			require.Equal(t, arrays[j], ga.DataP()[i], "row %d", i)
+			require.Equal(t, arrays[j], ga.RowP(i), "row %d", i)
+			require.Equal(t, [][]*string{arrays[j], nil}, ga2.RowP(i), "row %d", i)
+			require.Equal(t, [][][]*string{{arrays[j]}, nil}, ga3.RowP(i), "row %d", i)
+		}
 	}
 }

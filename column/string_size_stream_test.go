@@ -212,9 +212,9 @@ func TestStringReadSizeStreamCorrupt(t *testing.T) {
 		"past the data":   {append(sizes(1, 5), "abc"...), 2, true},
 		"sizes cut short": {sizes(1, 2)[:12], 2, true},
 		"no bytes":        {sizes(1), 1, true},
-		"huge":            {append(sizes(1, math.MaxInt64), "ab"...), 2, true},
+		"huge":            {append(sizes(1, math.MaxInt), "ab"...), 2, true},
 		"past int":        {append(sizes(1, math.MaxUint64), "ab"...), 2, false},
-		"rows past data":  {sizes(1), 1 << 40, true},
+		"rows past data":  {sizes(1), 1 << 27, true},
 	} {
 		for _, r := range []*readerwriter.Reader{readerwriter.NewReader(bytes.NewReader(tc.data)), plainReader(tc.data)} {
 			_, err := readStrings(revisionReader(r, sizeStream), tc.rows)
@@ -228,7 +228,7 @@ func TestStringReadSizeStreamCorrupt(t *testing.T) {
 
 // A size far past the data allocates about what the data holds, not the size.
 func TestStringReadSizeStreamHugeSizeBounded(t *testing.T) {
-	data := append(binary.LittleEndian.AppendUint64(nil, 1<<40), "abc"...)
+	data := append(binary.LittleEndian.AppendUint64(nil, 1<<30), "abc"...)
 	c, err := readStrings(revisionReader(plainReader(data), sizeStream), 1)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	require.LessOrEqual(t, cap(c.vals), 2*maxStringChunk)

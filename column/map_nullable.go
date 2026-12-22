@@ -85,10 +85,21 @@ func (c *MapNullable[K, V]) ReadRaw(num int) error {
 		return err
 	}
 
+	c.cacheData()
+	return nil
+}
+
+// cacheData keeps the keys and values DataP and RowP read.
+func (c *MapNullable[K, V]) cacheData() {
 	c.keyColumnData = c.keyColumn.(Column[K]).Data()
 	c.valueColumnData = c.valueColumn.DataP()
+}
 
-	return nil
+// gather replaces the rows by the rows idx names, in order; -1 is an empty
+// map.
+func (c *MapNullable[K, V]) gather(idx []int) {
+	c.Map.gather(idx)
+	c.cacheData()
 }
 
 // ValueColumn return the value column
