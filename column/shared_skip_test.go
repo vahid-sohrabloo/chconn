@@ -35,7 +35,7 @@ func TestSkipSharedValue(t *testing.T) {
 	}
 	limits := 0
 	for name, data := range values {
-		read, skip := newSharedReader(data, newJSONKeys(1)), newSharedReader(data, nil)
+		read, skip := newSharedReader(data, newJSONKeys(1), nil), newSharedReader(data, nil, nil)
 		typ, err := read.readType(1)
 		require.NoError(t, err, name)
 		_, err = skip.readType(1)

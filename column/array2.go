@@ -58,8 +58,9 @@ func (c *Array2[T]) Row(row int) [][]T {
 	}
 	var val [][]T
 	lastRow := c.offsetColumn.Row(row)
+	dataColumn := c.dataColumn.(Column[[]T])
 	for ; lastOffset < lastRow; lastOffset++ {
-		val = append(val, c.dataColumn.(*Array[T]).Row(int(lastOffset)))
+		val = append(val, dataColumn.Row(int(lastOffset)))
 	}
 	return val
 }
@@ -94,7 +95,7 @@ func (c *Array2[T]) Scan(row int, dest any) error {
 
 func (c *Array2[T]) Append(v [][]T) {
 	c.AppendLen(len(v))
-	c.dataColumn.(*Array[T]).AppendMulti(v...)
+	c.dataColumn.(Column[[]T]).AppendMulti(v...)
 }
 
 // appendsExactly reports a slice of the column's own element type that its
@@ -119,7 +120,7 @@ func (c *Array2[T]) AppendAny(value any) error {
 func (c *Array2[T]) AppendMulti(v ...[][]T) {
 	for _, v := range v {
 		c.AppendLen(len(v))
-		c.dataColumn.(*Array[T]).AppendMulti(v...)
+		c.dataColumn.(Column[[]T]).AppendMulti(v...)
 	}
 }
 

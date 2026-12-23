@@ -216,6 +216,19 @@ func TestMemberOrderOfColumns(t *testing.T) {
 		"d", "dynamicType", d)
 }
 
+// The server orders the values of an Enum by number, and the types by that name.
+func TestMemberOrderOfEnums(t *testing.T) {
+	ctx, _, o := memberConn(t)
+	b, z := column.New[int8](), column.New[int8]()
+	b.SetType([]byte("Enum8('b' = 2, 'a' = 1)"))
+	z.SetType([]byte("Enum8('aa' = 5,'z' = 1)"))
+	d := column.NewDynamic(b, z)
+	b.Append(2)
+	z.Append(5)
+	requireInsertedAs(ctx, t, o, "Dynamic", "SELECT arrayJoin(['b'::Enum8('b' = 2, 'a' = 1)::Dynamic, "+
+		"'aa'::Enum8('aa' = 5, 'z' = 1)::Dynamic]) AS d", "d", "dynamicType", d)
+}
+
 // NULLs of a LowCardinality in a Dynamic made by hand are no empty strings.
 func TestDynamicLowCardinalityNullable(t *testing.T) {
 	ctx, _, o := memberConn(t)

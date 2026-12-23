@@ -140,7 +140,13 @@ func TestColMapping_DateTime(t *testing.T) {
 		info, err := colMapping("time.Time", "DateTime64(3)")
 		require.NoError(t, err)
 		assert.Equal(t, "*column.Date[types.DateTime64]", info.fieldType)
-		assert.Equal(t, "column.NewDate[types.DateTime64]()", info.constructor)
+		assert.Equal(t, "column.NewDate[types.DateTime64]().SetPrecision(3)", info.constructor)
+	})
+
+	t.Run("time.Time/DateTime64(6, 'UTC')", func(t *testing.T) {
+		info, err := colMapping("time.Time", "DateTime64(6, 'UTC')")
+		require.NoError(t, err)
+		assert.Equal(t, "column.NewDate[types.DateTime64]().SetPrecision(6)", info.constructor)
 	})
 
 	t.Run("uint32/DateTime", func(t *testing.T) {
@@ -392,6 +398,22 @@ func TestColMapping_Point(t *testing.T) {
 		assert.Equal(t, "column.NewPoint().Array().Array()", info.constructor)
 	})
 
+	t.Run("lines", func(t *testing.T) {
+		info, err := colMapping("[]types.Point", "LineString")
+		require.NoError(t, err)
+		assert.Equal(t, "column.NewPoint().Array()", info.constructor)
+		info, err = colMapping("[][]types.Point", "MultiLineString")
+		require.NoError(t, err)
+		assert.Equal(t, "column.NewPoint().Array().Array()", info.constructor)
+	})
+
+	t.Run("too deep", func(t *testing.T) {
+		for _, chType := range []string{"Array(Array(MultiLineString))", "Array(Array(Array(LineString)))", "Array(MultiPolygon)"} {
+			_, err := colMapping("[][][][]types.Point", chType)
+			require.ErrorContains(t, err, "three levels", chType)
+		}
+	})
+
 	t.Run("[][][]types.Point/MultiPolygon", func(t *testing.T) {
 		info, err := colMapping("[][][]types.Point", "MultiPolygon")
 		require.NoError(t, err)
@@ -430,7 +452,7 @@ func TestColMapping_NullableDateTime(t *testing.T) {
 		info, err := colMapping("*time.Time", "Nullable(DateTime64(3))")
 		require.NoError(t, err)
 		assert.Equal(t, "*column.DateNullable[types.DateTime64]", info.fieldType)
-		assert.Equal(t, "column.NewDate[types.DateTime64]().Nullable()", info.constructor)
+		assert.Equal(t, "column.NewDate[types.DateTime64]().SetPrecision(3).Nullable()", info.constructor)
 	})
 }
 

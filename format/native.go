@@ -8,6 +8,7 @@ import (
 
 	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
 )
@@ -61,7 +62,7 @@ func (n *NativeWriter) WriteBlock(columns ...column.ColumnCore) error {
 	for _, col := range columns {
 		n.headerWriter.Reset()
 		n.headerWriter.ByteString(col.Name())
-		n.headerWriter.ByteString(col.Type())
+		n.headerWriter.ByteString(helper.QuoteSkips(col.Type()))
 		// A column of no rows has no data, not even a serialization prefix.
 		if numRows > 0 {
 			col.HeaderWriter(n.headerWriter)
