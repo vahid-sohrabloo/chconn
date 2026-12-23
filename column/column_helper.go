@@ -582,6 +582,9 @@ func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore,
 		}
 		return type2Column(rtype.Elem(), arrayLevel+1, false)
 	case reflect.Pointer:
+		if isPointerCycle(rtype) {
+			return nil, fmt.Errorf("unsupported type: %s", rtype)
+		}
 		return type2Column(rtype.Elem(), arrayLevel, true)
 	// TODO: support map and struct types
 	default:

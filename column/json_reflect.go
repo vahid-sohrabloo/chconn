@@ -240,8 +240,8 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 // flattenObject adds the paths of v when it is an object with typed paths below
 // path. It returns false for another value, which is that of path.
 func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, depth int) (bool, error) {
-	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
-		if v.IsNil() {
+	for n := 0; v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface; n++ {
+		if v.IsNil() || n == maxJSONPathDepth { // a pointer can point to itself
 			return false, nil
 		}
 		v = v.Elem()
@@ -450,6 +450,17 @@ func (c *JSON) scanBelow(row int, field reflect.Value, path string) error {
 	return nil
 }
 
+// isPointerCycle reports whether t is a pointer type that points to itself.
+func isPointerCycle(t reflect.Type) bool {
+	for range maxJSONPathDepth {
+		if t.Kind() != reflect.Pointer {
+			return false
+		}
+		t = t.Elem()
+	}
+	return true
+}
+
 // scanTypedObjects reads the structs that have an object at a typed path, j
 // before j.k, and returns their index chains.
 func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Value, prefix string) (objects [][]int, err error) {
@@ -592,7 +603,7 @@ func assignShared(dest reflect.Value, v any) error {
 	}
 	src := reflect.ValueOf(v)
 	switch {
-	case dest.Kind() == reflect.Pointer:
+	case dest.Kind() == reflect.Pointer && !isPointerCycle(dest.Type()):
 		dest.Set(reflect.New(dest.Type().Elem()))
 		return assignShared(dest.Elem(), v)
 	case dest.Kind() == reflect.Interface:

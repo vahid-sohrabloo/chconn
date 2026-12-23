@@ -595,7 +595,7 @@ func (c *JSON) appendToDynamic(path string, val any) error {
 // nil pointer, what another pointer points to, and an int or uint as 64 bits.
 func dynamicPathValue(val any) any {
 	rv := reflect.ValueOf(val)
-	for rv.Kind() == reflect.Pointer {
+	for n := 0; rv.Kind() == reflect.Pointer && n < maxJSONPathDepth; n++ { // a pointer can point to itself
 		if rv.IsNil() {
 			return nil
 		}
@@ -769,6 +769,10 @@ func (c *JSON) Scan(row int, dest any) error {
 		return c.jsonStrings.Scan(row, dest)
 	}
 	if c.isObjectSerialization() {
+		if isNilPointer(dest) {
+			//nolint:err113
+			return fmt.Errorf("json: cannot scan into a nil %T", dest)
+		}
 		switch d := dest.(type) {
 		case *map[string]any:
 			obj, err := c.rowObject(row)
@@ -798,6 +802,9 @@ func (c *JSON) Scan(row int, dest any) error {
 			}
 			if rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Map {
 				return c.scanIntoMap(row, rv.Elem())
+			}
+			if isPointerCycle(rv.Type()) {
+				return fmt.Errorf("json: unsupported scan destination %T", dest)
 			}
 			if ok, err := scanIntoPointer(dest, false, func(d any) error { return c.Scan(row, d) }); ok {
 				return err
