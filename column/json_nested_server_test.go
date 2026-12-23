@@ -46,7 +46,7 @@ func TestJSONObjectAtTypedPathOnServer(t *testing.T) {
 
 		const read = "concat(toString(d), toString(JSONAllPathsWithTypes(d)), toString(d.j))"
 		want := selectStrings(t, conn, o, "SELECT "+read+" FROM (SELECT '"+string(text)+"'::"+typ+" AS d)")[0]
-		if info := conn.ServerInfo(); info.MajorVersion >= 26 || !strings.Contains(typ, "j.") { // see objectAt
+		if chVersionAtLeast(conn.ServerInfo(), 26, 3) || !strings.Contains(typ, "j.") { // see objectAt
 			assert.Equal(t, []string{want, want}, selectStrings(t, conn, o, "SELECT "+read+" FROM "+table), typ)
 		}
 

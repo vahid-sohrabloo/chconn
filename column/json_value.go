@@ -194,7 +194,7 @@ func (c *JSON) flattenBelow(m, out map[string]any, prefix string, depth int) err
 
 // objectAt returns what the typed path gets for an object, a map or a struct,
 // there: nil when path is not typed. With whole false the keys of the object are
-// paths of their own: when some of them are typed, as in ClickHouse 26.3 (25.8
+// paths of their own: when some of them are typed, as in ClickHouse 26.3 (26.2
 // gives j the object, and j.a its default). They are too for a column that takes
 // a NULL and not the object.
 func (c *JSON) objectAt(path string, object any) (own any, whole bool) {
