@@ -116,12 +116,12 @@ func TestSharedJSONTypedPathsLimit(t *testing.T) {
 }
 
 func TestJSONKeysBound(t *testing.T) {
-	keys := newJSONKeys(1)
+	keys := newJSONKeys(maxJSONDynamicPaths) // of the 10,000 values of a row
 	total := 0
 	for i := range 1000 {
 		total += len(keys.split(strings.Repeat(".", 500) + strconv.Itoa(i)))
 	}
-	assert.LessOrEqual(t, total, 140_000)
+	assert.LessOrEqual(t, total, 40_000)
 	assert.Equal(t, []string{"a", "b"}, keys.split("a.b"))
 }
 

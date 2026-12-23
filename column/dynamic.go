@@ -1,6 +1,7 @@
 package column
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -38,6 +39,8 @@ type Dynamic struct {
 	// columnsRead          map[string]ColumnCore
 	sharedVariant    *SharedVariant
 	bitmapDeleteKeep bitmap.Bitmap
+	// sent are the members of the last header written for the block read.
+	sent []ColumnCore
 }
 
 // NewDynamic creates a new Dynamic column that can hold values of different types at runtime.
@@ -146,6 +149,8 @@ func (c *Dynamic) ReadRaw(num int) error {
 func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
 	c.appendErr = nil
 	c.readMode = false
+	clear(c.sent) // the columns it names may be large
+	c.sent = c.sent[:0]
 	clear(c.columnsAppend)
 	c.discriminatorsAppend = c.discriminatorsAppend[:0]
 	c.forgetAppendRows()
@@ -187,7 +192,7 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 		if err != nil {
 			return fmt.Errorf("dynamic: read variant type len: %w", err)
 		}
-		if err := r.CheckLen(int(strLen), 1); err != nil {
+		if err := r.CheckLen(int(min(strLen, maxDynamicTypeNameLen+1)), 1); err != nil {
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
 		}
 		if strLen > maxDynamicTypeNameLen {
@@ -512,7 +517,27 @@ func (c *Dynamic) structType() string {
 // WriteTo write data to ClickHouse.
 // it uses internally
 func (c *Dynamic) WriteTo(w io.Writer) (int64, error) {
+	appended := c.withDynamicColumn && !c.readMode
+	if appended && len(c.discriminatorsAppend) == 0 {
+		return 0, nil
+	}
+	if appended && !c.headerHasRows() || c.readMode && len(c.sent) > 0 && !slices.Equal(c.sent, c.variant.columns) {
+		//nolint:err113
+		return 0, errors.New("dynamic: the rows changed after the header was written")
+	}
 	return c.variant.WriteTo(w)
+}
+
+// headerHasRows says if the variant that HeaderWriter made of the appended rows
+// has the rows as they are.
+func (c *Dynamic) headerHasRows() bool {
+	return c.variant != nil && len(c.variant.columns) == len(c.columnsAppend)+1 &&
+		slices.EqualFunc(c.variant.discriminators.values, c.discriminatorsAppend, func(d uint8, col ColumnCore) bool {
+			if col == nil {
+				return d == 255
+			}
+			return d == col.getLocationInParent()
+		})
 }
 
 // HeaderWriter writes header data to writer
@@ -530,6 +555,12 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 			}
 			c.variant.discriminators.Append(col.getLocationInParent())
 		}
+	}
+
+	clear(c.sent)
+	c.sent = c.sent[:0]
+	if c.readMode {
+		c.sent = append(c.sent, c.variant.columns...)
 	}
 
 	w.Uint64(2)

@@ -454,8 +454,7 @@ func (c *column) readReplicatedIndexes(num int) (int, error) {
 	if err := c.r.CheckLen(num, int(width)); err != nil {
 		return 0, err
 	}
-	c.kindBytes = helper.ResetSlice(c.kindBytes, num*int(width), false)
-	if _, err := c.r.Read(c.kindBytes); err != nil {
+	if c.kindBytes, err = readValues(c.r, c.kindBytes, num*int(width), 1, false); err != nil {
 		return 0, err
 	}
 	rows, err := c.r.Uvarint()

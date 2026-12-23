@@ -831,8 +831,9 @@ func readServerInfoExtended(srv *shared.ServerInfo, r *readerwriter.Reader, v ui
 		if err != nil {
 			return &readError{"ServerInfo: could not read server password complexity rules: len", err}
 		}
-		srv.PasswordPatterns = make([]shared.ServerInfoPasswordRules, lenRules)
-		for i := range lenRules {
+		// Appended, not allocated up front: lenRules may be corrupt.
+		srv.PasswordPatterns = make([]shared.ServerInfoPasswordRules, 0, min(lenRules, 16))
+		for range lenRules {
 			var rule shared.ServerInfoPasswordRules
 			if rule.Pattern, err = r.String(); err != nil {
 				return &readError{"ServerInfo: could not read server password complexity rules: pattern", err}
@@ -840,7 +841,7 @@ func readServerInfoExtended(srv *shared.ServerInfo, r *readerwriter.Reader, v ui
 			if rule.Message, err = r.String(); err != nil {
 				return &readError{"ServerInfo: could not read server password complexity rules: pattern", err}
 			}
-			srv.PasswordPatterns[i] = rule
+			srv.PasswordPatterns = append(srv.PasswordPatterns, rule)
 		}
 	}
 	if v >= helper.DbmsMinRevisionWithInterserverSecretV2 {

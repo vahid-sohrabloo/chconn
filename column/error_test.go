@@ -114,8 +114,7 @@ func selectColumnReadStart(t *testing.T) int {
 	require.NoError(t, err)
 
 	col := column.New[uint64]()
-	stmt, err := c.Select(context.Background(),
-		"SELECT number FROM system.numbers LIMIT 1", col)
+	stmt, err := selectWithoutProgress(c, "SELECT number FROM system.numbers LIMIT 1", col)
 	require.NoError(t, err)
 	// readsBeforeNext is the count right before stmt.Next() starts reading column headers
 	readsBeforeNext := count
@@ -140,8 +139,7 @@ func selectColumnReadStart(t *testing.T) int {
 			continue
 		}
 		col := column.New[uint64]()
-		stmt, err := c.Select(context.Background(),
-			"SELECT number FROM system.numbers LIMIT 1", col)
+		stmt, err := selectWithoutProgress(c, "SELECT number FROM system.numbers LIMIT 1", col)
 		if err != nil {
 			continue
 		}
@@ -152,6 +150,14 @@ func selectColumnReadStart(t *testing.T) int {
 	}
 	t.Fatal("could not find selectColumnReadStart")
 	return 0
+}
+
+// selectWithoutProgress selects with no Progress packets before the data: a slow
+// server sends them, and the tests that count reads then fail at another one.
+func selectWithoutProgress(c chconn.Conn, query string, columns ...column.ColumnCore) (chconn.SelectStmt, error) {
+	return c.SelectWithOption(context.Background(), query, &chconn.QueryOptions{
+		Settings: chconn.Settings{{Name: "interactive_delay", Value: "3600000000"}}, // an hour in microseconds
+	}, columns...)
 }
 
 type readCounterHelper struct {
@@ -253,7 +259,7 @@ func TestSelectReadLCError(t *testing.T) {
 			c, err := chconn.ConnectConfig(context.Background(), config)
 			assert.NoError(t, err)
 			col := column.NewString().LC()
-			stmt, err := c.Select(context.Background(), "SELECT toLowCardinality(toString(number)) as t FROM system.numbers LIMIT 1;", col)
+			stmt, err := selectWithoutProgress(c, "SELECT toLowCardinality(toString(number)) as t FROM system.numbers LIMIT 1;", col)
 			require.NoError(t, err)
 			stmt.Next()
 
@@ -382,7 +388,7 @@ func TestSelectReadArrayError(t *testing.T) {
 			c, err := chconn.ConnectConfig(context.Background(), config)
 			assert.NoError(t, err)
 			col := column.New[uint64]().Array()
-			stmt, err := c.Select(context.Background(), "SELECT array(number,number) as t FROM system.numbers LIMIT 1;", col)
+			stmt, err := selectWithoutProgress(c, "SELECT array(number,number) as t FROM system.numbers LIMIT 1;", col)
 			require.NoError(t, err)
 			stmt.Next()
 
@@ -501,7 +507,7 @@ func TestSelectReadArrayNullableError(t *testing.T) {
 			c, err := chconn.ConnectConfig(context.Background(), config)
 			assert.NoError(t, err)
 			col := column.New[uint64]().Nullable().Array()
-			stmt, err := c.Select(context.Background(), "SELECT array(toNullable(number)) as t FROM system.numbers LIMIT 1;", col)
+			stmt, err := selectWithoutProgress(c, "SELECT array(toNullable(number)) as t FROM system.numbers LIMIT 1;", col)
 			require.NoError(t, err)
 			stmt.Next()
 
@@ -549,7 +555,7 @@ func TestSelectReadNullableError(t *testing.T) {
 			c, err := chconn.ConnectConfig(context.Background(), config)
 			assert.NoError(t, err)
 			col := column.New[uint64]().Nullable()
-			stmt, err := c.Select(context.Background(), "SELECT toNullable(number) as t FROM system.numbers LIMIT 1;", col)
+			stmt, err := selectWithoutProgress(c, "SELECT toNullable(number) as t FROM system.numbers LIMIT 1;", col)
 			require.NoError(t, err)
 			stmt.Next()
 
@@ -678,7 +684,7 @@ func TestSelectReadArray2Error(t *testing.T) {
 			c, err := chconn.ConnectConfig(context.Background(), config)
 			assert.NoError(t, err)
 			col := column.New[uint64]().Array().Array()
-			stmt, err := c.Select(context.Background(), "SELECT array(array(number,number)) as t FROM system.numbers LIMIT 1;", col)
+			stmt, err := selectWithoutProgress(c, "SELECT array(array(number,number)) as t FROM system.numbers LIMIT 1;", col)
 			require.NoError(t, err)
 			stmt.Next()
 
@@ -806,7 +812,7 @@ func TestSelectReadArray3Error(t *testing.T) {
 			c, err := chconn.ConnectConfig(context.Background(), config)
 			assert.NoError(t, err)
 			col := column.New[uint64]().Array().Array().Array()
-			stmt, err := c.Select(context.Background(), "SELECT array(array(array(number,number))) as t FROM system.numbers LIMIT 1;", col)
+			stmt, err := selectWithoutProgress(c, "SELECT array(array(array(number,number))) as t FROM system.numbers LIMIT 1;", col)
 			require.NoError(t, err)
 			stmt.Next()
 
@@ -928,7 +934,7 @@ func TestSelectReadTupleError(t *testing.T) {
 			col := column.New[uint8]()
 
 			colTuple := column.NewTuple(col)
-			stmt, err := c.Select(context.Background(), "SELECT tuple(1) as t;", colTuple)
+			stmt, err := selectWithoutProgress(c, "SELECT tuple(1) as t;", colTuple)
 			require.NoError(t, err)
 			stmt.Next()
 			assert.EqualError(t, stmt.Err(), tt.wantErr)
@@ -1073,7 +1079,7 @@ func TestSelectReadMapError(t *testing.T) {
 			colValue = column.New[uint64]()
 
 			col := column.NewMap(colKey, colValue)
-			stmt, err := c.Select(context.Background(), "SELECT map(number,number) as t FROM system.numbers LIMIT 1;", col)
+			stmt, err := selectWithoutProgress(c, "SELECT map(number,number) as t FROM system.numbers LIMIT 1;", col)
 			require.NoError(t, err)
 			stmt.Next()
 

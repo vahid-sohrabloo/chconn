@@ -282,20 +282,10 @@ func (c *Base[T]) gather(idx []int) {
 }
 
 func (c *Base[T]) readBuffer() error {
-	if err := c.r.CheckLen(c.numRow, c.size); err != nil {
-		return err
-	}
-	// Reset the values slice to the correct length
-	c.values = helper.ResetSlice(c.values, c.numRow, true)
-	if c.numRow > 0 {
-		// Read directly into our typed slice through the byte view
-		_, err := c.r.Read(helper.ConvertToByte(c.values, c.size))
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+	var err error
+	c.values, err = readValues(c.r, c.values, c.numRow, c.size, true)
+	c.numRow = len(c.values)
+	return err
 }
 
 // ReadHeader reads header data from reader
