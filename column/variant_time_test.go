@@ -107,6 +107,19 @@ func TestVariantTimeMember(t *testing.T) {
 	far := time.Date(2280, 1, 1, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, v.AppendAny([]time.Time{time.Unix(0, 1), far, far}))
 	assert.Equal(t, 1, some.NumRow())
+	// A time before 1970 is no day of a Date, however near.
+	seconds := NewDate[types.DateTime]().Array()
+	v = NewVariant(NewDate[types.Date]().Array(), seconds)
+	require.NoError(t, v.AppendAny([]time.Time{time.Date(1969, 12, 31, 12, 0, 0, 0, time.UTC), tm}))
+	assert.Equal(t, 1, seconds.NumRow())
+	// A value of shared parts is not walked where no member holds times.
+	var shared any = 1
+	for range 60 {
+		shared = map[string]any{"a": shared, "b": shared}
+	}
+	v = NewVariant(NewDynamic().Array())
+	require.NoError(t, v.AppendAny([]any{shared}))
+	require.Error(t, v.ValidateInsert())
 	type nested []nested
 	require.NoError(t, NewVariant(NewDynamic().Array()).AppendAny(nested{}))
 	cyclic := map[string]any{}
@@ -117,6 +130,12 @@ func TestVariantTimeMember(t *testing.T) {
 	v = NewVariant(nullDates, nullTimes)
 	require.NoError(t, v.AppendAny([]*time.Time{&tm, nil}))
 	assert.Equal(t, 1, nullTimes.NumRow())
+
+	// A Dynamic counts only the rows its columns took.
+	d := NewDynamic()
+	require.Error(t, d.AppendAny((*int64)(nil)))
+	require.NoError(t, d.AppendAny(int64(5)))
+	assert.Equal(t, []any{int64(5)}, []any{d.RowAny(0)})
 
 	// A value of a member's own type still goes to that member.
 	v = NewVariant(date, milli)

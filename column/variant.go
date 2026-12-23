@@ -231,8 +231,8 @@ func (c *Variant) memberFor(value any, takes func(ColumnCore) bool) ColumnCore {
 		return nil
 	}
 	best := c.columns[first]
-	if _, ok := best.(timeRanker); !ok {
-		return best
+	if timeRankOf(best, nil, "") == 0 {
+		return best // no column of times: the times in value do not matter
 	}
 	times := make(valueTimes)
 	times.add("", reflect.ValueOf(value), make(map[unsafe.Pointer]bool))
@@ -251,7 +251,8 @@ func (c *Variant) memberFor(value any, takes func(ColumnCore) bool) ColumnCore {
 // timeRanker is a column of dates or times, or one that holds such columns.
 type timeRanker interface {
 	// timeRank orders columns by how much they keep of the times at side of a
-	// value; 0 is no time column, or no times. Ranks can be added.
+	// value; 0 is no time column, or no times. Ranks can be added. For nil
+	// times it only tells whether there is a time column.
 	timeRank(times valueTimes, side string) int
 }
 

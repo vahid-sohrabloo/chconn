@@ -177,13 +177,16 @@ func (c *Date[T]) canAppend(value any) bool {
 
 func (c *Date[T]) timeRank(times valueTimes, side string) int {
 	// First how many times are in the range of the column, then how many it
-	// keeps as they are, then its precision.
-	const inRange, exact = 1 << 36, 1 << 8
+	// keeps as they are, then its precision, also in a sum of many sides.
+	const inRange, exact = 1 << 38, 1 << 14
+	if times == nil {
+		return 1
+	}
 	if len(times[side]) == 0 {
 		return 0
 	}
 	var zero T
-	rank, cut := 1, 48*time.Hour // of a day, in any time zone
+	rank, cut := 1, time.Duration(0) // a date, compared as one
 	switch any(zero).(type) {
 	case types.DateTime64:
 		// Exactly the digits past the precision.
@@ -198,7 +201,7 @@ func (c *Date[T]) timeRank(times valueTimes, side string) int {
 		// read: a DateTime64 of 1970-01-01 is read as no time.
 		held := zero.FromTime(t, c.precision).ToTime(time.UTC, c.precision)
 		lost := held.Sub(t).Abs()
-		if lost < cut {
+		if lost < cut || cut == 0 && held.Format(time.DateOnly) == t.Format(time.DateOnly) {
 			rank += inRange
 		}
 		if lost == 0 {

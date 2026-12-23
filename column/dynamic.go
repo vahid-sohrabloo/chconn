@@ -286,8 +286,11 @@ func (c *Dynamic) AppendAny(value any) error {
 		}
 		c.columnsAppend[rtype] = column
 	}
+	if err := column.AppendAny(value); err != nil {
+		return err
+	}
 	c.discriminatorsAppend = append(c.discriminatorsAppend, column)
-	return column.AppendAny(value)
+	return nil
 }
 
 // appendRead preserves the decoded member columns, including shared values, and
