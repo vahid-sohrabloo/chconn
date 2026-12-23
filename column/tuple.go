@@ -301,6 +301,7 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 		)
 	}
 
+	c.isNamed = false
 	for i, col := range c.columns {
 		if len(columnsTuple[i].Name) != 0 {
 			c.isNamed = true

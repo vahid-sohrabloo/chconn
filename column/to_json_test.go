@@ -31,6 +31,18 @@ func TestTupleToJSONEscapesNames(t *testing.T) {
 	assert.Equal(t, `{a\"b:x,c\\d:1,é:2}`, string(col.ToJSON(0, true, nil)))
 }
 
+// The names in JSON are those of the last header.
+func TestTupleToJSONNamesOfLastHeader(t *testing.T) {
+	col := NewTuple(NewString())
+	require.NoError(t, col.AppendAny([]any{"v"}))
+	for _, tc := range [][2]string{
+		{"Tuple(a String)", `{"a":"v"}`}, {"Tuple(String)", `["v"]`}, {"Tuple(`b\"` String)", `{"b\"":"v"}`},
+	} {
+		require.NoError(t, col.SetColumnHeader(ColumnHeader{ChType: []byte(tc[0])}))
+		requireJSON(t, tc[1], col, 0)
+	}
+}
+
 func TestMapToJSONKeys(t *testing.T) {
 	type tuple struct {
 		Col1 string
