@@ -3,6 +3,7 @@ package helper
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"strconv"
 )
 
@@ -218,6 +219,19 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 		return nil, err
 	}
 	return append(columns, colData), nil
+}
+
+// quotedOrComma matches a quoted name, or a comma outside of one.
+var quotedOrComma = regexp.MustCompile("(?s)'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|, *")
+
+// SpaceTypes returns the type b with the server's one space after each comma.
+func SpaceTypes(b []byte) []byte {
+	return quotedOrComma.ReplaceAllFunc(b, func(m []byte) []byte {
+		if m[0] == ',' {
+			return []byte(", ")
+		}
+		return m
+	})
 }
 
 func SplitNameType(b []byte) (ColumnData, error) {

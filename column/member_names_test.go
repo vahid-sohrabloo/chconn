@@ -1,0 +1,168 @@
+package column
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
+	"github.com/vahid-sohrabloo/chconn/v3/shared"
+)
+
+func byType(t *testing.T, chType string, arrayLevel int, nullable, lc bool) ColumnCore {
+	t.Helper()
+	col, err := ColumnByType([]byte(chType), arrayLevel, nullable, lc, "UTC")
+	require.NoError(t, err, chType)
+	return col
+}
+
+// dynamicNames returns the names in the header d writes.
+func dynamicNames(t *testing.T, d *Dynamic) []string {
+	t.Helper()
+	w := readerwriter.NewWriter()
+	d.HeaderWriter(w)
+	r := readerwriter.NewReader(w.Output())
+	_, err := r.Uint64()
+	require.NoError(t, err)
+	n, err := r.Uvarint()
+	require.NoError(t, err)
+	names := make([]string, n)
+	for i := range names {
+		names[i], err = r.String()
+		require.NoError(t, err)
+	}
+	return names
+}
+
+// A column made by hand has the name it makes itself, whatever its Type is.
+func TestMemberNamesOfColumns(t *testing.T) {
+	columns := []struct {
+		name string // the same as in v3.4.0
+		make func() ColumnCore
+	}{
+		{"UInt8", func() ColumnCore { return New[uint8]() }},
+		{"String", func() ColumnCore { return NewString() }},
+		{"Array(String)", func() ColumnCore { return NewString().Array() }},
+		{"Tuple(Float64, Float64)", func() ColumnCore { return NewPoint() }},
+		{
+			"Array(Tuple(Float64, Float64))",
+			func() ColumnCore { return NewPoint().Array() },
+		},
+		{"Map(String, Int64)", func() ColumnCore { return NewMap(NewString(), New[int64]()) }},
+		{"Array(UInt8)", func() ColumnCore { return byType(t, "UInt8", 1, false, false) }},
+		{"Nullable(UInt8)", func() ColumnCore { return byType(t, "UInt8", 0, true, false) }},
+		{"LowCardinality(String)", func() ColumnCore { return byType(t, "String", 0, false, true) }},
+		{
+			"Array(LowCardinality(UInt8))",
+			func() ColumnCore { return byType(t, "UInt8", 1, false, true) },
+		},
+		{
+			"Tuple(UInt8, String)",
+			func() ColumnCore { return byType(t, "Tuple(UInt8,String)", 0, false, false) },
+		},
+		{
+			"Tuple(UInt8, UInt16)",
+			func() ColumnCore { return byType(t, "Tuple(UInt8, UInt16)", 0, false, false) },
+		},
+	}
+	for i, a := range columns {
+		assert.Equal(t, []string{a.name}, dynamicNames(t, NewDynamic(a.make())))
+		for j, b := range columns {
+			if i == j {
+				continue
+			}
+			names := []string{a.name, b.name}
+			slices.Sort(names)
+			first := a.make()
+			v := NewVariant(first, b.make())
+			assert.Equal(t, slices.Index(names, a.name), int(first.getLocationInParent()), names)
+			assert.Equal(t, names, dynamicNames(t, NewDynamic(a.make(), b.make())))
+			chType := "Variant(" + strings.Join(names, ", ") + ")"
+			require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}), names)
+			assert.Equal(t, chType, v.FullType())
+		}
+	}
+	for _, chType := range []string{"Tuple(UInt8, String)", "Tuple(UInt8,String)"} {
+		assert.Panics(t, func() {
+			NewDynamic(byType(t, "Tuple(UInt8, String)", 0, false, false), byType(t, chType, 0, false, false))
+		})
+	}
+}
+
+// The names in the text of a type are the server's, but for the spaces.
+func TestMemberNamesOfVariantType(t *testing.T) {
+	for text, want := range map[string]string{
+		"Variant(Tuple(UInt8,UInt16),Tuple(UInt8,String),Point)":      "Variant(Point, Tuple(UInt8, String), Tuple(UInt8, UInt16))",
+		"Variant(UInt8, Ring, String, Array(Date))":                   "Variant(Array(Date), Ring, String, UInt8)",
+		"Variant(String,Enum8('a,b' = 1,'c\\',d' = 2))":               "Variant(Enum8('a,b' = 1, 'c\\',d' = 2), String)",
+		"Variant(Tuple(`x,y` UInt8,b Point), Nested(a UInt8,b Ring))": "Variant(Nested(a UInt8, b Ring), Tuple(`x,y` UInt8, b Point))",
+	} {
+		assert.Equal(t, want, byType(t, text, 0, false, false).FullType())
+		d := NewDynamic(byType(t, text, 0, false, false))
+		assert.Equal(t, []string{want}, dynamicNames(t, d))
+	}
+}
+
+// A Dynamic that was read is written with the names it was read with, and a
+// value appended goes to the column of its own type first.
+func TestDynamicKeepsReadNames(t *testing.T) {
+	const aggregate = "SimpleAggregateFunction(anyLast, String)"
+	read := func(names ...string) *Dynamic {
+		w := readerwriter.NewWriter()
+		w.Uint64(2)
+		w.Uvarint(uint64(len(names)))
+		for _, name := range names {
+			w.String(name)
+		}
+		w.Uint64(0)
+		d := NewDynamic()
+		require.NoError(t, d.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
+		require.NoError(t, d.ReadHeader(readerwriter.NewReader(w.Output()), &shared.ServerInfo{Timezone: "UTC"}))
+		require.NoError(t, d.ReadRaw(0))
+		return d
+	}
+	names := []string{"Array(Point)", "Nested(a UInt8, b String)", "Point", "Ring", aggregate, "String"}
+	d := read(names...)
+	assert.Equal(t, names, dynamicNames(t, d))
+	require.NoError(t, d.AppendAny("x"))
+	require.NoError(t, d.AppendAny(int64(1)))
+	assert.Equal(t, slices.Insert(slices.Clone(names), 1, "Int64"), dynamicNames(t, d))
+	assert.Equal(t, []any{"x", int64(1)}, d.Data())
+	col, _ := d.variant.RowPos(0)
+	assert.Equal(t, "String", d.variant.memberName(int(col)))
+	_, err := d.WriteTo(io.Discard)
+	require.NoError(t, err)
+
+	names = names[:0]
+	for i := 1; i < maxDynamicTypes; i++ {
+		names = append(names, fmt.Sprintf("FixedString(%d)", i))
+	}
+	d = read(append(names, aggregate)...)
+	require.NoError(t, d.AppendAny("x"), "with no place for a String")
+	assert.Equal(t, []any{"x"}, d.Data())
+}
+
+// Members with names are in the order of these.
+func TestVariantNamedMembers(t *testing.T) {
+	const chType = "Variant(a UInt8, b String)"
+	v := byType(t, chType, 0, false, false)
+	require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}))
+	assert.Equal(t, []string{chType}, dynamicNames(t, NewDynamic(v)))
+}
+
+// The names stay when the buffer of the header is used again.
+func TestVariantNamesAreCopied(t *testing.T) {
+	const chType = "Variant(Point, String)"
+	v := byType(t, "Variant(Ring, String)", 0, false, false)
+	require.Error(t, v.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}))
+	v = byType(t, chType, 0, false, false)
+	header := []byte("Variant(Tuple(Float64, Float64), String)")
+	require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: header}))
+	clear(header)
+	assert.Equal(t, "Variant(Tuple(Float64, Float64), String)", v.FullType())
+}

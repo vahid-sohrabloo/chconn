@@ -1,11 +1,11 @@
 package column
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"io"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -20,8 +20,11 @@ type Variant struct {
 	discriminators         *Base[uint8]
 	discriminatorsIndexPos []int
 	columns                []ColumnCore
-	totalNils              int
-	discriminatorCounts    [256]int
+	// names has the server's name of each column's type, nil where it gave
+	// none; it is empty for columns made by hand.
+	names               [][]byte
+	totalNils           int
+	discriminatorCounts [256]int
 	// batchSubRow[i] is the row of parent row i inside its member column, during a batch delete.
 	batchSubRow []int
 	// oneTime is reused for a value that is a time.Time.
@@ -30,11 +33,16 @@ type Variant struct {
 
 // NewVariant create a new Variant of Variant(T1,T2,.....,Tn) ClickHouse data type
 func NewVariant(columns ...ColumnCore) *Variant {
+	return newVariant(columns, nil)
+}
+
+func newVariant(columns []ColumnCore, names [][]byte) *Variant {
 	if len(columns) < 1 {
 		panic("Variant must have at least one column")
 	}
 	v := &Variant{
 		columns:        columns,
+		names:          names,
 		discriminators: New[uint8](),
 	}
 	v.reorderColumn()
@@ -42,14 +50,41 @@ func NewVariant(columns ...ColumnCore) *Variant {
 	return v
 }
 
+// memberName returns the name of a column's type: the server's, or else the
+// one the column makes, which differs for some, such as Point.
+func (c *Variant) memberName(i int) string {
+	if i < len(c.names) && c.names[i] != nil {
+		return string(c.names[i])
+	}
+	return c.columns[i].FullType()
+}
+
+// reorderColumn puts the columns in the server's order: by name.
 func (c *Variant) reorderColumn() {
-	oldColumns := slices.Clone(c.columns)
-	oldCounts := c.discriminatorCounts
-	sort.Slice(c.columns, func(i, j int) bool { return c.columns[i].FullType() < c.columns[j].FullType() })
-	for i, col := range c.columns {
-		c.discriminatorCounts[i] = oldCounts[slices.Index(oldColumns, col)]
-		col.setLocationInParent(i)
-		col.setVariantParent(c)
+	byName, order := make([]string, len(c.columns)), make([]int, len(c.columns))
+	for i := range order {
+		byName[i], order[i] = c.memberName(i), i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(byName[a], byName[b]) })
+	columns, names, counts := slices.Clone(c.columns), slices.Clone(c.names), c.discriminatorCounts
+	for i, from := range order {
+		c.columns[i] = columns[from]
+		if len(names) > 0 {
+			c.names[i] = names[from]
+		}
+		c.discriminatorCounts[i] = counts[from]
+		c.columns[i].setLocationInParent(i)
+		c.columns[i].setVariantParent(c)
+	}
+}
+
+// moveDiscriminators is for when the columns were oldColumns when the rows
+// were added.
+func (c *Variant) moveDiscriminators(oldColumns []ColumnCore) {
+	for i, disc := range c.discriminators.values {
+		if disc != 255 {
+			c.discriminators.values[i] = oldColumns[disc].getLocationInParent()
+		}
 	}
 }
 
@@ -418,6 +453,14 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 			return fmt.Errorf("Variant: set column header index %d: %w", i, err)
 		}
 	}
+	if len(c.names) == 0 { // made by hand
+		return nil
+	}
+	for i, t := range columnsVariant {
+		if len(t.Name) == 0 && !bytes.Equal(c.names[i], t.ChType) {
+			c.names[i] = bytes.Clone(t.ChType) // the header's buffer is used again
+		}
+	}
 	return nil
 }
 
@@ -665,8 +708,8 @@ func (c *Variant) FullType() string {
 	} else {
 		chType = string(c.columnHeader.Name) + " Variant("
 	}
-	for _, col := range c.columns {
-		chType += col.FullType() + ", "
+	for i := range c.columns {
+		chType += c.memberName(i) + ", "
 	}
 	return chType[:len(chType)-2] + ")"
 }

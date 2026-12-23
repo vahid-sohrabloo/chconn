@@ -179,6 +179,7 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 		c.variant.columns[0] = c.sharedVariant
 		c.variant.columns = c.variant.columns[:1]
 	}
+	c.variant.names = append(c.variant.names[:0], nil)
 
 	for i := range totalTypes {
 		strLen, err := r.Uvarint()
@@ -214,6 +215,7 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 			return fmt.Errorf("dynamic: set header column for %s: %w", string(c.columnsType[i]), err)
 		}
 		c.variant.columns = append(c.variant.columns, column)
+		c.variant.names = append(c.variant.names, c.columnsType[i])
 	}
 
 	c.variant.reorderColumn()
@@ -314,6 +316,12 @@ func (c *Dynamic) appendRead(value any) error {
 		existing := slices.IndexFunc(c.variant.columns, func(member ColumnCore) bool {
 			return member.FullType() == col.FullType()
 		})
+		// A String goes to the String before a SimpleAggregateFunction of it.
+		for i := range c.variant.columns {
+			if c.variant.memberName(i) == col.FullType() {
+				existing = i
+			}
+		}
 		if existing < 0 {
 			// Discriminator 255 means NULL, so a Variant holds at most 255 members.
 			if len(c.variant.columns) >= 255 {
@@ -325,12 +333,9 @@ func (c *Dynamic) appendRead(value any) error {
 			}
 			oldColumns := slices.Clone(c.variant.columns)
 			c.variant.columns = append(c.variant.columns, col)
+			c.variant.names = append(c.variant.names, nil)
 			c.variant.reorderColumn()
-			for i, disc := range c.variant.discriminators.values {
-				if disc != 255 {
-					c.variant.discriminators.values[i] = oldColumns[disc].getLocationInParent()
-				}
-			}
+			c.variant.moveDiscriminators(oldColumns)
 			c.variant.rebuildPositions()
 			c.variant.AppendDiscriminators(col.getLocationInParent())
 			c.columnsAppend[rtype] = col
@@ -501,11 +506,11 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 	// -1 because of shared variant
 	w.Uvarint(uint64(len(c.variant.columns)) - 1)
 
-	for _, col := range c.variant.columns {
+	for i, col := range c.variant.columns {
 		if _, ok := col.(*SharedVariant); ok {
 			continue
 		}
-		w.String(col.FullType())
+		w.String(c.variant.memberName(i))
 	}
 	c.variant.HeaderWriter(w)
 }
