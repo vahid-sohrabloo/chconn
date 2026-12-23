@@ -71,3 +71,13 @@ func TestDynamicRefusedAfterHeader(t *testing.T) {
 		require.NoError(t, err, "read %v", read)
 	}
 }
+
+// After a refused object, a JSON with no rows takes text again.
+func TestVariantAfterRefusedJSON(t *testing.T) {
+	list := typedJSON(t, "JSON(A Int64)").Array()
+	v := NewVariant(list, NewString().Array(), New[int64]())
+	require.NoError(t, v.AppendAny(int64(1)))
+	require.Error(t, v.AppendAny([]any{map[string]any{"A": int64(1)}, map[string]any{"A": "bad"}}))
+	require.NoError(t, v.AppendAny([]any{`{"A":2}`}))
+	require.Equal(t, 1, list.NumRow())
+}
