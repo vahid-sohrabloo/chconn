@@ -3,6 +3,7 @@ package column
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -330,4 +331,107 @@ func TestTypedTupleScanMapInVariant(t *testing.T) {
 	require.NoError(t, c.Scan(0, &got))
 	require.Equal(t, c.Row(0), got)
 	require.NotNil(t, got.Col1)
+}
+
+// A Dynamic without given columns takes only what the column for the Go type takes.
+func TestTypedTupleDynamicValues(t *testing.T) {
+	type pair = types.Tuple2[int64, any]
+	type text string
+	n := int64(1)
+	for _, tt := range []struct {
+		value any
+		takes bool
+	}{
+		{&n, false},
+		{text("a"), false},
+		{[]text{"a"}, false},
+		{int64(1), true},
+		{"a", true},
+		{[]string{"a"}, true},
+		{[]*int64{&n, nil}, true},
+		{[]**int64{nil}, true},
+		{[]text{}, true},
+		{[]string(nil), true},
+		{nil, true},
+	} {
+		for _, filled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%T/%v", tt.value, filled), func(t *testing.T) {
+				dynamic := NewDynamic()
+				col := NewTuple2[pair](New[int64](), dynamic)
+				c := NewVariant(NewJSON(), col)
+				rows := 0
+				if filled {
+					require.NoError(t, c.AppendAny(pair{Col2: int64(5)}))
+					require.NoError(t, c.AppendAny(pair{Col2: "b"}))
+					rows = 2
+				}
+				require.Equal(t, NewDynamic().AppendAny(tt.value) == nil, tt.takes)
+				_ = c.AppendAny(pair{Col1: 1, Col2: tt.value}) // JSON refuses some too
+				if tt.takes {
+					rows++
+				}
+				require.Equal(t, rows, col.NumRow())
+				require.Equal(t, rows, dynamic.NumRow())
+				require.NoError(t, col.ValidateInsert())
+			})
+		}
+	}
+}
+
+// A Tuple1 has the values of its column and not a list of one.
+func TestTypedTupleScanTuple1(t *testing.T) {
+	type row = types.Tuple3[any, time.Time, []any]
+	c := NewTuple3[row](NewTuple1(NewDynamic()), NewTuple1(NewDate[types.DateTime]()), NewTuple1(NewDynamic().Array()))
+	when := time.Unix(1700000000, 0).UTC()
+	c.Append(row{Col1: int64(5), Col2: when, Col3: []any{"a"}})
+	var got row
+	require.NoError(t, c.Scan(0, &got))
+	got.Col2 = got.Col2.UTC()
+	require.Equal(t, row{Col1: int64(5), Col2: when, Col3: []any{"a"}}, got)
+}
+
+// A member whose FixedString is too short is not the one of the Go type.
+func TestVariantArrayOfMapFixedString(t *testing.T) {
+	newList := func(size int) ColumnCore {
+		return NewMap[string, string](NewString(), NewFixedString(size)).Array()
+	}
+	c10, c2 := newList(10), newList(2)
+	c := NewVariant(c10, c2)
+	require.NoError(t, c.AppendAny([]map[string]string{{"k": "abc"}}))
+	require.NoError(t, c.ValidateInsert())
+	require.Equal(t, 1, c10.NumRow())
+	require.NoError(t, c.AppendAny([]map[string]string{{"k": "ab"}, {"k": "a"}}))
+	require.Equal(t, 1, c2.NumRow())
+
+	type pair = types.Tuple2[int64, []map[string]string]
+	tuple := NewTuple2[pair](New[int64](), NewMap[string, string](NewFixedString(1), NewFixedString(2)).Array())
+	c = NewVariant(New[int64](), tuple)
+	require.Error(t, c.AppendAny(pair{Col2: []map[string]string{{"a": "abcd"}}}))
+	require.Error(t, c.AppendAny(pair{Col2: []map[string]string{{"a": "a"}, {"ab": "a"}}}))
+	require.Zero(t, tuple.NumRow())
+	require.NoError(t, c.AppendAny(pair{Col2: []map[string]string{{"a": "ab"}}}))
+	require.NoError(t, c.ValidateInsert())
+}
+
+// After a Reset a JSON takes text again, also when it had objects.
+func TestTypedTupleJSONAfterReset(t *testing.T) {
+	type pair = types.Tuple2[int64, any]
+	col := NewTuple2[pair](New[int64](), NewJSON())
+	c := NewVariant(New[int64](), col)
+	require.NoError(t, c.AppendAny(pair{Col2: map[string]any{"a": int64(1)}}))
+	require.Error(t, c.AppendAny(pair{Col2: `{"a":1}`}))
+	c.Reset()
+	require.NoError(t, c.AppendAny(pair{Col2: `{"a":1}`}))
+	require.Equal(t, 1, col.NumRow())
+	require.NoError(t, c.ValidateInsert())
+}
+
+// The keys that Row gives for a Map of lists are lists again.
+func TestVariantMapListKeys(t *testing.T) {
+	m, err := ColumnByType([]byte("Map(Array(FixedString(2)), FixedString(2))"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	c := NewVariant(m)
+	require.NoError(t, c.AppendAny(map[any]any{[1]string{"ab"}: "cd"}))
+	require.Error(t, c.AppendAny(map[any]any{[1]string{"abc"}: "cd"}))
+	require.Equal(t, 1, m.NumRow())
 }

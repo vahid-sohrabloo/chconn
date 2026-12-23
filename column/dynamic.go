@@ -287,11 +287,15 @@ func (c *Dynamic) canAppend(value any) bool {
 	if rtype.Kind() == reflect.Pointer {
 		rtype = rtype.Elem()
 	}
-	if _, ok := c.columnsAppend[rtype]; ok {
+	if col, ok := c.columnsAppend[rtype]; ok && col.canAppend(value) {
 		return true
 	}
-	_, err := type2Column(rtype, 0, false)
-	return err == nil
+	col, err := type2Column(rtype, 0, false)
+	if err != nil {
+		return false
+	}
+	// canAppend is false for some lists that AppendAny takes, as an empty one.
+	return col.canAppend(value) || col.AppendAny(value) == nil
 }
 
 func (c *Dynamic) AppendAny(value any) error {

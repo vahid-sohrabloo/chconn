@@ -45,3 +45,19 @@ func TestTypedTupleCustomColumn(t *testing.T) {
 	require.NoError(t, col.Scan(0, &got))
 	require.Equal(t, want, got)
 }
+
+func TestTypedTupleCustomColumnInside(t *testing.T) {
+	type pair = types.Tuple2[[]country, map[string]country]
+	col := column.NewTuple2[pair](
+		column.NewArray[country](&countryColumn{}),
+		column.NewMap[string, country](column.NewString(), &countryColumn{}),
+	)
+	c := column.NewVariant(column.NewString(), col)
+	want := pair{Col1: []country{{"NL"}, {"DE"}}, Col2: map[string]country{"a": {"FR"}}}
+	require.NoError(t, c.AppendAny(want))
+	require.NoError(t, c.ValidateInsert())
+	require.Equal(t, want, c.Row(0))
+	var got pair
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, want, got)
+}

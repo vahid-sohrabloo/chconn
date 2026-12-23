@@ -384,7 +384,10 @@ func (c *Variant) exactMember(value any) (best ColumnCore) {
 		}
 		size := 0
 		if holdsSizes(col) {
-			size, _ = fixedStringSize(col, value)
+			var ok bool
+			if size, ok = fixedStringSize(col, value); !ok {
+				continue
+			}
 		}
 		if size == 0 {
 			return col
@@ -630,10 +633,10 @@ func fixedStringMapSize(keys, values ColumnCore, value any) (size int, ok bool) 
 			_, ok := fixedStringSize(c, reflect.Zero(t).Interface())
 			return ok || canAppendZero(c, t)
 		}
-		return 0, takes(keys, m.Type().Key()) && takes(values, m.Type().Elem())
+		return 0, (takes(keys, m.Type().Key()) || canAppendZeroKey(keys, m.Type().Key())) && takes(values, m.Type().Elem())
 	}
 	for k, v := range m.Seq2() {
-		keySize, keyOk := fixedStringSize(keys, k.Interface())
+		keySize, keyOk := fixedStringSize(keys, fromMapKey(k.Interface()))
 		valueSize, valueOk := fixedStringSize(values, v.Interface())
 		if !keyOk || !valueOk {
 			return 0, false

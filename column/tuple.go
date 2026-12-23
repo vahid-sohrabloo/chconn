@@ -369,6 +369,9 @@ func (c *Tuple) hasNames() bool {
 // scanElement scans the element of a typed tuple into its field. One that can
 // hold an any goes by Scan, which converts the values and has their errors.
 func scanElement[T any](col Column[T], row int, dest *T) error {
+	if t1, ok := col.(*Tuple1[T]); ok {
+		return scanElement(t1.col1, row, dest) // its values are those of its column
+	}
 	if t := reflect.TypeFor[T](); (t.Kind() == reflect.Struct || holdsInterface(t)) && !isCustomColumn(col) {
 		return col.Scan(row, dest)
 	}
@@ -383,6 +386,20 @@ func isCustomColumn(col ColumnCore) bool {
 	return t.Kind() != reflect.Pointer || t.Elem().PkgPath() != reflect.TypeFor[Tuple]().PkgPath()
 }
 
+// holdsCustomColumn reports whether there is one in an Array or Map.
+func holdsCustomColumn(col ColumnCore) bool {
+	switch c := col.(type) {
+	case interface{ Column() ColumnCore }: // an Array
+		return isCustomColumn(c.Column()) || holdsCustomColumn(c.Column())
+	case interface {
+		keyAndValue() (key, value ColumnCore)
+	}:
+		key, value := c.keyAndValue()
+		return isCustomColumn(key) || isCustomColumn(value) || holdsCustomColumn(key) || holdsCustomColumn(value)
+	}
+	return false
+}
+
 // elementSizes is fixedStringSize of the elements of a typed tuple: a Dynamic or
 // FixedString can refuse the value of its field.
 func elementSizes(columns []ColumnCore, values ...any) (size int, ok bool) {
@@ -391,7 +408,7 @@ func elementSizes(columns []ColumnCore, values ...any) (size int, ok bool) {
 			continue
 		}
 		n, ok := fixedStringSize(col, values[i])
-		if !ok {
+		if !ok && !holdsCustomColumn(col) {
 			return 0, false
 		}
 		size = max(size, n)
