@@ -325,7 +325,8 @@ func (c *Dynamic) appendRead(value any) error {
 			}
 			// A type with a SimpleAggregateFunction is only for when it is full.
 			aggregate := strings.Contains(name, "SimpleAggregateFunction(")
-			if existing < 0 && (full || !aggregate) && member.FullType() == col.FullType() {
+			inner := string(helper.FilterSimpleAggregate([]byte(member.FullType())))
+			if existing < 0 && (full || !aggregate) && inner == col.FullType() {
 				existing = i
 			}
 		}

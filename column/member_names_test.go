@@ -167,6 +167,14 @@ func TestDynamicKeepsReadNames(t *testing.T) {
 	d = read(append(names, aggregate)...)
 	require.NoError(t, d.AppendAny("x"), "with no place for a String")
 	assert.Equal(t, []any{"x"}, d.Data())
+
+	d = read(append(names, "SimpleAggregateFunction(sum, UInt64)")...)
+	require.NoError(t, d.AppendAny(uint64(1)), "with no place for a UInt64")
+	require.NoError(t, d.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
+	assert.Equal(t, []any{uint64(1)}, d.Data())
+	d = read(append(names, inArray)...)
+	require.NoError(t, d.AppendAny([]string{"x"}), "with no place for an Array")
+	assert.Equal(t, []any{[]string{"x"}}, d.Data())
 }
 
 // Members with names are in the order of these.
@@ -175,6 +183,13 @@ func TestVariantNamedMembers(t *testing.T) {
 	v := byType(t, chType, 0, false, false)
 	require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}))
 	assert.Equal(t, []string{chType}, dynamicNames(t, NewDynamic(v)))
+
+	header := []byte(chType)
+	require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: header}))
+	for i := range header {
+		header[i] = 'x'
+	}
+	assert.Equal(t, []string{"a UInt8", "b String"}, []string{v.(*Variant).memberName(0), v.(*Variant).memberName(1)})
 
 	v = byType(t, "Variant(UInt8, String)", 0, false, false)
 	const named = "Variant(a String, b UInt8)"
