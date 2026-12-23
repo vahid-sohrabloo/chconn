@@ -295,7 +295,7 @@ func appendBinaryJSONType(b, chType []byte, depth int) ([]byte, error) {
 					return nil, fmt.Errorf("invalid max_dynamic_types value %q: %w", val, err)
 				}
 			}
-			if string(e.Name) != "SKIP" {
+			if !helper.IsJSONSkip(e) {
 				continue
 			}
 			if re, ok := bytes.CutPrefix(e.ChType, []byte("REGEXP ")); ok {

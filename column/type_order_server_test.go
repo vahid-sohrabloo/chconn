@@ -194,3 +194,30 @@ func TestTypesNamedByVersionReadAndWritten(t *testing.T) {
 	}
 	require.NoError(t, conn.Exec(ctx, "DROP TABLE "+table))
 }
+
+// 24.8 writes a typed path skip without quotes.
+func TestTypedPathSkip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	conn, o := orderConn(t)
+	const value = "'{\"skip\": 5, \"b\": \"x\"}'::JSON(`skip` UInt8, SKIP `UInt8`)"
+	for query, want := range map[string]string{
+		value:                      `{"skip":5,"b":"x"}`,
+		"tuple(" + value + ")":     `[{"skip":5,"b":"x"}]`,
+		"map('k', " + value + ")":  `{"k":{"skip":5,"b":"x"}}`,
+		"[" + value + "]":          `[{"skip":5,"b":"x"}]`,
+		value + "::Dynamic":        `{"skip":5,"b":"x"}`,
+		"[" + value + "::Dynamic]": `[{"skip":5,"b":"x"}]`,
+	} {
+		var columns []column.ColumnCore
+		if query == "["+value+"]" { // has no column by type
+			columns = append(columns, column.NewJSON().Array())
+		}
+		stmt, err := conn.SelectWithOption(ctx, "SELECT "+query+" AS d", o, columns...)
+		require.NoError(t, err, query)
+		for stmt.Next() {
+			assert.JSONEq(t, want, string(stmt.Columns()[0].ToJSON(0, false, nil)), query)
+		}
+		assert.NoError(t, stmt.Err(), query)
+	}
+}

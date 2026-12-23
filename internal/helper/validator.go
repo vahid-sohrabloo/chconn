@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/vahid-sohrabloo/chconn/v3/shared"
 )
 
 func IsEnum8(chType []byte) bool {
@@ -269,6 +271,7 @@ type nameStyle struct {
 	skip     bool           // whether skip is too, as a typed path of a JSON
 	add      bool           // add quotes that are missing
 	keep     bool           // keep the order of the types of a Variant
+	asIs     bool           // take no quotes away
 }
 
 var (
@@ -280,7 +283,10 @@ var (
 		{reserved: regexp.MustCompile("(?i)^(all|distinct|null|select|table)$"), skip: true, add: true},
 		{reserved: styleGiven.reserved, skip: true, add: true},
 	}
-	varyingName = regexp.MustCompile(`(?i)\b(from|select|skip|values)\b`)
+	// styleQuoteSkips only adds the quotes of skip.
+	styleQuoteSkips = nameStyle{reserved: regexp.MustCompile("^$"), skip: true, add: true, keep: true, asIs: true}
+	skipName        = regexp.MustCompile(`(?i)\bskip\b`)
+	varyingName     = regexp.MustCompile(`(?i)\b(from|select|skip|values)\b`)
 )
 
 func (s *nameStyle) quotes(name []byte, jsonPath bool) bool {
@@ -328,15 +334,60 @@ func TypeNames(b []byte) [][]byte {
 // VariantOrderVaries reports whether b has a Variant whose types the server
 // versions put in different orders.
 func VariantOrderVaries(b []byte) bool {
+	return !VariantOrderIs(versionStyles[0].write(b), 0, len(versionStyles)-1)
+}
+
+// VariantOrderIs reports whether the Variants in b have their types in the order
+// of the versions from to to, see [NameVersions].
+func VariantOrderIs(b []byte, from, to int) bool {
 	names := TypeNames(b)
 	if names == nil {
-		return false
+		return true
 	}
 	// The same quotes for all, so that only the order can differ.
 	inOrder := versionStyles[0]
 	inOrder.keep = true
-	first := inOrder.write(names[0])
-	return slices.ContainsFunc(names[1:], func(name []byte) bool { return !bytes.Equal(inOrder.write(name), first) })
+	given := inOrder.write(b)
+	return !slices.ContainsFunc(names[from:to+1], func(name []byte) bool { return !bytes.Equal(inOrder.write(name), given) })
+}
+
+// NameVersions returns the first and last index in [TypeNames] of the names the
+// server may write: two if its version is between two known ones, and all for a
+// nil server.
+func NameVersions(server *shared.ServerInfo) (from, to int) {
+	last := len(versionStyles) - 1
+	if server == nil {
+		return 0, last
+	}
+	version := server.MajorVersion*100 + server.MinorVersion
+	known := [len(versionStyles)]uint64{2408, 2508, 2603, 2608}
+	for from < last && known[from+1] <= version {
+		from++
+	}
+	for to < last && known[to] < version {
+		to++
+	}
+	return from, to
+}
+
+// QuoteSkips returns the type b with quotes around each typed path skip of a
+// JSON: 24.8 writes it without, and then reads its own name as the keyword SKIP.
+func QuoteSkips(b []byte) []byte {
+	if !bytes.Contains(b, []byte("JSON(")) || !skipName.Match(b) {
+		return b
+	}
+	return styleQuoteSkips.write(b)
+}
+
+// IsJSONSkip reports whether an entry of a JSON type is SKIP and a path, not a
+// typed path of that name. A server writes the keyword in capitals; only a type
+// has arguments.
+func IsJSONSkip(entry ColumnData) bool {
+	return string(entry.Name) == "SKIP" && !entry.Quoted && !isTypeOfPath(entry.ChType)
+}
+
+func isTypeOfPath(b []byte) bool {
+	return len(b) > 0 && b[0] != '`' && b[0] != '\'' && b[len(b)-1] == ')' && !bytes.HasPrefix(b, []byte("REGEXP "))
 }
 
 func (s *nameStyle) write(b []byte) []byte {
@@ -368,12 +419,13 @@ func (s *nameStyle) types(b []byte, parent string) (types [][]byte, rest []byte)
 		case '\'', '`':
 			n = quotedLen(b)
 			name := bytes.Trim(b[:n], "`")
-			if len(name) == n-2 && plainName.Match(name) && !s.quotes(name, isJSON && len(t) == 0) {
+			if len(name) == n-2 && plainName.Match(name) && !s.asIs && !s.quotes(name, isJSON && len(t) == 0) {
 				t, b = append(t, name...), b[n:]
 				continue
 			}
 		case ' ':
-			if named && word == 0 && s.quotes(t, isJSON) && (!isJSON || string(t) != "SKIP") {
+			keyword := isJSON && string(t) == "SKIP" && !isTypeOfPath(firstParam(b[1:]))
+			if named && word == 0 && !keyword && s.quotes(t, isJSON) {
 				t = fmt.Appendf(nil, "`%s`", t)
 			}
 			word = len(t) + 1
@@ -407,6 +459,27 @@ func quotedLen(b []byte) int {
 		n++
 	}
 	return min(n+1, len(b))
+}
+
+// firstParam returns b up to the comma or parenthesis that ends a parameter.
+func firstParam(b []byte) []byte {
+	depth := 0
+	for i := 0; i < len(b); i++ {
+		switch b[i] {
+		case '\'', '`':
+			i += quotedLen(b[i:]) - 1
+		case '(':
+			depth++
+		case ')', ',':
+			if depth == 0 {
+				return b[:i]
+			}
+			if b[i] == ')' {
+				depth--
+			}
+		}
+	}
+	return b
 }
 
 // sortParams puts the parameters of a Variant or an Enum in the server's order.

@@ -226,6 +226,9 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	}
 
 	c.variant.reorderColumn()
+	for i, name := range c.variant.names {
+		c.variant.names[i] = helper.QuoteSkips(name)
+	}
 
 	err = c.variant.ReadHeader(r, serverInfo)
 	if err != nil {

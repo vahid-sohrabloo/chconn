@@ -178,7 +178,7 @@ func jsonTypedPaths(chType []byte) (typed []helper.ColumnData, maxDynamicPaths *
 			}
 			continue
 		}
-		if string(entry.Name) == "SKIP" && !entry.Quoted {
+		if helper.IsJSONSkip(entry) {
 			continue
 		}
 		typed = append(typed, entry)
