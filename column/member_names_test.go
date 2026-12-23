@@ -161,6 +161,11 @@ func TestVariantNamedMembers(t *testing.T) {
 	v := byType(t, chType, 0, false, false)
 	require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}))
 	assert.Equal(t, []string{chType}, dynamicNames(t, NewDynamic(v)))
+
+	v = byType(t, "Variant(UInt8, String)", 0, false, false)
+	const named = "Variant(a String, b UInt8)"
+	require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: []byte(named)}))
+	assert.Equal(t, named, v.FullType())
 }
 
 // The names stay when the buffer of the header is used again.

@@ -457,7 +457,9 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 		return nil
 	}
 	for i, t := range columnsVariant {
-		if len(t.Name) == 0 && !bytes.Equal(c.names[i], t.ChType) {
+		if len(t.Name) != 0 {
+			c.names[i] = nil // the member's own type has the name
+		} else if !bytes.Equal(c.names[i], t.ChType) {
 			c.names[i] = bytes.Clone(t.ChType) // the header's buffer is used again
 		}
 	}
