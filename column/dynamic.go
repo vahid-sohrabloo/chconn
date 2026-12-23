@@ -435,6 +435,13 @@ func (c *Dynamic) RowPos(row int) (columnIndex uint8, columnRow int) {
 
 // Scan value from column to dest
 func (c *Dynamic) Scan(row int, dest any) error {
+	if c.withDynamicColumn && !c.readMode {
+		col, colRow := c.appendedRow(row)
+		if col == nil {
+			return nil
+		}
+		return col.Scan(colRow, dest)
+	}
 	return c.variant.Scan(row, dest)
 }
 

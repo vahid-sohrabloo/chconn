@@ -66,3 +66,28 @@ func TestMapToJSONKeys(t *testing.T) {
 	outer.AppendLen(1)
 	requireJSON(t, `{"[{\"a\":\"b\"},\"n\"]":1}`, outer, 0)
 }
+
+func TestAppendedDynamicReads(t *testing.T) {
+	d := NewDynamic()
+	for _, v := range []any{"x", nil, int32(3), "y"} {
+		require.NoError(t, d.AppendAny(v))
+	}
+	for row, want := range []string{`"x"`, `null`, `3`, `"y"`} {
+		requireJSON(t, want, d, row)
+	}
+	assert.Equal(t, []any{"x", nil, int32(3), "y"}, []any{d.RowAny(0), d.RowAny(1), d.RowAny(2), d.RowAny(3)})
+	var s string
+	require.NoError(t, d.Scan(3, &s))
+	assert.Equal(t, "y", s)
+	require.NoError(t, d.Scan(1, &s))
+	assert.Equal(t, "y", s, "a NULL leaves the value, as in a Variant")
+	var a any
+	require.NoError(t, d.Scan(2, &a))
+	assert.Equal(t, int32(3), a)
+
+	j := NewJSON()
+	require.NoError(t, j.AppendAny(map[string]any{}))
+	require.NoError(t, j.AppendAny(map[string]any{"a": "x", "o": map[string]any{"t": []string{"q"}}}))
+	requireJSON(t, `{}`, j, 0)
+	assert.JSONEq(t, `{"a":"x","o":{"t":["q"]}}`, string(j.ToJSON(1, false, nil)))
+}
