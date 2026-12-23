@@ -1,6 +1,7 @@
 package column
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -262,8 +263,11 @@ func TestVariantStringToNullableFixedString(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, c.AppendAny([]any{nil, "ab"}))
 	require.Error(t, c.AppendAny([]any{nil, "abcd"}))
+	s := "ab"
+	require.NoError(t, c.AppendAny([]*string{nil, &s}))
 	require.NoError(t, c.ValidateInsert())
-	assert.Equal(t, 1, c.NumRow())
+	assert.Equal(t, 2, c.NumRow())
+	assert.Equal(t, `[null,"ab\u0000"]`, string(c.ToJSON(1, false, nil)))
 	assert.Equal(t, `[null,"ab\u0000"]`, string(c.ToJSON(0, false, nil)))
 }
 
@@ -299,4 +303,28 @@ func TestVariantStringToFixedStringInTypedTuple(t *testing.T) {
 	require.NoError(t, one.AppendAny("ab"))
 	require.NoError(t, one.ValidateInsert())
 	assert.Equal(t, "ab\x00", one.Row(0))
+}
+
+// Lists of times of any shape go to the member that keeps them.
+func TestVariantTimesOfAnyShape(t *testing.T) {
+	stamp := time.Unix(1700000000, 123_000_000).UTC()
+	type list []time.Time
+	for _, tc := range []struct {
+		member string
+		value  any
+	}{
+		{"Array(DateTime64(%d))", list{stamp}},
+		{"Array(Nullable(DateTime64(%d)))", []any{nil, &stamp}},
+		{"Array(Nullable(DateTime64(%d)))", []*time.Time{nil, &stamp}},
+		{"Array(Array(Nullable(DateTime64(%d))))", [][]*time.Time{{nil, &stamp}}},
+		{"Array(Array(DateTime64(%d)))", [][]any{{stamp}}},
+	} {
+		want := fmt.Sprintf(tc.member, 3)
+		typ := "Variant(" + fmt.Sprintf(tc.member, 0) + ", " + want + ")"
+		c, err := ColumnByType([]byte(typ), 0, false, false, "UTC")
+		require.NoError(t, err, typ)
+		require.NoError(t, c.AppendAny(tc.value), typ)
+		v := c.(*Variant)
+		assert.Equal(t, want, v.columns[v.discriminators.Row(0)].FullType(), "%T", tc.value)
+	}
 }

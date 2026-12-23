@@ -335,7 +335,7 @@ func (c *Variant) AppendAny(value any) error {
 		times = c.oneTime[:]
 	case []time.Time:
 		times = v
-	case []*time.Time, [][]time.Time, [][][]time.Time, []any:
+	default:
 		times = appendTimes(nil, value, 1)
 	}
 	if len(times) > 0 {
@@ -366,41 +366,48 @@ func (c *Variant) AppendAny(value any) error {
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
 }
 
-// appendTimes appends the times in value, a list or a list of lists. An Array
-// has at most 3 levels: below them, as in a list that holds itself, no column
-// of times is met.
+// appendTimes appends the times in value: one, or a list or a list of lists of
+// them. An Array has at most 3 levels: below them, as in a list that holds
+// itself, no column of times is met.
 func appendTimes(times []time.Time, value any, level int) []time.Time {
-	if level > 3 {
-		return times
-	}
 	switch v := value.(type) {
+	case time.Time:
+		return append(times, v)
+	case *time.Time:
+		if v != nil {
+			times = append(times, *v)
+		}
+		return times
 	case []time.Time:
-		times = append(times, v...)
-	case []*time.Time:
-		for _, t := range v {
-			if t != nil {
-				times = append(times, *t)
-			}
-		}
-	case [][]time.Time:
-		for _, list := range v {
-			times = append(times, list...)
-		}
-	case [][][]time.Time:
-		for _, list := range v {
-			times = appendTimes(times, list, level+1)
-		}
+		return append(times, v...)
 	case []any:
-		for _, item := range v {
-			switch item := item.(type) {
-			case time.Time:
-				times = append(times, item)
-			case []time.Time, []*time.Time, [][]time.Time, [][][]time.Time, []any:
+		if level <= 3 {
+			for _, item := range v {
 				times = appendTimes(times, item, level+1)
 			}
 		}
+		return times
+	}
+	t := reflect.TypeOf(value)
+	if t == nil || t.Kind() != reflect.Slice || level > 3 || !holdsTimes(t) {
+		return times
+	}
+	v := reflect.ValueOf(value)
+	for i := range v.Len() {
+		times = appendTimes(times, v.Index(i).Interface(), level+1)
 	}
 	return times
+}
+
+// holdsTimes reports whether a list of type t, of at most 3 levels, can hold
+// times or pointers to them. A type can be a list of itself.
+func holdsTimes(t reflect.Type) bool {
+	for range 4 {
+		if t.Kind() == reflect.Slice || t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+	}
+	return t == reflect.TypeFor[time.Time]() || t.Kind() == reflect.Interface
 }
 
 // appendTo appends the value to a member, and a row for it: a Tuple does not
@@ -457,6 +464,12 @@ func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
 		best, size := c.fixedStringFor(value)
 		return size, best != nil
 	case interface{ fixedSize() int }:
+		switch value.(type) {
+		case *string, *[]byte:
+			if isNilPointer(value) {
+				return 0, col.canAppend(nil)
+			}
+		}
 		n, ok := stringLen(value)
 		return c.fixedSize(), ok && n <= c.fixedSize() && c.fixedSize() > 0
 	case interface{ Column() ColumnCore }: // an Array
