@@ -11,17 +11,27 @@ import (
 	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
+	"github.com/vahid-sohrabloo/chconn/v3/shared"
 	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // SharedVariant is a column that is used for dynamic columns
 type SharedVariant struct {
 	StringBase[string]
+	zone serverZone
 }
 
 // NewSharedVariant creates a new [SharedVariant] column for use inside [Dynamic] columns.
 func NewSharedVariant() *SharedVariant {
 	return &SharedVariant{}
+}
+
+// ReadHeader reads header data from reader
+// it uses internally
+func (c *SharedVariant) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
+	c.zone.set(serverInfo.Timezone)
+	return c.StringBase.ReadHeader(r, serverInfo)
 }
 
 func (c *SharedVariant) SetColumnHeader(ch ColumnHeader) error {
@@ -97,7 +107,7 @@ func (c *SharedVariant) rowValue(row int) (any, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	return decodeSharedValue(data)
+	return decodeSharedValue(data, c.zone.loc)
 }
 
 const (
@@ -114,6 +124,23 @@ const (
 	// far fewer; only repeated Enum and Tuple field names come near it.
 	sharedJSONBytesPerValue = 64
 )
+
+// serverZone is the server's time zone, for the times whose type has none.
+type serverZone struct {
+	name string
+	loc  *time.Location
+}
+
+func (z *serverZone) set(name string) {
+	if z.loc != nil && z.name == name {
+		return
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		loc = time.UTC
+	}
+	z.name, z.loc = name, loc
+}
 
 // sharedType is a data type in the server's binary type encoding.
 type sharedType struct {
@@ -175,6 +202,8 @@ type sharedReader struct {
 	keys *jsonKeys
 	// limitErr is set when the value is past a limit of the reader.
 	limitErr error
+	// zone is of the times whose type has none, nil for UTC.
+	zone *time.Location
 	// ticks makes a DateTime64 a sharedDateTime64, for assignShared.
 	ticks bool
 }
@@ -185,8 +214,11 @@ type sharedDateTime64 struct {
 	ticks types.DateTime64
 }
 
-func newSharedReader(data []byte, keys *jsonKeys) sharedReader {
-	return sharedReader{data: data, size: len(data), budget: sharedMaxEmptyElements + len(data), keys: keys}
+func newSharedReader(data []byte, keys *jsonKeys, zone *time.Location) sharedReader {
+	if zone == nil {
+		zone = time.UTC
+	}
+	return sharedReader{data: data, size: len(data), budget: sharedMaxEmptyElements + len(data), keys: keys, zone: zone}
 }
 
 var errSharedTruncated = fmt.Errorf("shared variant: truncated value: %w", io.ErrUnexpectedEOF)
@@ -279,12 +311,12 @@ func (r *sharedReader) errBudget() error {
 }
 
 // decodeSharedValue decodes one value of a Dynamic's shared variant.
-func decodeSharedValue(data []byte) (any, error) {
-	return decodeSharedKeys(data, newJSONKeys(1))
+func decodeSharedValue(data []byte, zone *time.Location) (any, error) {
+	return decodeSharedKeys(data, newJSONKeys(1), zone)
 }
 
-func decodeSharedKeys(data []byte, keys *jsonKeys) (any, error) {
-	r := newSharedReader(data, keys)
+func decodeSharedKeys(data []byte, keys *jsonKeys, zone *time.Location) (any, error) {
+	r := newSharedReader(data, keys, zone)
 	return r.decode()
 }
 
@@ -377,11 +409,11 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 		helper.BinaryTypeIndexUUID, helper.BinaryTypeIndexIPv4, helper.BinaryTypeIndexIPv6,
 		helper.BinaryTypeIndexBool, helper.BinaryTypeIndexTime:
 	case helper.BinaryTypeIndexDateTimeUTC:
-		t.loc = time.UTC
+		t.loc = r.zone
 	case helper.BinaryTypeIndexDateTimeWithTimezone:
 		t.loc, err = r.location()
 	case helper.BinaryTypeIndexDateTime64UTC:
-		t.loc = time.UTC
+		t.loc = r.zone
 		t.precision, err = r.precision(9)
 	case helper.BinaryTypeIndexDateTime64WithTimezone:
 		if t.precision, err = r.precision(9); err == nil {
@@ -415,6 +447,9 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 		}
 	case helper.BinaryTypeIndexArray, helper.BinaryTypeIndexNullable, helper.BinaryTypeIndexLowCardinality:
 		t.elems, _, err = r.elems(depth, 1, false)
+		if err == nil && t.idx == helper.BinaryTypeIndexArray && t.elems[0].geo != nil {
+			t.geo = reflect.SliceOf(t.elems[0].geo)
+		}
 	case helper.BinaryTypeIndexMap:
 		t.elems, _, err = r.elems(depth, 2, false)
 	case helper.BinaryTypeIndexUnnamedTuple, helper.BinaryTypeIndexNamedTuple, helper.BinaryTypeIndexNested:
@@ -876,20 +911,20 @@ func sharedJSONCap(prefix, size int) int {
 }
 
 func (c *SharedVariant) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
-	return appendSharedJSON(c.RowBytes(row), ignoreDoubleQuotes, b)
+	return appendSharedJSON(c.RowBytes(row), c.zone.loc, ignoreDoubleQuotes, b)
 }
 
 // appendSharedJSON appends a shared value as JSON: null when it cannot be decoded.
-func appendSharedJSON(data []byte, ignoreDoubleQuotes bool, b []byte) []byte {
-	b, _ = appendSharedKeys(data, newJSONKeys(1), ignoreDoubleQuotes, b)
+func appendSharedJSON(data []byte, zone *time.Location, ignoreDoubleQuotes bool, b []byte) []byte {
+	b, _ = appendSharedKeys(data, newJSONKeys(1), zone, ignoreDoubleQuotes, b)
 	return b
 }
 
-func appendSharedKeys(data []byte, keys *jsonKeys, ignoreDoubleQuotes bool, b []byte) ([]byte, error) {
+func appendSharedKeys(data []byte, keys *jsonKeys, zone *time.Location, ignoreDoubleQuotes bool, b []byte) ([]byte, error) {
 	if len(data) == 0 {
 		return append(b, "null"...), nil
 	}
-	r := newSharedReader(data, keys)
+	r := newSharedReader(data, keys, zone)
 	outMax := sharedJSONCap(len(b), len(data))
 	r.outMax = outMax
 	t, err := r.readType(1)

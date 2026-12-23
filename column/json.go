@@ -53,6 +53,7 @@ type JSON struct {
 	sharedData      ColumnCore // Map(String, String): paths, and their values as in a SharedVariant
 	maxDynamicPaths uint64
 	serverTimeZone  string
+	zone            serverZone
 
 	serializationVersion uint64
 	rows                 int
@@ -242,6 +243,7 @@ func (c *JSON) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo)
 		return err
 	}
 	c.serverTimeZone = serverInfo.Timezone
+	c.zone.set(serverInfo.Timezone)
 
 	version, err := r.Uint64()
 	if err != nil {
@@ -689,7 +691,7 @@ func (c *JSON) rowObject(row int) (map[string]any, error) {
 	var firstErr error
 	keys := newJSONKeys(1)
 	for path, data := range c.sharedPaths(row) {
-		val, err := decodeSharedKeys(data, newJSONKeys(n))
+		val, err := decodeSharedKeys(data, newJSONKeys(n), c.zone.loc)
 		if err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("json: path %q: %w", path, err)
 		}
@@ -1224,9 +1226,9 @@ func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) ([]byte,
 			var v any
 			var err error
 			if onlyNull {
-				v, err = decodeSharedKeys(data, newJSONKeys(n))
+				v, err = decodeSharedKeys(data, newJSONKeys(n), c.zone.loc)
 			} else {
-				b, err = appendSharedKeys(data, newJSONKeys(n), ignoreDoubleQuotes, b)
+				b, err = appendSharedKeys(data, newJSONKeys(n), c.zone.loc, ignoreDoubleQuotes, b)
 			}
 			if err != nil && firstErr == nil {
 				firstErr = fmt.Errorf("json: path %q: %w", path, err)

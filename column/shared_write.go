@@ -504,7 +504,7 @@ func (c *Dynamic) checkShared(data []byte, row int, types map[ColumnCore][]byte)
 	if !ok || len(data) < sharedMaxEmptyElements/sharedMaxDepth && !bytes.ContainsAny(t, "\x00\x2b\x30") {
 		return nil
 	}
-	r := newSharedReader(data, nil)
+	r := newSharedReader(data, nil, nil)
 	if vt, err := r.readType(1); err == nil {
 		_ = r.skipValue(&vt)
 	}
