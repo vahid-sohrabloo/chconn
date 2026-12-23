@@ -277,52 +277,87 @@ func TestMapNaNKeys(t *testing.T) {
 	}
 }
 
-// A key is equal in every read, and AppendAny takes it back.
+type (
+	nullKey[T any] = struct {
+		V     T
+		Valid bool
+	}
+	listKey = struct{ V any }
+	byteKey = struct{ V byte }
+)
+
+// A key is equal in every read, and AppendAny takes it back into the same member.
 func TestMapKeysAreEqualInEveryRead(t *testing.T) {
-	for typ, tc := range map[string]struct{ key, want any }{
-		"Tuple(Nullable(Int64), Nullable(String))": {[2]any{int64(1), nil}, nil},
-		"Array(Nullable(Int64))":                   {[2]any{int64(1), nil}, nil},
-		"Tuple(Map(String, Int64))": {
-			[1]any{[2][2]any{{"b", int64(2)}, {"a", int64(1)}}},
-			[1]any{[2][2]any{{"a", int64(1)}, {"b", int64(2)}}},
-		},
-		"Map(Array(Int64), Array(Nullable(Int8)))":           {[1][2]any{{[1]int64{1}, [2]any{int8(1), nil}}}, nil},
-		"Array(Map(String, Int64))":                          {[2]any{[0][2]any{}, [1][2]any{{"a", int64(1)}}}, nil},
-		"Tuple(FixedString(3))":                              {[1]any{"abc"}, nil},
-		"Array(FixedString(3))":                              {[2]string{"abc", "abd"}, nil},
-		"Tuple(Array(Tuple(FixedString(3))))":                {[1]any{[1]any{[1]any{"abc"}}}, nil},
-		"Array(Array(Int64))":                                {[2]any{[2]int64{1, 2}, [0]int64{}}, nil},
-		"Array(Array(Array(String)))":                        {[0][0][0]string{}, nil},
-		"Dynamic":                                            {[1]any{[2]int64{1, 2}}, nil},
-		"Tuple(Dynamic)":                                     {[1]any{[1]any{[1]string{"a"}}}, nil},
-		"Array(Dynamic)":                                     {[2]any{[1]any{[1]int64{1}}, int64(2)}, nil},
-		"Variant(Array(Array(Int64)), Array(Array(String)))": {[0][0]string{}, nil},
-		"Variant(Tuple(Array(Int64)), Array(String))":        {[1]any{[1]int64{1}}, nil},
+	s := func(v string) *string { return &v }
+	i := func(v int64) *int64 { return &v }
+	for _, tc := range []struct {
+		typ        string
+		value, key any
+	}{
+		{"Tuple(Nullable(Int64), Nullable(String))", []any{int64(1), nil}, [2]any{int64(1), nil}},
+		{"Array(Nullable(Int64))", []*int64{i(1), nil}, [2]nullKey[int64]{{1, true}, {}}},
+		{"Array(Nullable(String))", []*string{nil}, [1]nullKey[string]{{}}},
+		{"Array(Int64)", []int64{1}, [1]int64{1}},
+		{"Array(Array(Int64))", [][]int64{{1, 2}, {}}, [2]listKey{{[2]int64{1, 2}}, {[0]int64{}}}},
+		{"Array(Array(Array(String)))", [][][]string{}, [0]struct{ V [0]struct{ V [0]string } }{}},
+		{"Array(UInt8)", []byte("ab"), [2]byteKey{{'a'}, {'b'}}},
+		{"Tuple(Map(String, Int64))", []any{map[string]int64{"b": 2, "a": 1}}, [1]any{[2][2]any{{"a", int64(1)}, {"b", int64(2)}}}},
+		{"Array(Map(String, Int64))", []map[string]int64{{}, {"a": 1}}, nil},
+		{"Map(Array(Int64), Array(Nullable(String)))", map[any]any{[1]int64{1}: []*string{s("a"), nil}},
+			[1][2]any{{[1]int64{1}, [2]nullKey[string]{{"a", true}, {}}}}},
+		{"Map(Variant(Float64, Int64), Int8)", map[any]any{int64(1): int8(1), 1.0: int8(2)}, nil},
+		{"Tuple(FixedString(3))", []any{"abc"}, [1]any{"abc"}},
+		{"Array(FixedString(3))", []string{"abc", "abd"}, [2]string{"abc", "abd"}},
+		{"Tuple(Array(Tuple(FixedString(3))))", []any{[]any{[]any{"abc"}}}, nil},
+		{"Dynamic", [][]int64{{1, 2}}, [1]listKey{{[2]int64{1, 2}}}},
+		{"Dynamic", []*int64{nil, nil}, [2]nullKey[int64]{}},
+		{"Dynamic", []*int64{i(1)}, [1]nullKey[int64]{{1, true}}},
+		{"Dynamic", []byte{1}, [1]byteKey{{1}}},
+		{"Dynamic", []byte{}, [0]byteKey{}},
+		{"Dynamic", [][]*string{{}, {nil}}, [2]listKey{{[0]nullKey[string]{}}, {[1]nullKey[string]{}}}},
+		{"Tuple(Dynamic, Dynamic)", []any{[]string{"a"}, [][]string{}}, nil},
+		{"Array(Dynamic)", []any{[][]int64{{1}}, int64(2)}, nil},
+		{"Variant(Array(Array(Int64)), Array(Array(String)))", [][]string{}, nil},
+		{"Variant(Tuple(Array(Int64)), Array(String))", []any{[]int64{1}}, nil},
+		{"Variant(Array(FixedString(3)), UInt8)", []string{"abc"}, [1]string{"abc"}},
+		{"Variant(Array(UInt8), FixedString(2))", []byte("ab"), [2]byteKey{{'a'}, {'b'}}},
+		{"Variant(Array(Nullable(Int64)), Tuple(Int64, Int64))", []*int64{i(1), i(2)}, [2]nullKey[int64]{{1, true}, {2, true}}},
 	} {
-		if tc.want == nil {
-			tc.want = tc.key
+		keys, err := column.ColumnByType([]byte(tc.typ), 0, false, false, "UTC")
+		require.NoError(t, err, tc.typ)
+		require.NoError(t, keys.AppendAny(tc.value), tc.typ)
+		member := func(row int) string { return fmt.Sprintf("%T", keys.RowAny(row)) }
+		want := member(0)
+		col := column.NewMapBase(keys, column.New[int64]())
+		col.ValueColumn().(*column.Base[int64]).Append(7)
+		col.AppendLen(1)
+		read := col.RowAny(0)
+		if tc.key != nil {
+			assert.Equal(t, map[any]any{tc.key: int64(7)}, read, tc.typ)
 		}
-		col, err := column.ColumnByType([]byte("Map("+typ+", Int64)"), 0, false, false, "UTC")
-		require.NoError(t, err, typ)
-		require.NoError(t, col.AppendAny(map[any]any{tc.key: int64(7)}), typ)
-		want := map[any]any{tc.want: int64(7)}
-		assert.Equal(t, want, col.RowAny(0), typ)
-		require.NoError(t, col.AppendAny(col.RowAny(0)), typ)
-		assert.Equal(t, int64(7), col.RowAny(1).(map[any]any)[tc.want], typ)
+		for range 20 { // the order of a Go map differs
+			for k := range read.(map[any]any) {
+				assert.Equal(t, int64(7), col.RowAny(0).(map[any]any)[k], tc.typ)
+			}
+		}
+		require.NoError(t, col.AppendAny(read), tc.typ)
+		assert.Equal(t, read, col.RowAny(1), tc.typ)
+		assert.Equal(t, want, member(1), tc.typ)
 		var got map[any]any
-		require.NoError(t, col.Scan(1, &got), typ)
-		assert.Equal(t, want, got, typ)
+		require.NoError(t, col.Scan(1, &got), tc.typ)
+		assert.Equal(t, read, got, tc.typ)
 	}
+}
 
-	// A Dynamic keeps the type of a list of Nullable.
-	dynamic := column.NewMapBase(column.NewDynamic(), column.New[int64]())
-	for _, key := range []any{[2]any{int64(1), nil}, [1]any{int64(1)}, [1]any{[1]any{"a"}}} {
-		dynamic.Reset()
-		require.NoError(t, dynamic.AppendAny(map[any]int64{key: 7}))
-		assert.Equal(t, map[any]any{key: int64(7)}, dynamic.RowAny(0))
-	}
-	require.Error(t, dynamic.AppendAny(map[any]int64{[2]any{int64(1), "a"}: 7}))
+// A Dynamic made with its columns takes keys for them.
+func TestMapKeysOfDynamicWithColumns(t *testing.T) {
+	col := column.NewMapBase(column.NewDynamic(column.NewTuple(column.New[int64](), column.NewString())), column.New[int64]())
+	want := map[any]any{[2]any{int64(1), "a"}: int64(7)}
+	require.NoError(t, col.AppendAny(want))
+	assert.Equal(t, want, col.RowAny(0))
+}
 
+func TestMapKeysOfTypedTuples(t *testing.T) {
 	type pair struct {
 		Col1 any
 		Col2 []int64
@@ -337,7 +372,7 @@ func TestMapKeysAreEqualInEveryRead(t *testing.T) {
 		value, key any
 	}{
 		{newPair(), p, pairKey},
-		{newPair().Array(), []pair{p}, [1]any{pairKey}},
+		{newPair().Array(), []pair{p}, [1]listKey{{pairKey}}},
 		{column.NewTuple1(column.New[int64]().Array()), []int64{1}, [1]int64{1}},
 	} {
 		require.NoError(t, tc.col.AppendAny(tc.value))
@@ -351,7 +386,11 @@ func TestMapKeysAreEqualInEveryRead(t *testing.T) {
 	}
 }
 
-// Text and tuples do not fit an interface with methods.
+type label string
+
+func (l label) String() string { return string(l) }
+
+// Text and tuples do not fit an interface with methods, but a type that has them does.
 func TestScanIntoInterfaceWithMethods(t *testing.T) {
 	for typ, value := range map[string]any{"String": "a", "FixedString(1)": "a", "Tuple(String)": []any{"a"}} {
 		col, err := column.ColumnByType([]byte("Array("+typ+")"), 0, false, false, "UTC")
@@ -360,6 +399,12 @@ func TestScanIntoInterfaceWithMethods(t *testing.T) {
 		var dest []fmt.Stringer
 		require.Error(t, col.Scan(0, &dest), typ)
 	}
+
+	var col column.StringBase[label]
+	col.Append("a")
+	var dest fmt.Stringer
+	require.NoError(t, col.ScanValue(0, reflect.ValueOf(&dest)))
+	assert.Equal(t, label("a"), dest)
 }
 
 func TestVariantEmptyMapWithListKeys(t *testing.T) {
@@ -376,11 +421,11 @@ func TestVariantEmptyMapWithListKeys(t *testing.T) {
 
 // A [N]byte is the value of a FixedString or a UUID, and a list of bytes is not.
 func TestMapKeysOfBytes(t *testing.T) {
-	list := [2]any{uint8('a'), uint8('b')}
+	list := [2]byteKey{{'a'}, {'b'}}
 	id := types.UUID{1}
 	for typ, tc := range map[string]struct{ value, want map[any]any }{
 		"Array(UInt8)": {map[any]any{list: int64(1)}, map[any]any{list: int64(1)}},
-		"Dynamic":      {map[any]any{list: int64(1), [0]uint8{}: int64(2)}, map[any]any{list: int64(1), [0]uint8{}: int64(2)}},
+		"Dynamic":      {map[any]any{list: int64(1), [0]byteKey{}: int64(2)}, map[any]any{list: int64(1), [0]byteKey{}: int64(2)}},
 		"Variant(Array(UInt8), FixedString(2))": {
 			map[any]any{[2]byte{'a', 'b'}: int64(1), list: int64(2)},
 			map[any]any{"ab": int64(1), list: int64(2)},

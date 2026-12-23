@@ -127,10 +127,13 @@ func canAppendZero(c ColumnCore, t reflect.Type) bool {
 
 // canAppendZeroKey is canAppendZero for a key, which can be the array of a list.
 func canAppendZeroKey(c ColumnCore, t reflect.Type) bool {
-	if t.Kind() == reflect.Array && t.Name() == "" && takesListKeys(c) && canAppendZero(c, reflect.SliceOf(t.Elem())) {
+	if canAppendZero(c, t) {
 		return true
 	}
-	return canAppendZero(c, t)
+	if t.Kind() != reflect.Array || !takesLists(c) {
+		return false
+	}
+	return canAppendZero(c, reflect.TypeOf(fromKey(reflect.Zero(t).Interface())))
 }
 
 func (c *MapBase) AppendAny(value any) error {
@@ -274,11 +277,15 @@ func (c *MapBase) endBatchDelete() {
 
 // RowAny returns the row as a map[any]any. A key that Go cannot hash is an array
 // of the same values, which AppendAny takes too:
-//   - [2]any{1, "a"} for the []any of a Tuple, or a list of bytes
-//   - [2]int64{1, 2} for any other list
+//   - [2]any{1, "a"} for the []any of a Tuple
+//   - [2]int64{1, 2} for a []int64
+//   - [2]struct{V int64; Valid bool}{{1, true}, {}} for the []*int64 of a list of
+//     Nullable
+//   - [1]struct{V any}{{[2]int64{1, 2}}} for a list of lists or Maps
+//   - [2]struct{V byte}{{1}, {2}} for a list of bytes, as [2]byte is a FixedString
 //   - [1][2]any{{"a", 1}} for a Map, its entries
 //
-// A Nullable value in a key is the value or nil, not a pointer.
+// A Nullable element of a Tuple in a key is the value or nil, not a pointer.
 func (c *MapBase) RowAny(row int) any {
 	var lastOffset uint64
 	if row != 0 {

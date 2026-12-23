@@ -5,13 +5,18 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 )
 
 // mapEntry is an entry of a Map that is itself in the key of a Map.
 type mapEntry = [2]any
 
+var anyType = reflect.TypeFor[any]()
+
 // mapKey returns v, or for a value that Go cannot hash, or that is not equal to
 // itself in another read, an array of the same values. See [MapBase.RowAny].
+//
+// Values of two types never have the same key: fromMapKey needs the type.
 func mapKey(v any) any {
 	t := reflect.TypeOf(v)
 	if t == nil {
@@ -51,37 +56,74 @@ func hashableKey(v any) any {
 	return itemsKey(val.NumField(), val.Field)
 }
 
+// listKey returns an array of the items of a list, or for items that cannot be in
+// a key as they are, an array of itemType.
 func listKey(val reflect.Value) any {
 	elem := val.Type().Elem()
-	if val.Len() == 0 {
-		return reflect.Zero(reflect.ArrayOf(0, emptyKeyType(elem))).Interface()
+	if elem.Kind() == reflect.Interface {
+		return itemsKey(val.Len(), val.Index)
 	}
-	switch {
-	case elem == reflect.TypeFor[byte](): // a [N]byte is the value of a FixedString or a UUID
-	case elem.Kind() != reflect.Interface && elem.Kind() != reflect.Pointer && elem.Comparable():
-		key := reflect.New(reflect.ArrayOf(val.Len(), elem)).Elem()
+	item := itemType(elem)
+	if val.Len() == 0 {
+		item = emptyItemType(elem)
+	}
+	key := reflect.New(reflect.ArrayOf(val.Len(), item)).Elem()
+	if item == elem {
 		reflect.Copy(key, val)
 		if key.Comparable() {
 			return key.Interface()
 		}
+		key = reflect.New(reflect.ArrayOf(val.Len(), wrapped(anyType))).Elem()
 	}
-	return itemsKey(val.Len(), val.Index)
+	for i := range val.Len() {
+		from, to := val.Index(i), key.Index(i)
+		switch {
+		case elem.Kind() != reflect.Pointer:
+			if k := mapKey(from.Interface()); k != nil {
+				to.Field(0).Set(reflect.ValueOf(k))
+			}
+		case !from.IsNil():
+			to.Field(0).Set(from.Elem())
+			to.Field(1).SetBool(true)
+		}
+	}
+	return key.Interface()
 }
 
-// emptyKeyType is the type of the items in the key of an empty list of t, which
-// is all that such a key keeps of its type.
-func emptyKeyType(t reflect.Type) reflect.Type {
+// itemType returns the type that an item of a list of elem has in a key:
+//   - elem, if Go can hash it
+//   - struct{V T; Valid bool} for a *T
+//   - struct{V byte} for a byte, as a [N]byte is a FixedString or a UUID
+//   - struct{V any} for a list, a Map or a struct with one of them
+func itemType(elem reflect.Type) reflect.Type {
 	switch {
-	case t.Kind() == reflect.Slice:
-		return reflect.ArrayOf(0, emptyKeyType(t.Elem()))
-	case t.Comparable():
-		return t
+	case elem.Kind() == reflect.Pointer && elem.Elem().Comparable():
+		return reflect.StructOf([]reflect.StructField{
+			{Name: "V", Type: elem.Elem()},
+			{Name: "Valid", Type: reflect.TypeFor[bool]()},
+		})
+	case elem.Kind() == reflect.Uint8 && elem.Name() == "uint8":
+		return wrapped(elem)
+	case elem.Kind() != reflect.Pointer && elem.Comparable():
+		return elem
 	}
-	return reflect.TypeFor[any]()
+	return wrapped(anyType)
+}
+
+// emptyItemType is itemType for an empty list, whose type is only in that of its key.
+func emptyItemType(elem reflect.Type) reflect.Type {
+	if elem.Kind() == reflect.Slice {
+		return wrapped(reflect.ArrayOf(0, emptyItemType(elem.Elem())))
+	}
+	return itemType(elem)
+}
+
+func wrapped(t reflect.Type) reflect.Type {
+	return reflect.StructOf([]reflect.StructField{{Name: "V", Type: t}})
 }
 
 func itemsKey(n int, item func(int) reflect.Value) any {
-	key := reflect.New(reflect.ArrayOf(n, reflect.TypeFor[any]())).Elem()
+	key := reflect.New(reflect.ArrayOf(n, anyType)).Elem()
 	for i := range n {
 		if k := mapKey(item(i).Interface()); k != nil {
 			key.Index(i).Set(reflect.ValueOf(k))
@@ -98,8 +140,10 @@ func entriesKey(val reflect.Value) any {
 	}
 	entries := make([]sortedEntry, 0, val.Len())
 	for iter := val.MapRange(); iter.Next(); {
-		k := mapKey(iter.Key().Interface())
-		entries = append(entries, sortedEntry{fmt.Sprintf("%#v", k), mapEntry{k, mapKey(iter.Value().Interface())}})
+		e := mapEntry{mapKey(iter.Key().Interface()), mapKey(iter.Value().Interface())}
+		var text strings.Builder
+		writeKeyText(&text, reflect.ValueOf(&e[0]).Elem())
+		entries = append(entries, sortedEntry{text.String(), e})
 	}
 	slices.SortFunc(entries, func(a, b sortedEntry) int { return cmp.Compare(a.text, b.text) })
 	key := reflect.New(reflect.ArrayOf(len(entries), reflect.TypeFor[mapEntry]())).Elem()
@@ -109,148 +153,126 @@ func entriesKey(val reflect.Value) any {
 	return key.Interface()
 }
 
-// fromMapKey returns the value for col that mapKey made v of, and any other v as
-// it is.
-func fromMapKey(col ColumnCore, v any) any {
-	if t := reflect.TypeOf(v); t == nil || t.Kind() != reflect.Array || t.Name() != "" {
-		return v
+// writeKeyText writes a text that differs for keys that differ, also in type only.
+func writeKeyText(b *strings.Builder, key reflect.Value) {
+	switch key.Kind() {
+	case reflect.Interface:
+		if key.IsNil() {
+			b.WriteString("nil,")
+			return
+		}
+		b.WriteString(key.Elem().Type().String())
+		b.WriteByte(':')
+		writeKeyText(b, key.Elem())
+	case reflect.Array:
+		for i := range key.Len() {
+			writeKeyText(b, key.Index(i))
+		}
+	case reflect.Struct:
+		for _, field := range key.Fields() {
+			writeKeyText(b, field)
+		}
+	default:
+		fmt.Fprintf(b, "%#v,", key)
 	}
-	val := reflect.ValueOf(v)
-	switch c := col.(type) {
-	case *Dynamic:
-		return typedList(v)
-	case *Variant:
-		if c.canAppend(v) {
-			return v
-		}
-		for _, member := range c.columns {
-			if key := fromMapKey(member, v); member.canAppend(key) {
-				return key
-			}
-		}
-	case interface{ onlyColumn() ColumnCore }:
-		return fromMapKey(c.onlyColumn(), v)
-	case interface{ base() *MapBase }:
-		if val.Type().Elem() != reflect.TypeFor[mapEntry]() {
-			return v
-		}
-		m := make(map[any]any, val.Len())
-		for i := range val.Len() {
-			e := val.Index(i).Interface().(mapEntry)
-			m[e[0]] = fromMapKey(c.base().valueColumn, e[1])
-		}
-		return m
-	case interface{ elementColumns() []ColumnCore }:
-		columns := c.elementColumns()
-		if val.Len() != len(columns) {
-			return v
-		}
-		list := make([]any, val.Len())
-		for i := range list {
-			list[i] = fromMapKey(columns[i], val.Index(i).Interface())
-		}
-		return list
-	case interface{ itemColumn() ColumnCore }:
-		if list, ok := sliceOfKey(val); ok {
-			return list
-		}
-		list := make([]any, val.Len())
-		for i := range list {
-			list[i] = fromMapKey(c.itemColumn(), val.Index(i).Interface())
-		}
-		return list
-	}
-	return v
 }
 
-// takesListKeys reports whether a list can be a value of c.
-func takesListKeys(c ColumnCore) bool {
+// fromMapKey returns the value that mapKey made v of, and v if col takes it as it is.
+func fromMapKey(col ColumnCore, v any) any {
+	if t := reflect.TypeOf(v); t == nil || t.Kind() != reflect.Array {
+		return v
+	}
+	if _, ok := col.(*Dynamic); !ok && col.canAppend(v) {
+		return v
+	}
+	return fromKey(v)
+}
+
+func fromKey(v any) any {
+	t := reflect.TypeOf(v)
+	if t == nil || t.Kind() != reflect.Array || t.Name() != "" {
+		return v
+	}
+	key := reflect.ValueOf(v)
+	switch elem := t.Elem(); {
+	case elem.Kind() == reflect.Uint8 && elem.Name() == "uint8":
+		return v // a FixedString or a UUID
+	case elem == reflect.TypeFor[mapEntry]():
+		m := make(map[any]any, key.Len())
+		for i := range key.Len() {
+			e := key.Index(i).Interface().(mapEntry)
+			m[e[0]] = fromKey(e[1]) // the inner Map takes its own keys back
+		}
+		return m
+	case elem == anyType:
+		list := make([]any, key.Len())
+		for i := range list {
+			list[i] = fromKey(key.Index(i).Interface())
+		}
+		return list
+	case isWrapped(elem):
+		return fromWrapped(key)
+	default:
+		list := reflect.MakeSlice(reflect.SliceOf(elem), key.Len(), key.Len())
+		reflect.Copy(list, key)
+		return list.Interface()
+	}
+}
+
+// isWrapped reports whether t is an itemType that is not the type of the item.
+func isWrapped(t reflect.Type) bool {
+	if t.Kind() != reflect.Struct || t.Name() != "" || t.NumField() == 0 || t.Field(0).Name != "V" {
+		return false
+	}
+	return t.NumField() == 1 || isWrappedPointer(t)
+}
+
+func isWrappedPointer(t reflect.Type) bool {
+	return t.NumField() == 2 && t.Field(1).Name == "Valid" && t.Field(1).Type.Kind() == reflect.Bool
+}
+
+func fromWrapped(key reflect.Value) any {
+	elem := key.Type().Elem()
+	itemType := elem.Field(0).Type
+	if isWrappedPointer(elem) {
+		list := reflect.MakeSlice(reflect.SliceOf(reflect.PointerTo(itemType)), key.Len(), key.Len())
+		for i := range key.Len() {
+			if item := key.Index(i); item.Field(1).Bool() {
+				p := reflect.New(itemType)
+				p.Elem().Set(item.Field(0))
+				list.Index(i).Set(p)
+			}
+		}
+		return list.Interface()
+	}
+	items := make([]any, key.Len())
+	for i := range items {
+		items[i] = fromKey(key.Index(i).Field(0).Interface())
+	}
+	first := fromKey(reflect.Zero(itemType).Interface())
+	if len(items) > 0 {
+		first = items[0]
+	}
+	itemType = reflect.TypeOf(first)
+	if itemType == nil || slices.ContainsFunc(items, func(item any) bool { return reflect.TypeOf(item) != itemType }) {
+		return items
+	}
+	list := reflect.MakeSlice(reflect.SliceOf(itemType), len(items), len(items))
+	for i, item := range items {
+		list.Index(i).Set(reflect.ValueOf(item))
+	}
+	return list.Interface()
+}
+
+// takesLists reports whether a list can be a value of c.
+func takesLists(c ColumnCore) bool {
 	switch c := c.(type) {
 	case *Dynamic:
 		return true
 	case *Variant:
-		return slices.ContainsFunc(c.columns, takesListKeys)
-	case interface{ onlyColumn() ColumnCore }:
-		return takesListKeys(c.onlyColumn())
-	case interface{ base() *MapBase }, interface{ elementColumns() []ColumnCore }, interface{ itemColumn() ColumnCore }:
+		return slices.ContainsFunc(c.columns, takesLists)
+	case interface{ Columns() []ColumnCore }, interface{ Offsets() []uint64 }: // a Tuple, an Array or a Map
 		return true
 	}
 	return false
-}
-
-// sliceOfKey returns the list of a key that is empty or has no lists in it.
-func sliceOfKey(key reflect.Value) (any, bool) {
-	elem := key.Type().Elem()
-	if key.Len() == 0 {
-		return reflect.MakeSlice(reflect.SliceOf(emptyListType(elem)), 0, 0).Interface(), true
-	}
-	if elem.Kind() == reflect.Interface || elem.Kind() == reflect.Array && elem.Name() == "" {
-		return nil, false
-	}
-	list := reflect.MakeSlice(reflect.SliceOf(elem), key.Len(), key.Len())
-	reflect.Copy(list, key)
-	return list.Interface(), true
-}
-
-// emptyListType returns the type that emptyKeyType made t of.
-func emptyListType(t reflect.Type) reflect.Type {
-	if t.Kind() == reflect.Array && t.Name() == "" && t.Len() == 0 {
-		return reflect.SliceOf(emptyListType(t.Elem()))
-	}
-	return t
-}
-
-// typedList returns the list of a key for a Dynamic, which knows a list by its Go
-// type: items of one type are a list of lists, or of pointers, as listKey keeps
-// the type of any other list.
-func typedList(v any) any {
-	val := reflect.ValueOf(v)
-	if val.Kind() != reflect.Array || val.Type().Name() != "" || val.Len() != 0 && val.Type().Elem() == reflect.TypeFor[byte]() {
-		return v
-	}
-	if list, ok := sliceOfKey(val); ok {
-		return list
-	}
-	if val.Type().Elem().Kind() != reflect.Interface {
-		list := reflect.MakeSlice(reflect.SliceOf(val.Type().Elem()), val.Len(), val.Len())
-		reflect.Copy(list, val)
-		return list.Interface()
-	}
-	var itemType reflect.Type
-	items := make([]any, val.Len())
-	for i := range items {
-		items[i] = typedList(val.Index(i).Interface())
-		t := reflect.TypeOf(items[i])
-		if t == nil {
-			continue
-		}
-		if itemType != nil && t != itemType {
-			return v
-		}
-		itemType = t
-	}
-	if itemType == nil {
-		return v
-	}
-	// Values are for listKey only in a list of pointers, or of bytes.
-	isList := itemType.Kind() == reflect.Slice || itemType == reflect.TypeFor[byte]() && !slices.Contains(items, nil)
-	if !isList {
-		itemType = reflect.PointerTo(itemType)
-	}
-	list := reflect.MakeSlice(reflect.SliceOf(itemType), len(items), len(items))
-	for i, item := range items {
-		switch {
-		case item == nil:
-			if isList {
-				return v
-			}
-		case isList:
-			list.Index(i).Set(reflect.ValueOf(item))
-		default:
-			p := reflect.New(itemType.Elem())
-			p.Elem().Set(reflect.ValueOf(item))
-			list.Index(i).Set(p)
-		}
-	}
-	return list.Interface()
 }

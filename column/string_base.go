@@ -173,8 +173,8 @@ func (c *StringBase[T]) ScanValue(row int, value reflect.Value) error {
 			return nil
 		}
 	case reflect.Interface:
-		if val.NumMethod() == 0 {
-			val.Set(reflect.ValueOf(c.Row(row)))
+		if rowVal.Type().AssignableTo(val.Type()) {
+			val.Set(rowVal)
 			return nil
 		}
 	}

@@ -366,10 +366,6 @@ func (c *Tuple) chconnType() string {
 	return result[:len(result)-2] + ")"
 }
 
-func (c *Tuple) elementColumns() []ColumnCore {
-	return c.columns
-}
-
 func (c *Tuple) canAppend(value any) bool {
 	sliceVal := reflect.ValueOf(value)
 	if sliceVal.Kind() != reflect.Slice {
