@@ -175,13 +175,7 @@ func (c *Date[T]) canAppend(value any) bool {
 	return false
 }
 
-func (c *Date[T]) timeRank(times valueTimes, side string) timeScore {
-	if times == nil {
-		return timeScore{precision: 1}
-	}
-	if len(times[side]) == 0 {
-		return timeScore{misplaced: 1}
-	}
+func (c *Date[T]) timeScore(times []time.Time) timeScore {
 	var zero T
 	score, cut := timeScore{precision: 1}, time.Duration(0) // a date, compared as one
 	switch any(zero).(type) {
@@ -193,7 +187,7 @@ func (c *Date[T]) timeRank(times valueTimes, side string) timeScore {
 	case types.Date32:
 		score.precision = 2
 	}
-	for _, t := range times[side] {
+	for _, t := range times {
 		// Out of range, a value is the nearest one the type has. As it is
 		// read: a DateTime64 of 1970-01-01 is read as no time.
 		held := zero.FromTime(t, c.precision).ToTime(time.UTC, c.precision)
@@ -206,10 +200,6 @@ func (c *Date[T]) timeRank(times valueTimes, side string) timeScore {
 		}
 	}
 	return score
-}
-
-func (c *Date[T]) timeSides(side string, sides map[string]bool) {
-	sides[side] = true
 }
 
 func sameDate(a, b time.Time) bool {

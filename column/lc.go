@@ -166,12 +166,8 @@ func (c *LowCardinality[T]) appendsExactly(value any) bool {
 	return ok && c.canAppend(value)
 }
 
-func (c *LowCardinality[T]) timeRank(times valueTimes, side string) timeScore {
-	return timeRankOf(c.dictColumn, times, side)
-}
-
-func (c *LowCardinality[T]) timeSides(side string, sides map[string]bool) {
-	addTimeSides(c.dictColumn, side, sides)
+func (c *LowCardinality[T]) timeScore(times []time.Time) timeScore {
+	return timeScoreOf(c.dictColumn, times)
 }
 
 func (c *LowCardinality[T]) AppendAny(value any) error {

@@ -4,12 +4,10 @@ import (
 	"cmp"
 	"fmt"
 	"io"
-	"reflect"
 	"slices"
 	"sort"
 	"strings"
 	"time"
-	"unsafe"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
@@ -26,12 +24,8 @@ type Variant struct {
 	discriminatorCounts    [256]int
 	// batchSubRow[i] is the row of parent row i inside its member column, during a batch delete.
 	batchSubRow []int
-	// times is reused for a value that is a time.Time or a slice of them.
-	times valueTimes
-	// timeSides are the sides of the columns, when there were timeSidesOf.
-	timeSides   map[string]bool
-	timeSidesOf []ColumnCore
-	oneTime     [1]time.Time
+	// oneTime is reused for a value that is a time.Time.
+	oneTime [1]time.Time
 }
 
 // NewVariant create a new Variant of Variant(T1,T2,.....,Tn) ClickHouse data type
@@ -234,208 +228,67 @@ func takesExactly(col ColumnCore, value any) bool {
 	return ok && e.appendsExactly(value)
 }
 
-// memberFor returns the first member that takes value, or nil. When value holds
-// times, it is the member that keeps the most of them: the server lists its
-// members by name, a Date before a DateTime64.
+// memberFor returns the first member that takes value, or nil. For a time, or a
+// slice of times, it is the member that keeps the most of them: the server
+// lists its members by name, a Date before a DateTime64.
 func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) bool) ColumnCore {
-	first := 0
-	for ; first < len(c.columns); first++ {
-		if takes(c.columns[first], value) {
-			break
-		}
-	}
-	if first == len(c.columns) {
+	first := slices.IndexFunc(c.columns, func(col ColumnCore) bool { return takes(col, value) })
+	if first < 0 {
 		return nil
 	}
 	best := c.columns[first]
-	if first == len(c.columns)-1 || timeRankOf(best, nil, "") == (timeScore{}) {
-		return best // no choice, or no column of times: the times in value do not matter
-	}
-	var times valueTimes
+	var times []time.Time
 	switch v := value.(type) {
 	case time.Time:
 		c.oneTime[0] = v
-		times = c.timesOf(c.oneTime[:])
+		times = c.oneTime[:]
 	case []time.Time:
-		if len(v) == 0 {
-			return best
+		times = v
+	case []*time.Time:
+		times = make([]time.Time, 0, len(v))
+		for _, t := range v {
+			if t != nil {
+				times = append(times, *t)
+			}
 		}
-		times = c.timesOf(v)
-		defer c.timesOf(nil) // v is the caller's
-	default:
-		walk := timeWalk{times: make(valueTimes), sides: c.sidesOfTimes(), seen: make(map[timesAt]bool)}
-		if !walk.add("", reflect.ValueOf(value)) || walk.endless {
-			return best
-		}
-		times = walk.times
 	}
-	bestRank := timeRankOf(best, times, "")
+	if len(times) == 0 {
+		return best
+	}
+	bestScore := timeScoreOf(best, times)
 	for _, col := range c.columns[first+1:] {
-		if r := timeRankOf(col, times, ""); r.better(bestRank) && takes(col, value) {
-			best, bestRank = col, r
+		if s := timeScoreOf(col, times); s.better(bestScore) && takes(col, value) {
+			best, bestScore = col, s
 		}
 	}
 	return best
 }
 
-func (c *Variant) sidesOfTimes() map[string]bool {
-	if c.timeSides == nil || !slices.Equal(c.timeSidesOf, c.columns) {
-		c.timeSides, c.timeSidesOf = map[string]bool{"": true}, slices.Clone(c.columns)
-		for _, col := range c.columns {
-			addTimeSides(col, "", c.timeSides)
-		}
-	}
-	return c.timeSides
+// timeScorer is a column of dates or times, or an array of them.
+type timeScorer interface {
+	timeScore(times []time.Time) timeScore
 }
 
-func (c *Variant) timesOf(v []time.Time) valueTimes {
-	if c.times == nil {
-		c.times = make(valueTimes, 1)
+func timeScoreOf(col ColumnCore, times []time.Time) timeScore {
+	if s, ok := col.(timeScorer); ok {
+		return s.timeScore(times)
 	}
-	c.times[""] = v
-	return c.times
-}
-
-// timeRanker is a column of dates or times, or one that holds such columns.
-type timeRanker interface {
-	// timeRank tells how much the column keeps of the times at side of a value;
-	// zero is no time column. For nil times it only tells whether there is one.
-	timeRank(times valueTimes, side string) timeScore
-	// timeSides adds the sides that the column has times at, and those on the
-	// way to them.
-	timeSides(side string, sides map[string]bool)
-}
-
-func addTimeSides(col ColumnCore, side string, sides map[string]bool) {
-	if r, ok := col.(timeRanker); ok {
-		r.timeSides(side, sides)
-	}
+	return timeScore{}
 }
 
 // timeScore is how much a column keeps of some times, the most important first.
 type timeScore struct {
 	inRange   int // how many are in the range of the column
-	misplaced int // columns of times where the value has none: an int64 is no date
 	exact     int // how many it keeps as they are
 	precision int // of the column
-}
-
-func (s timeScore) plus(o timeScore) timeScore {
-	return timeScore{s.inRange + o.inRange, s.misplaced + o.misplaced, s.exact + o.exact, s.precision + o.precision}
 }
 
 func (s timeScore) better(o timeScore) bool {
 	return cmp.Or(
 		cmp.Compare(s.inRange, o.inRange),
-		cmp.Compare(o.misplaced, s.misplaced),
 		cmp.Compare(s.exact, o.exact),
 		cmp.Compare(s.precision, o.precision),
 	) > 0
-}
-
-func timeRankOf(col ColumnCore, times valueTimes, side string) timeScore {
-	if r, ok := col.(timeRanker); ok {
-		return r.timeRank(times, side)
-	}
-	return timeScore{}
-}
-
-// valueTimes are the times in a value, by the side of the maps they are on: "k"
-// for the keys of a map, "vk" for the keys of a map that is a value of a map.
-type valueTimes map[string][]time.Time
-
-// timesAt is a pointer, a map or a slice in a value.
-type timesAt struct {
-	side string // sides differ in whether they are searched
-	t    reflect.Type
-	p    unsafe.Pointer
-	n    int
-}
-
-// timeWalk collects the times in a value: a time.Time, or slices, arrays, maps
-// and pointers of them.
-type timeWalk struct {
-	times valueTimes
-	// sides are those where a column can take times: others are not walked.
-	sides map[string]bool
-	// seen is true for what the walk is inside of, and false for a part without
-	// times, which is walked only once unless it is small.
-	seen map[timesAt]bool
-	// parts counts the parts come across.
-	parts int
-	// endless is set for a slice that contains itself, which no column can hold;
-	// with a map on the way, the sides end the walk.
-	endless bool
-}
-
-// add adds the times in v and reports whether there are any.
-func (w *timeWalk) add(side string, v reflect.Value) (found bool) {
-	if w.endless || !w.sides[side] {
-		return false
-	}
-	switch v.Kind() {
-	case reflect.Struct:
-		tm, ok := reflect.TypeAssert[time.Time](v)
-		if ok {
-			w.times[side] = append(w.times[side], tm)
-		}
-		return ok
-	case reflect.Interface:
-		return w.add(side, v.Elem())
-	case reflect.Array:
-		for i := range v.Len() {
-			found = w.add(side, v.Index(i)) || found
-		}
-		return found
-	case reflect.Pointer, reflect.Map, reflect.Slice:
-		return !v.IsNil() && w.addShared(side, v)
-	default:
-		return false
-	}
-}
-
-// addShared is add for a pointer, a map or a slice, which can come up again.
-func (w *timeWalk) addShared(side string, v reflect.Value) (found bool) {
-	if v.Kind() == reflect.Slice && !mayHoldTimes(v.Type().Elem()) {
-		return false
-	}
-	at := timesAt{side, v.Type(), v.UnsafePointer(), 0}
-	if v.Kind() == reflect.Slice {
-		at.n = v.Len()
-	}
-	w.parts++
-	if inside, ok := w.seen[at]; ok {
-		w.endless = inside
-		return false
-	}
-	w.seen[at] = true
-	parts := w.parts
-	switch v.Kind() {
-	case reflect.Pointer:
-		found = w.add(side, v.Elem())
-	case reflect.Map:
-		for it := v.MapRange(); it.Next(); {
-			found = w.add(side+"k", it.Key()) || found
-			found = w.add(side+"v", it.Value()) || found
-		}
-	case reflect.Slice:
-		for i := range v.Len() {
-			found = w.add(side, v.Index(i)) || found
-		}
-	}
-	const small = 8
-	if found || w.parts == parts && (v.Kind() == reflect.Pointer || v.Len() <= small) {
-		delete(w.seen, at)
-	} else {
-		w.seen[at] = false
-	}
-	return found
-}
-
-// mayHoldTimes is false for the types of plain values, so that a long slice of
-// them is not walked.
-func mayHoldTimes(t reflect.Type) bool {
-	return t.Kind() > reflect.Complex128 && t.Kind() != reflect.String
 }
 
 func (c *Variant) AppendAny(value any) error {

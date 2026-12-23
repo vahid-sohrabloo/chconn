@@ -1,7 +1,6 @@
 package column
 
 import (
-	"reflect"
 	"testing"
 	"time"
 
@@ -62,32 +61,9 @@ func TestVariantTimeMember(t *testing.T) {
 	require.NoError(t, v.AppendAny(time.Date(2262, 4, 12, 0, 0, 0, 0, time.UTC))) // a few minutes past nanoseconds
 	assert.Equal(t, 1, milli.NumRow())
 	v.Reset()
-	byDate, byTime := NewMap(NewDate[types.Date](), NewString()), NewMap(NewDate[types.DateTime](), NewString())
-	v = NewVariant(byDate, byTime)
-	require.NoError(t, v.AppendAny(map[time.Time]string{tm: "x"}))
-	assert.Equal(t, 1, byTime.NumRow())
-	v.Reset()
-	// Keys and values are looked at apart: this value is past a DateTime.
-	apart := NewMap(NewDate[types.Date](), NewDate[types.DateTime64]().SetPrecision(3))
-	v = NewVariant(NewMap(NewDate[types.DateTime64]().SetPrecision(9), NewDate[types.DateTime]()), apart)
-	require.NoError(t, v.AppendAny(map[time.Time]time.Time{
-		time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC): time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC),
-	}))
-	assert.Equal(t, 1, apart.NumRow())
-	// A side without times does not count, and precision only where it is used.
-	old := NewMap(NewDate[types.Date32](), New[int64]())
-	v = NewVariant(NewMap(NewDate[types.Date](), NewDate[types.DateTime]()), old)
-	require.NoError(t, v.AppendAny(map[time.Time]int64{time.Date(1960, 1, 1, 0, 0, 0, 0, time.UTC): 1}))
-	assert.Equal(t, 1, old.NumRow())
 	dt64 := func(precision int) *Date[types.DateTime64] {
 		return NewDate[types.DateTime64]().SetPrecision(precision)
 	}
-	fits := NewMap(dt64(6), dt64(4))
-	v = NewVariant(NewMap(dt64(9), dt64(3)), fits)
-	require.NoError(t, v.AppendAny(map[time.Time]time.Time{
-		time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC): time.Date(2280, 1, 1, 0, 0, 0, 123_400_000, time.UTC),
-	}))
-	assert.Equal(t, 1, fits.NumRow())
 	v = NewVariant(nano, milli)
 	require.NoError(t, v.AppendAny(time.Date(2262, 4, 11, 23, 47, 17, 0, time.UTC))) // 145 ms past nanoseconds
 	assert.Equal(t, 1, milli.NumRow())
@@ -126,38 +102,10 @@ func TestVariantTimeMember(t *testing.T) {
 	v = NewVariant(NewDate[types.Date]().LC(), plain)
 	require.NoError(t, v.AppendAny(tm))
 	assert.Equal(t, 1, plain.NumRow())
-	// An integer beside a time does not go to a Date.
-	key := time.Date(2024, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
-	ints := NewMap(dt64(3), New[int64]())
-	v = NewVariant(NewMap(dt64(9), NewDate[types.Date]()), ints)
-	require.NoError(t, v.AppendAny(map[time.Time]int64{key: 123}))
-	require.NoError(t, v.AppendAny(map[any]any{key: int64(123)}))
-	assert.Equal(t, 2, ints.NumRow())
-	// A value of shared parts is not walked where no member holds times.
-	var shared any = 1
-	for range 60 {
-		shared = map[string]any{"a": shared, "b": shared}
-	}
-	v = NewVariant(NewDynamic().Array())
-	require.NoError(t, v.AppendAny([]any{shared}))
-	require.Error(t, v.ValidateInsert())
-	// Also not where one does, beside a map without times.
-	v = NewVariant(
-		NewMap[time.Time, any](NewDate[types.Date](), NewDynamic()),
-		NewMap[time.Time, any](NewDate[types.DateTime](), NewDynamic()))
-	require.NoError(t, v.AppendAny(map[time.Time]any{tm: shared}))
-	shared = tm // the times where no member has a column for them
-	for range 60 {
-		shared = map[string]any{"a": shared, "b": shared}
-	}
-	require.NoError(t, v.AppendAny(map[time.Time]any{tm: shared}))
-	require.Error(t, v.ValidateInsert())
-	type nested []nested
+	// Slice types that name each other end.
 	require.NotPanics(t, func() { _ = NewVariant(NewMap(NewString(), New[int64]())).AppendAny(map[string]listA{}) })
+	type nested []nested
 	require.NoError(t, NewVariant(NewDynamic().Array()).AppendAny(nested{}))
-	cyclic := map[string]any{}
-	cyclic["a"] = cyclic
-	require.Error(t, NewVariant(NewMapBase(NewString(), NewDynamic())).AppendAny(cyclic))
 
 	nullDates, nullTimes := NewDate[types.Date]().Nullable().Array(), NewDate[types.DateTime64]().SetPrecision(3).Nullable().Array()
 	v = NewVariant(nullDates, nullTimes)
@@ -170,6 +118,18 @@ func TestVariantTimeMember(t *testing.T) {
 	require.NoError(t, d.AppendAny(int64(5)))
 	assert.Equal(t, []any{int64(5)}, []any{d.RowAny(0)})
 
+	// Also past a member that takes any struct.
+	lcOnly := NewDate[types.DateTime]().LC()
+	v = NewVariant(NewJSON(), lcOnly)
+	require.NoError(t, v.AppendAny(tm))
+	assert.Equal(t, 1, lcOnly.NumRow())
+
+	// Other values go to the first member that takes them.
+	byDate := NewMap(NewDate[types.Date](), NewString())
+	v = NewVariant(byDate, NewMap(NewDate[types.DateTime](), NewString()))
+	require.NoError(t, v.AppendAny(map[time.Time]string{tm: "x"}))
+	assert.Equal(t, 1, byDate.NumRow())
+
 	// A value of a member's own type still goes to that member.
 	v = NewVariant(date, milli)
 	require.NoError(t, v.AppendAny(types.TimeToDate(tm)))
@@ -181,49 +141,10 @@ func TestVariantTimeMember(t *testing.T) {
 	assert.Equal(t, 1, n.NumRow())
 }
 
-func TestTimeWalk(t *testing.T) {
-	tm := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
-	walk := func(value any) *timeWalk {
-		w := &timeWalk{times: make(valueTimes), sides: map[string]bool{"": true, "v": true, "vv": true}, seen: make(map[timesAt]bool)}
-		w.add("", reflect.ValueOf(value))
-		return w
-	}
-
-	// The two slices start at the same place, and one has no times.
-	s := []any{int64(1), tm}
-	w := walk([]any{s[:1], s, s[:1], s})
-	require.False(t, w.endless)
-	require.Len(t, w.times[""], 2)
-
-	// A value that contains itself, also as another type.
-	type named []any
-	self := []any{nil, tm}
-	self[0] = named(self)
-	require.True(t, walk(self).endless)
-	// Through a map it ends where no column has times.
-	m := map[string]any{"t": tm}
-	m["self"] = m
-	w = walk(m)
-	require.False(t, w.endless)
-	require.Len(t, w.times["v"], 1)
-	require.Len(t, w.times["vv"], 1)
-
-	// The same map on two sides is searched on both.
-	many := make(map[string]any)
-	for i := range 9 {
-		many[string(rune('a'+i))] = tm
-	}
-	w = &timeWalk{times: make(valueTimes), sides: map[string]bool{"": true, "v": true}, seen: make(map[timesAt]bool)}
-	w.add("", reflect.ValueOf([]any{map[string]any{"x": many}, many}))
-	require.Len(t, w.times["v"], 9)
-}
-
 func TestTimeScore(t *testing.T) {
 	require.True(t, timeScore{inRange: 2}.better(timeScore{inRange: 1, exact: 1 << 30, precision: 13}))
 	require.True(t, timeScore{exact: 2}.better(timeScore{exact: 1, precision: 1 << 20}))
 	require.False(t, timeScore{}.better(timeScore{}))
-	require.True(t, timeScore{}.better(timeScore{misplaced: 1, exact: 9}))
-	require.True(t, timeScore{inRange: 1, misplaced: 1}.better(timeScore{}))
 }
 
 type listA []listB

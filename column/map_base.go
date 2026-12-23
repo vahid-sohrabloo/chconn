@@ -40,19 +40,6 @@ func NewMapBase(
 	return a
 }
 
-func (c *MapBase) timeRank(times valueTimes, side string) timeScore {
-	return timeRankOf(c.keyColumn, times, side+"k").plus(timeRankOf(c.valueColumn, times, side+"v"))
-}
-
-func (c *MapBase) timeSides(side string, sides map[string]bool) {
-	before := len(sides)
-	addTimeSides(c.keyColumn, side+"k", sides)
-	addTimeSides(c.valueColumn, side+"v", sides)
-	if len(sides) != before {
-		sides[side] = true
-	}
-}
-
 func (c *MapBase) base() *MapBase {
 	return c
 }
