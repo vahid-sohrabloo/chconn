@@ -553,8 +553,10 @@ func fixedStringMapSize(keys, values ColumnCore, value any) (size int, ok bool) 
 		return 0, false
 	}
 	if m.Len() == 0 {
-		return 0, takesElement(keys, reflect.Zero(m.Type().Key()).Interface()) &&
-			takesElement(values, reflect.Zero(m.Type().Elem()).Interface())
+		takes := func(c ColumnCore, t reflect.Type) bool {
+			return canAppendZero(c, t) || takesElement(c, reflect.Zero(t).Interface())
+		}
+		return 0, takes(keys, m.Type().Key()) && takes(values, m.Type().Elem())
 	}
 	for k, v := range m.Seq2() {
 		keySize, keyOk := fixedStringSize(keys, k.Interface())

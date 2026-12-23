@@ -254,3 +254,14 @@ func TestTypedTupleScanNoRows(t *testing.T) {
 	require.NoError(t, newTypedTuple2().Scan(0, &got))
 	require.Equal(t, typedTuple2{Col1: 7}, got)
 }
+
+// An empty map has no value that could be refused, whatever its Go type can hold.
+func TestVariantTupleTakesEmptyMap(t *testing.T) {
+	for _, m := range []any{map[string]any{}, map[any]any{}, map[string]int64{}} {
+		for _, key := range []string{"String", "FixedString(2)"} {
+			col, err := ColumnByType([]byte("Variant(Tuple(FixedString(2), Map("+key+", Int64)), Int64)"), 0, false, false, "UTC")
+			require.NoError(t, err)
+			assert.NoError(t, col.AppendAny([]any{"ab", m}), "%T with %s keys", m, key)
+		}
+	}
+}
