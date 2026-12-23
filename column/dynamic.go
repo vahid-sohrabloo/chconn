@@ -286,8 +286,11 @@ func (c *Dynamic) AppendAny(value any) error {
 		}
 		c.columnsAppend[rtype] = column
 	}
+	if err := column.AppendAny(value); err != nil {
+		return err
+	}
 	c.discriminatorsAppend = append(c.discriminatorsAppend, column)
-	return column.AppendAny(value)
+	return nil
 }
 
 // appendRead preserves the decoded member columns, including shared values, and
@@ -383,22 +386,27 @@ func (c *Dynamic) Row(row int) any {
 // A shared variant value that cannot be decoded is nil; use Scan to get its error.
 func (c *Dynamic) RowAny(row int) any {
 	if c.withDynamicColumn && !c.readMode {
-		// Appended and not sent yet: the row is the nth of its type's column.
-		col := c.discriminatorsAppend[row]
+		col, colRow := c.appendedRow(row)
 		if col == nil {
 			return nil
 		}
-		if c.appendCounts == nil {
-			c.appendCounts = make(map[ColumnCore]int)
-		}
-		for i := len(c.appendRows); i <= row; i++ {
-			other := c.discriminatorsAppend[i]
-			c.appendRows = append(c.appendRows, c.appendCounts[other])
-			c.appendCounts[other]++
-		}
-		return col.RowAny(c.appendRows[row])
+		return col.RowAny(colRow)
 	}
 	return c.variant.RowAny(row)
+}
+
+// appendedRow returns the column that holds a row appended and not sent yet, and
+// the row in it; nil for a NULL.
+func (c *Dynamic) appendedRow(row int) (col ColumnCore, colRow int) {
+	if c.appendCounts == nil {
+		c.appendCounts = make(map[ColumnCore]int)
+	}
+	for i := len(c.appendRows); i <= row; i++ {
+		of := c.discriminatorsAppend[i]
+		c.appendRows = append(c.appendRows, c.appendCounts[of])
+		c.appendCounts[of]++
+	}
+	return c.discriminatorsAppend[row], c.appendRows[row]
 }
 
 // forgetAppendRows is for when rows were removed.
@@ -629,6 +637,13 @@ func (c *Dynamic) FullType() string {
 }
 
 func (c *Dynamic) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
+	if c.withDynamicColumn && !c.readMode {
+		col, colRow := c.appendedRow(row)
+		if col == nil {
+			return append(b, "null"...)
+		}
+		return col.ToJSON(colRow, ignoreDoubleQuotes, b)
+	}
 	return c.variant.ToJSON(row, ignoreDoubleQuotes, b)
 }
 

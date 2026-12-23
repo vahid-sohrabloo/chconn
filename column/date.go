@@ -3,6 +3,7 @@ package column
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"time"
@@ -172,6 +173,40 @@ func (c *Date[T]) canAppend(value any) bool {
 		return true
 	}
 	return false
+}
+
+func (c *Date[T]) timeScore(times []time.Time) timeScore {
+	var zero T
+	score, cut := timeScore{precision: 1}, time.Duration(0) // a date, compared as one
+	switch any(zero).(type) {
+	case types.DateTime64:
+		// Exactly the digits past the precision.
+		score.precision, cut = 4+c.precision, time.Second/time.Duration(math.Pow10(c.precision))
+	case types.DateTime:
+		score.precision, cut = 3, time.Second
+	case types.Date32:
+		score.precision = 2
+	}
+	for _, t := range times {
+		// Out of range, a value is the nearest one the type has. As it is
+		// read: a DateTime64 of 1970-01-01 is read as no time.
+		held := zero.FromTime(t, c.precision).ToTime(time.UTC, c.precision)
+		lost := held.Sub(t).Abs()
+		clamped := score.precision == 3 && held.After(t) // to 1970, by less than a second
+		if lost < cut && !clamped || cut == 0 && sameDate(held, t) {
+			score.inRange++
+		}
+		if lost == 0 {
+			score.exact++
+		}
+	}
+	return score
+}
+
+func sameDate(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
 }
 
 func (c *Date[T]) appendsExactly(value any) bool {

@@ -108,7 +108,10 @@ func (c *MapBase) canAppend(value any) bool {
 // Tuples and interface types cannot be judged that way, so they are accepted.
 func canAppendZero(c ColumnCore, t reflect.Type) bool {
 	inner := t
-	for inner.Kind() == reflect.Slice {
+	for depth := 0; inner.Kind() == reflect.Slice; depth++ {
+		if depth == 100 {
+			return true // type S []S has no innermost type
+		}
 		inner = inner.Elem()
 	}
 	if _, ok := c.(*Tuple); ok || inner.Kind() == reflect.Interface {
@@ -134,14 +137,14 @@ func (c *MapBase) AppendAny(value any) error {
 		if err != nil {
 			c.keyColumn.Remove(start)
 			c.valueColumn.Remove(start)
-			return fmt.Errorf("coult not append key %v to key column: %w", k, err)
+			return fmt.Errorf("could not append key of type %T to key column: %w", k, err)
 		}
 		val := mapVal.MapIndex(key).Interface()
 		err = c.valueColumn.AppendAny(val)
 		if err != nil {
 			c.keyColumn.Remove(start)
 			c.valueColumn.Remove(start)
-			return fmt.Errorf("coult not append value %v to value column: %w", val, err)
+			return fmt.Errorf("could not append value of type %T to value column: %w", val, err)
 		}
 	}
 

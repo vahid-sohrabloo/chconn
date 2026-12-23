@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
@@ -156,10 +157,17 @@ func (c *LowCardinality[T]) canAppend(value any) bool {
 
 // appendsExactly reports a value of the column's own Go type that its
 // dictionary accepts: a FixedString dictionary has Go type string but takes no
-// Go string.
+// Go string. As for Date, a time.Time is not exact: the column may cut it.
 func (c *LowCardinality[T]) appendsExactly(value any) bool {
+	if _, ok := value.(time.Time); ok {
+		return false
+	}
 	_, ok := value.(T)
 	return ok && c.canAppend(value)
+}
+
+func (c *LowCardinality[T]) timeScore(times []time.Time) timeScore {
+	return timeScoreOf(c.dictColumn, times)
 }
 
 func (c *LowCardinality[T]) AppendAny(value any) error {

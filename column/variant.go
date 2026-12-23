@@ -1,11 +1,13 @@
 package column
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
@@ -22,6 +24,8 @@ type Variant struct {
 	discriminatorCounts    [256]int
 	// batchSubRow[i] is the row of parent row i inside its member column, during a batch delete.
 	batchSubRow []int
+	// oneTime is reused for a value that is a time.Time.
+	oneTime [1]time.Time
 }
 
 // NewVariant create a new Variant of Variant(T1,T2,.....,Tn) ClickHouse data type
@@ -219,15 +223,89 @@ type exactAppender interface {
 	appendsExactly(value any) bool
 }
 
+func takesExactly(col ColumnCore, value any) bool {
+	e, ok := col.(exactAppender)
+	return ok && e.appendsExactly(value)
+}
+
+// memberForTimes returns the member that keeps the most of times, the times in
+// value, or nil if none takes it: the server lists its members by name, a Date
+// before a DateTime64.
+func (c *Variant) memberForTimes(value any, times []time.Time) ColumnCore {
+	for _, takes := range []func(ColumnCore, any) bool{takesExactly, ColumnCore.canAppend} {
+		var best ColumnCore
+		var bestScore timeScore
+		for _, col := range c.columns {
+			if !takes(col, value) {
+				continue
+			}
+			if s := timeScoreOf(col, times); best == nil || s.better(bestScore) {
+				best, bestScore = col, s
+			}
+		}
+		if best != nil {
+			return best
+		}
+	}
+	return nil
+}
+
+// timeScorer is a column of dates or times, or an array of them.
+type timeScorer interface {
+	timeScore(times []time.Time) timeScore
+}
+
+func timeScoreOf(col ColumnCore, times []time.Time) timeScore {
+	if s, ok := col.(timeScorer); ok {
+		return s.timeScore(times)
+	}
+	return timeScore{}
+}
+
+// timeScore is how much a column keeps of some times, the most important first.
+type timeScore struct {
+	inRange   int // how many are in the range of the column
+	exact     int // how many it keeps as they are
+	precision int // of the column
+}
+
+func (s timeScore) better(o timeScore) bool {
+	return cmp.Or(
+		cmp.Compare(s.inRange, o.inRange),
+		cmp.Compare(s.exact, o.exact),
+		cmp.Compare(s.precision, o.precision),
+	) > 0
+}
+
 func (c *Variant) AppendAny(value any) error {
 	if value == nil {
 		c.AppendNil()
 		return nil
 	}
+	var times []time.Time
+	switch v := value.(type) {
+	case time.Time:
+		c.oneTime[0] = v
+		times = c.oneTime[:]
+	case []time.Time:
+		times = v
+	case []*time.Time:
+		times = make([]time.Time, 0, len(v))
+		for _, t := range v {
+			if t != nil {
+				times = append(times, *t)
+			}
+		}
+	}
+	if len(times) > 0 {
+		if col := c.memberForTimes(value, times); col != nil {
+			return col.AppendAny(value)
+		}
+	}
 	// A member of the value's own Go type comes first: Date and Decimal members
 	// also accept an int64, which belongs in an Int64 member.
 	for _, col := range c.columns {
-		if e, ok := col.(exactAppender); ok && e.appendsExactly(value) {
+		if takesExactly(col, value) {
 			return col.AppendAny(value)
 		}
 	}

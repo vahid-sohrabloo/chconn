@@ -541,7 +541,9 @@ func (c *JSON) appendPaths(jv *JSONValue) error {
 
 func (c *JSON) appendMap(m map[string]any) error {
 	flat := make(map[string]any, len(m))
-	flattenMap(m, "", flat)
+	if err := flattenMap(m, flat); err != nil {
+		return err
+	}
 	jv := &JSONValue{valuesByPath: flat}
 	return c.appendJSONValue(jv)
 }
@@ -628,27 +630,32 @@ func (c *JSON) NumRow() int {
 // Go types of a SharedVariant: a date is a time.Time, an array an []any. The error is that of the first
 // shared value that cannot be decoded, which is nil in the map.
 func (c *JSON) rowObject(row int) (map[string]any, error) {
-	obj := make(map[string]any, len(c.typedPaths)+len(c.dynamicPaths))
+	n := c.sharedPathCount(row)
+	pooled := jsonLeaves.Get().(*[]jsonLeaf)
+	leaves := (*pooled)[:0]
 	for i, path := range c.typedPaths {
-		val := c.typedColumns[i].RowAny(row)
-		setNestedValue(obj, path, val)
+		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.typedColumns[i].RowAny(row)})
 	}
 	for i, path := range c.dynamicPaths {
 		if c.dynamicColumns[i].RowIsNil(row) {
 			continue
 		}
-		val := c.dynamicColumns[i].RowAny(row)
-		setNestedValue(obj, path, val)
+		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.dynamicColumns[i].RowAny(row)})
 	}
 	var firstErr error
-	n := c.sharedPathCount(row)
 	keys := newJSONKeys(1)
 	for path, data := range c.sharedPaths(row) {
 		val, err := decodeSharedKeys(data, newJSONKeys(n))
 		if err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("json: path %q: %w", path, err)
 		}
-		setNestedKeys(obj, keys.split(path), val)
+		leaves = append(leaves, jsonLeaf{path, keys.split(path), val})
+	}
+	obj := jsonRow(leaves)
+	if cap(leaves) <= 1024 { // one long row is not worth keeping
+		clear(leaves)
+		*pooled = leaves
+		jsonLeaves.Put(pooled)
 	}
 	return obj, firstErr
 }
@@ -999,35 +1006,55 @@ func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) ([]byte,
 	n := c.sharedPathCount(row)
 	keys := newJSONKeys(1)
 	for i, path := range c.typedPaths {
-		root.add(splitJSONPath(path), func(b []byte) []byte { return c.typedColumns[i].ToJSON(row, ignoreDoubleQuotes, b) })
+		root.add(splitJSONPath(path), func(b []byte, onlyNull bool) ([]byte, bool) {
+			if onlyNull {
+				return b, isNilPointer(c.typedColumns[i].RowAny(row))
+			}
+			return c.typedColumns[i].ToJSON(row, ignoreDoubleQuotes, b), false
+		})
 	}
 	for i, path := range c.dynamicPaths {
 		if !c.dynamicColumns[i].RowIsNil(row) {
-			root.add(splitJSONPath(path), func(b []byte) []byte { return c.dynamicColumns[i].ToJSON(row, ignoreDoubleQuotes, b) })
+			root.add(splitJSONPath(path), func(b []byte, onlyNull bool) ([]byte, bool) {
+				if onlyNull {
+					return b, false
+				}
+				return c.dynamicColumns[i].ToJSON(row, ignoreDoubleQuotes, b), false
+			})
 		}
 	}
 	for path, data := range c.sharedPaths(row) {
-		root.add(keys.split(path), func(b []byte) []byte {
-			b, err := appendSharedKeys(data, newJSONKeys(n), ignoreDoubleQuotes, b)
+		root.add(keys.split(path), func(b []byte, onlyNull bool) ([]byte, bool) {
+			var v any
+			var err error
+			if onlyNull {
+				v, err = decodeSharedKeys(data, newJSONKeys(n))
+			} else {
+				b, err = appendSharedKeys(data, newJSONKeys(n), ignoreDoubleQuotes, b)
+			}
 			if err != nil && firstErr == nil {
 				firstErr = fmt.Errorf("json: path %q: %w", path, err)
 			}
-			return b
+			return b, v == nil || err != nil
 		})
 	}
 	b = root.append(ignoreDoubleQuotes, b)
 	return b, firstErr
 }
 
+// jsonWriter appends a value as JSON, or, for onlyNull, tells whether it is
+// NULL, which matters when there are paths below it.
+type jsonWriter func(b []byte, onlyNull bool) (out []byte, null bool)
+
 // jsonNode is an object being written from its dot-separated paths, or a
-// value in it when write is set. With both, as for a and a.b, it is the object.
+// value in it when write is set. With both, as for a and a.b, see jsonRow.
 type jsonNode struct {
-	write    func(b []byte) []byte
+	write    jsonWriter
 	children map[string]*jsonNode
 	keys     []string // in the order added
 }
 
-func (n *jsonNode) add(path []string, write func(b []byte) []byte) {
+func (n *jsonNode) add(path []string, write jsonWriter) {
 	for _, part := range path {
 		child, ok := n.children[part]
 		if !ok {
@@ -1045,16 +1072,42 @@ func (n *jsonNode) add(path []string, write func(b []byte) []byte) {
 
 func (n *jsonNode) append(ignoreDoubleQuotes bool, b []byte) []byte {
 	if n.write != nil && len(n.keys) == 0 {
-		return n.write(b)
+		b, _ = n.write(b, false)
+		return b
 	}
 	b = append(b, '{')
-	for i, key := range n.keys {
-		if i > 0 {
+	start := len(b)
+	field := func(key string) {
+		if len(b) > start {
 			b = append(b, ',')
 		}
 		b = helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(key))
 		b = append(b, ':')
-		b = n.children[key].append(ignoreDoubleQuotes, b)
+	}
+	// below writes the paths under a value as dotted keys next to it.
+	var below func(n *jsonNode, path string)
+	below = func(n *jsonNode, path string) {
+		for _, key := range n.keys {
+			child, path := n.children[key], path+"."+key
+			if child.write != nil {
+				field(path)
+				b, _ = child.write(b, false)
+			}
+			below(child, path)
+		}
+	}
+	for _, key := range n.keys {
+		child := n.children[key]
+		if child.write != nil && len(child.keys) > 0 {
+			if _, null := child.write(nil, true); !null {
+				field(key)
+				b, _ = child.write(b, false)
+				below(child, key)
+				continue
+			}
+		}
+		field(key)
+		b = child.append(ignoreDoubleQuotes, b)
 	}
 	return append(b, '}')
 }

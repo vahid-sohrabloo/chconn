@@ -150,6 +150,10 @@ func (c *DateNullable[T]) Append(v time.Time) {
 	c.dataColumn.Append(v)
 }
 
+func (c *DateNullable[T]) timeScore(times []time.Time) timeScore {
+	return timeScoreOf(c.dataColumn, times)
+}
+
 func (c *DateNullable[T]) canAppend(value any) bool {
 	switch value.(type) {
 	case nil:

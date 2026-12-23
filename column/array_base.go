@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/kelindar/bitmap"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -74,13 +75,17 @@ func (c *ArrayBase) AppendAny(value any) error {
 		err := c.dataColumn.AppendAny(item)
 		if err != nil {
 			c.dataColumn.Remove(start)
-			return fmt.Errorf("cannot append array item %v: %w", item, err)
+			return fmt.Errorf("cannot append array item of type %T: %w", item, err)
 		}
 	}
 
 	c.AppendLen(sliceVal.Len())
 
 	return nil
+}
+
+func (c *ArrayBase) timeScore(times []time.Time) timeScore {
+	return timeScoreOf(c.dataColumn, times)
 }
 
 // Remove inserted value from index
