@@ -492,23 +492,6 @@ func (c *Dynamic) appendShared(b []byte, row int, types map[ColumnCore][]byte) (
 	return col.appendRowBinary(append(b, t...), colRow)
 }
 
-// checkBinaryTypes returns an error when a value is of a type that has no
-// binary encoding.
-func (c *Dynamic) checkBinaryTypes() error {
-	seen := make(map[ColumnCore]bool)
-	for row := range c.NumRow() {
-		col, _ := c.member(row)
-		if _, ok := col.(*SharedVariant); ok || col == nil || seen[col] {
-			continue
-		}
-		seen[col] = true
-		if _, err := appendBinaryType(nil, typeForBinary(col)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // appendRowBinary appends the paths in the server's order: typed, dynamic, shared.
 func (c *JSON) appendRowBinary(b []byte, row int) ([]byte, error) {
 	if c.isStringSerialization() {

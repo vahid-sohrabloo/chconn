@@ -1,6 +1,7 @@
 package column
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -480,7 +481,23 @@ func (c *Dynamic) structType() string {
 // WriteTo write data to ClickHouse.
 // it uses internally
 func (c *Dynamic) WriteTo(w io.Writer) (int64, error) {
+	if c.withDynamicColumn && !c.readMode && !c.headerHasRows() {
+		//nolint:err113
+		return 0, errors.New("dynamic: the rows changed after the header was written")
+	}
 	return c.variant.WriteTo(w)
+}
+
+// headerHasRows says if the variant that HeaderWriter made of the appended rows
+// has the rows as they are.
+func (c *Dynamic) headerHasRows() bool {
+	return c.variant != nil && len(c.variant.columns) == len(c.columnsAppend)+1 &&
+		slices.EqualFunc(c.variant.discriminators.values, c.discriminatorsAppend, func(d uint8, col ColumnCore) bool {
+			if col == nil {
+				return d == 255
+			}
+			return d == col.getLocationInParent()
+		})
 }
 
 // HeaderWriter writes header data to writer

@@ -2,6 +2,7 @@ package column
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -62,8 +63,10 @@ type JSON struct {
 	// until then the rows cannot be inserted.
 	deferred *jsonTyped
 
-	// write is what HeaderWriter chose to send, for WriteTo.
+	// write is what ValidateInsert or HeaderWriter chose to send, for WriteTo.
 	write jsonWrite
+	// sent are the dynamic paths of the last header written.
+	sent []string
 
 	// pathLimit is the max_dynamic_paths of the type limitOf.
 	pathLimit int
@@ -75,6 +78,7 @@ type jsonWrite struct {
 	dynamic []int // the dynamic paths, as indexes in dynamicPaths
 	shared  ColumnCore
 	err     error
+	chosen  bool // for the rows as they are
 }
 
 // jsonTyped are the typed paths of a JSON type and their columns.
@@ -98,6 +102,7 @@ func NewJSON() *JSON {
 }
 
 func (c *JSON) SetColumnHeader(ch ColumnHeader) error {
+	c.changed()
 	chType := helper.FilterSimpleAggregate(ch.ChType)
 	if !helper.IsJSON(chType) {
 		return &ErrInvalidType{
@@ -226,6 +231,7 @@ func (c *JSON) takeTypedPaths() {
 }
 
 func (c *JSON) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
+	c.changed()
 	c.appendErr = nil
 	c.takeTypedPaths()
 	if err := c.column.ReadHeader(r, serverInfo); err != nil {
@@ -354,6 +360,7 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 // gather replaces the rows by the rows idx names, in order; -1 is an empty
 // object.
 func (c *JSON) gather(idx []int) {
+	c.changed()
 	c.rows = len(idx)
 	if c.isStringSerialization() {
 		c.jsonStrings.gather(idx)
@@ -371,6 +378,7 @@ func (c *JSON) gather(idx []int) {
 }
 
 func (c *JSON) ReadRaw(num int) error {
+	c.changed()
 	if c.hasKinds() {
 		return c.readKinds(c, num)
 	}
@@ -422,8 +430,13 @@ func (c *JSON) Reset() {
 	if c.sharedData != nil {
 		c.sharedData.Reset()
 	}
-	c.write = jsonWrite{dynamic: c.write.dynamic[:0]}
+	c.changed()
 	c.takeTypedPaths()
+}
+
+// changed is called for every change of the rows or the type.
+func (c *JSON) changed() {
+	c.write = jsonWrite{dynamic: c.write.dynamic[:0]}
 }
 
 func (c *JSON) SetWriteBufferSize(row int) {
@@ -489,6 +502,7 @@ func (c *JSON) AppendAny(v any) error {
 
 // appendJSONValue appends one row, or none when it returns an error.
 func (c *JSON) appendJSONValue(jv *JSONValue) error {
+	c.changed()
 	if err := c.ensureObjectMode(); err != nil {
 		return err
 	}
@@ -824,17 +838,20 @@ func (c *JSON) ValidateInsert() error {
 			return fmt.Errorf("json: dynamic path %q has %d rows, expected %d", c.dynamicPaths[i], col.NumRow(), c.rows)
 		}
 	}
+	return c.chooseWrite()
+}
+
+// chooseWrite sets c.write for the rows, once until they change.
+func (c *JSON) chooseWrite() error {
+	if c.write.chosen {
+		return c.write.err
+	}
 	dynamic, moved, err := c.splitDynamicPaths(c.write.dynamic[:0])
-	if err != nil {
-		return err
+	c.write = jsonWrite{dynamic: dynamic, err: err, chosen: true}
+	if err == nil {
+		c.write.shared, c.write.err = c.sharedDataWith(moved)
 	}
-	c.write.dynamic = dynamic
-	for _, i := range moved {
-		if err := c.dynamicColumns[i].checkBinaryTypes(); err != nil {
-			return fmt.Errorf("json: path %q is past max_dynamic_paths: %w", c.dynamicPaths[i], err)
-		}
-	}
-	return nil
+	return c.write.err
 }
 
 // dynamicPathLimit returns the most dynamic paths a block of the type may have.
@@ -967,8 +984,12 @@ func (c *JSON) WriteTo(w io.Writer) (int64, error) {
 	if c.serializationVersion == jsonStringSerializationVersion {
 		return c.jsonStrings.WriteTo(prefixedStringsWriter(w))
 	}
-	if c.write.err != nil {
-		return 0, c.write.err
+	if err := c.chooseWrite(); err != nil {
+		return 0, err
+	}
+	if !slices.EqualFunc(c.sent, c.write.dynamic, func(path string, i int) bool { return path == c.dynamicPaths[i] }) {
+		//nolint:err113
+		return 0, errors.New("json: the dynamic paths changed after the header was written")
 	}
 	// Object mode: write typed columns then dynamic columns
 	var n int64
@@ -1013,13 +1034,12 @@ func (c *JSON) HeaderWriter(w *readerwriter.Writer) {
 			w.Uint64(0)
 			w.Uint8(0)
 		}
-		var moved []int
-		if c.write.dynamic, moved, c.write.err = c.splitDynamicPaths(c.write.dynamic[:0]); c.write.err == nil {
-			c.write.shared, c.write.err = c.sharedDataWith(moved)
-		}
+		_ = c.chooseWrite() // WriteTo returns the error
+		c.sent = c.sent[:0]
 		w.Uvarint(uint64(len(c.write.dynamic)))
 		for _, i := range c.write.dynamic {
 			w.String(c.dynamicPaths[i])
+			c.sent = append(c.sent, c.dynamicPaths[i])
 		}
 		for _, col := range c.typedColumns {
 			col.HeaderWriter(w)
@@ -1043,6 +1063,7 @@ func (c *JSON) HeaderWriter(w *readerwriter.Writer) {
 }
 
 func (c *JSON) Remove(n int) {
+	c.changed()
 	if c.isStringSerialization() {
 		c.jsonStrings.Remove(n)
 		return
@@ -1068,6 +1089,7 @@ func (c *JSON) Delete(start, end int) {
 	if end > c.NumRow() {
 		end = c.NumRow()
 	}
+	c.changed()
 	if c.isStringSerialization() {
 		c.jsonStrings.Delete(start, end)
 		return
@@ -1099,6 +1121,7 @@ func (c *JSON) DeleteFunc(del func(row int) bool) {
 }
 
 func (c *JSON) startBatchDelete() {
+	c.changed()
 	if c.isStringSerialization() {
 		c.jsonStrings.startBatchDelete()
 		return
