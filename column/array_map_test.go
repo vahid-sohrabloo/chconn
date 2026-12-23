@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // A Map in any number of arrays is read, appended and inserted without a typed
@@ -367,4 +368,35 @@ func TestVariantEmptyMapWithListKeys(t *testing.T) {
 	require.NoError(t, col.AppendAny(map[[2]any]int64{}))
 	require.NoError(t, col.AppendAny(map[[2]int64]int64{}))
 	require.Error(t, col.AppendAny(map[[2]string]int64{}))
+
+	col, err = column.ColumnByType([]byte("Variant(Map(String, Int64), UInt64)"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	require.Error(t, col.AppendAny(map[[1]any]int64{}))
+}
+
+// A [N]byte is the value of a FixedString or a UUID, and a list of bytes is not.
+func TestMapKeysOfBytes(t *testing.T) {
+	list := [2]any{uint8('a'), uint8('b')}
+	id := types.UUID{1}
+	for typ, tc := range map[string]struct{ value, want map[any]any }{
+		"Array(UInt8)": {map[any]any{list: int64(1)}, map[any]any{list: int64(1)}},
+		"Dynamic":      {map[any]any{list: int64(1), [0]uint8{}: int64(2)}, map[any]any{list: int64(1), [0]uint8{}: int64(2)}},
+		"Variant(Array(UInt8), FixedString(2))": {
+			map[any]any{[2]byte{'a', 'b'}: int64(1), list: int64(2)},
+			map[any]any{"ab": int64(1), list: int64(2)},
+		},
+		"Variant(Array(UInt8), UUID)": {map[any]any{[16]byte(id): int64(1)}, map[any]any{id: int64(1)}},
+		"Tuple(FixedString(2), UUID)": {
+			map[any]any{[2]any{[2]byte{'a', 'b'}, [16]byte(id)}: int64(1)},
+			map[any]any{[2]any{"ab", id}: int64(1)},
+		},
+	} {
+		col, err := column.ColumnByType([]byte("Map("+typ+", Int64)"), 0, false, false, "UTC")
+		require.NoError(t, err, typ)
+		require.NoError(t, col.AppendAny(tc.value), typ)
+		assert.Equal(t, tc.want, col.RowAny(0), typ)
+	}
+	col := column.NewMap(column.NewDynamic(column.New[types.UUID]()), column.New[int64]())
+	col.Append(map[any]int64{[16]byte(id): 1})
+	assert.Equal(t, map[any]int64{id: 1}, col.Row(0))
 }

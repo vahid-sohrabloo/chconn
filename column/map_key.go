@@ -56,7 +56,9 @@ func listKey(val reflect.Value) any {
 	if val.Len() == 0 {
 		return reflect.Zero(reflect.ArrayOf(0, emptyKeyType(elem))).Interface()
 	}
-	if elem.Kind() != reflect.Interface && elem.Kind() != reflect.Pointer && elem.Comparable() {
+	switch {
+	case elem == reflect.TypeFor[byte](): // a [N]byte is the value of a FixedString or a UUID
+	case elem.Kind() != reflect.Interface && elem.Kind() != reflect.Pointer && elem.Comparable():
 		key := reflect.New(reflect.ArrayOf(val.Len(), elem)).Elem()
 		reflect.Copy(key, val)
 		if key.Comparable() {
@@ -118,6 +120,9 @@ func fromMapKey(col ColumnCore, v any) any {
 	case *Dynamic:
 		return typedList(v)
 	case *Variant:
+		if c.canAppend(v) {
+			return v
+		}
 		for _, member := range c.columns {
 			if key := fromMapKey(member, v); member.canAppend(key) {
 				return key
@@ -158,6 +163,21 @@ func fromMapKey(col ColumnCore, v any) any {
 	return v
 }
 
+// takesListKeys reports whether a list can be a value of c.
+func takesListKeys(c ColumnCore) bool {
+	switch c := c.(type) {
+	case *Dynamic:
+		return true
+	case *Variant:
+		return slices.ContainsFunc(c.columns, takesListKeys)
+	case interface{ onlyColumn() ColumnCore }:
+		return takesListKeys(c.onlyColumn())
+	case interface{ base() *MapBase }, interface{ elementColumns() []ColumnCore }, interface{ itemColumn() ColumnCore }:
+		return true
+	}
+	return false
+}
+
 // sliceOfKey returns the list of a key that is empty or has no lists in it.
 func sliceOfKey(key reflect.Value) (any, bool) {
 	elem := key.Type().Elem()
@@ -184,15 +204,17 @@ func emptyListType(t reflect.Type) reflect.Type {
 // type: items of one type are a list of lists, or of pointers, as listKey keeps
 // the type of any other list.
 func typedList(v any) any {
-	if t := reflect.TypeOf(v); t == nil || t.Kind() != reflect.Array || t.Name() != "" {
+	val := reflect.ValueOf(v)
+	if val.Kind() != reflect.Array || val.Type().Name() != "" || val.Len() != 0 && val.Type().Elem() == reflect.TypeFor[byte]() {
 		return v
 	}
-	val := reflect.ValueOf(v)
 	if list, ok := sliceOfKey(val); ok {
 		return list
 	}
 	if val.Type().Elem().Kind() != reflect.Interface {
-		return v
+		list := reflect.MakeSlice(reflect.SliceOf(val.Type().Elem()), val.Len(), val.Len())
+		reflect.Copy(list, val)
+		return list.Interface()
 	}
 	var itemType reflect.Type
 	items := make([]any, val.Len())
@@ -210,7 +232,8 @@ func typedList(v any) any {
 	if itemType == nil {
 		return v
 	}
-	isList := itemType.Kind() == reflect.Slice
+	// Values are for listKey only in a list of pointers, or of bytes.
+	isList := itemType.Kind() == reflect.Slice || itemType == reflect.TypeFor[byte]() && !slices.Contains(items, nil)
 	if !isList {
 		itemType = reflect.PointerTo(itemType)
 	}

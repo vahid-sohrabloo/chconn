@@ -127,7 +127,7 @@ func canAppendZero(c ColumnCore, t reflect.Type) bool {
 
 // canAppendZeroKey is canAppendZero for a key, which can be the array of a list.
 func canAppendZeroKey(c ColumnCore, t reflect.Type) bool {
-	if t.Kind() == reflect.Array && t.Name() == "" && canAppendZero(c, reflect.SliceOf(t.Elem())) {
+	if t.Kind() == reflect.Array && t.Name() == "" && takesListKeys(c) && canAppendZero(c, reflect.SliceOf(t.Elem())) {
 		return true
 	}
 	return canAppendZero(c, t)
@@ -274,7 +274,7 @@ func (c *MapBase) endBatchDelete() {
 
 // RowAny returns the row as a map[any]any. A key that Go cannot hash is an array
 // of the same values: the []any of a Tuple as [2]any{1, "a"}, the list of an
-// Array as [2]int64{1, 2}, and a Map as its entries, [1][2]any{{"a", 1}}. A
+// Array as [2]int64{1, 2} but of bytes as [2]any, and a Map as its entries, [1][2]any{{"a", 1}}. A
 // Nullable value in it is the value or nil, not a pointer. AppendAny takes these
 // keys too.
 func (c *MapBase) RowAny(row int) any {
