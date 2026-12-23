@@ -265,11 +265,11 @@ func (c *Base[T]) checkDateTime(chType []byte) (bool, error) {
 	return false, nil
 }
 
-// dateTime64Params returns the precision and the quoted time zone, if there is
-// one, of a DateTime64 type.
-func dateTime64Params(chType []byte) (precision, zone []byte) {
-	precision, zone, _ = bytes.Cut(chType[helper.DateTime64StrLen:len(chType)-1], []byte(","))
-	return bytes.TrimSpace(precision), bytes.TrimSpace(zone)
+// typeParams returns the first parameter of a type and what follows it. nameLen
+// is the length of the name with its parenthesis.
+func typeParams(chType []byte, nameLen int) (first, rest []byte) {
+	first, rest, _ = bytes.Cut(chType[nameLen:len(chType)-1], []byte(","))
+	return bytes.TrimSpace(first), bytes.TrimSpace(rest)
 }
 
 func (c *Base[T]) checkDateTime64(chType []byte) (bool, error) {
@@ -289,7 +289,7 @@ func (c *Base[T]) checkDateTime64(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
-		digits, zone := dateTime64Params(chType)
+		digits, zone := typeParams(chType, helper.DateTime64StrLen)
 		c.params = []any{digits, zone}
 		return true, nil
 	}
@@ -318,16 +318,16 @@ func (c *Base[T]) checkFixedString(chType []byte) (bool, error) {
 func (c *Base[T]) checkDecimal(chType []byte) (bool, error) {
 	// TODO: handle strict mode
 	if helper.IsDecimal(chType) {
-		parts := bytes.Split(chType[helper.DecimalStrLen:len(chType)-1], []byte(", "))
-		if len(parts) != 2 {
+		digits, scaleDigits := typeParams(chType, helper.DecimalStrLen)
+		if len(scaleDigits) == 0 {
 			return true, fmt.Errorf("invalid decimal type (should have precision and scale): %s", c.columnHeader.ChType)
 		}
 
-		precision, err := strconv.Atoi(string(parts[0]))
+		precision, err := strconv.Atoi(string(digits))
 		if err != nil {
 			return true, fmt.Errorf("invalid precision: %s", err)
 		}
-		scale, err := strconv.Atoi(string(parts[1]))
+		scale, err := strconv.Atoi(string(scaleDigits))
 		if err != nil {
 			return true, fmt.Errorf("invalid scale: %s", err)
 		}

@@ -856,7 +856,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 	case helper.IsDateTime64(chType):
-		digits, zone := dateTime64Params(chType)
+		digits, zone := typeParams(chType, helper.DateTime64StrLen)
 		if len(digits) == 0 {
 			return nil, fmt.Errorf("DateTime64 invalid params: precision is required: %s", string(chType))
 		}
@@ -873,8 +873,8 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 
 	case helper.IsDecimal(chType):
-		params := bytes.Split(chType[helper.DecimalStrLen:len(chType)-1], []byte(", "))
-		precision, _ := strconv.Atoi(string(params[0]))
+		digits, _ := typeParams(chType, helper.DecimalStrLen)
+		precision, _ := strconv.Atoi(string(digits))
 
 		if precision <= 9 {
 			c := elemOfBase(New[types.Decimal32](), arrayLevel, nullable, lc)

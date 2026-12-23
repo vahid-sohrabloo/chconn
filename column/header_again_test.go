@@ -202,3 +202,15 @@ func TestDateTime64TypeWithoutSpace(t *testing.T) {
 		}
 	}
 }
+
+func TestDecimalTypeWithoutSpace(t *testing.T) {
+	for _, chType := range []string{"Decimal(18,2)", "Decimal( 18 , 2 )"} {
+		byType, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+		require.NoError(t, err, chType)
+		for _, col := range []ColumnCore{byType, New[types.Decimal64]()} {
+			setType(t, col, chType)
+			require.NoError(t, col.AppendAny(types.Decimal64(125)))
+			assert.Equal(t, `"1.25"`, string(col.ToJSON(0, false, nil)), chType)
+		}
+	}
+}
