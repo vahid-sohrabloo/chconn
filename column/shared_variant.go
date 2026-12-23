@@ -843,6 +843,16 @@ func (c *SharedVariant) WriteTo(w io.Writer) (int64, error) {
 	return c.StringBase.WriteTo(w)
 }
 
+// canAppend is false: the rows are encoded values, not the strings that a
+// Dynamic is given.
+func (c *SharedVariant) canAppend(value any) bool {
+	return false
+}
+
+func (c *SharedVariant) appendsExactly(value any) bool {
+	return false
+}
+
 func (c *SharedVariant) FullType() string {
 	if len(c.columnHeader.Name) == 0 {
 		return "SharedVariant"

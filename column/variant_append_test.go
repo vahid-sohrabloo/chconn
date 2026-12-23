@@ -40,3 +40,16 @@ func TestVariantAppendAnyTuple(t *testing.T) {
 	require.NoError(t, v.ValidateInsert())
 	assert.Equal(t, []any{point, point}, v.Data())
 }
+
+func TestTypedDynamicAppendString(t *testing.T) {
+	str := NewString()
+	d := NewDynamic(str, New[int32]())
+	d.AppendMulti("x", int32(1), nil, "y")
+	require.NoError(t, d.ValidateInsert())
+	assert.Equal(t, []any{"x", int32(1), nil, "y"}, d.Data())
+	assert.Equal(t, []string{"x", "y"}, str.Data())
+
+	d = NewDynamic(New[int32]())
+	require.Error(t, d.AppendAny("x"))
+	assert.Zero(t, d.NumRow())
+}
