@@ -83,7 +83,7 @@ func (c *MapBase) AppendLen(v int) {
 }
 
 func (c *MapBase) canRefuse() bool {
-	return c.valueColumn.canRefuse()
+	return c.keyColumn.canRefuse() || c.valueColumn.canRefuse()
 }
 
 func (c *MapBase) canAppend(value any) bool {

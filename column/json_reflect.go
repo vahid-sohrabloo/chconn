@@ -25,6 +25,8 @@ type structFieldInfo struct {
 	fields map[string][]int
 	// objects maps dot-path to index chain for the structs that hold fields.
 	objects map[string][]int
+	// jsonValue is set when a field is a JSONValue or a pointer to one.
+	jsonValue bool
 }
 
 // inObject reports whether a field is in one of the structs objects.
@@ -32,6 +34,13 @@ func inObject(objects [][]int, field []int) bool {
 	return slices.ContainsFunc(objects, func(object []int) bool {
 		return len(field) > len(object) && slices.Equal(field[:len(object)], object)
 	})
+}
+
+var jsonValueType = reflect.TypeFor[JSONValue]()
+
+// isJSONValue reports whether t is JSONValue or a pointer to it.
+func isJSONValue(t reflect.Type) bool {
+	return t == jsonValueType || t.Kind() == reflect.Pointer && t.Elem() == jsonValueType
 }
 
 var structFieldCache sync.Map // map[reflect.Type]*structFieldInfo
@@ -68,6 +77,12 @@ func collectStructFields(t reflect.Type, index []int, prefix string, out *struct
 		path := name
 		if prefix != "" {
 			path = prefix + "." + name
+		}
+
+		out.jsonValue = out.jsonValue || isJSONValue(f.Type)
+		if f.Type == jsonValueType { // its paths are not fields
+			out.fields[path] = fieldIndex
+			continue
 		}
 
 		if f.Anonymous && f.Type.Kind() == reflect.Struct {
@@ -283,7 +298,7 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 				return fmt.Errorf("json: value of path %q: %w", path, err)
 			}
 			val = v
-		} else if len(c.typedPaths) > 0 {
+		} else if len(c.typedPaths) > 0 || info.jsonValue && fv.Type() == jsonValueType {
 			split, err := c.flattenObject(fv, out, path, depth)
 			if err != nil {
 				return err
@@ -302,8 +317,18 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 	return nil
 }
 
-// flattenObject adds the paths of v when it is an object with typed paths below
-// path. It returns false for another value, which is that of path.
+// hasPathsBelow reports whether the paths below path are those of an object of
+// type t: when one is typed, and of a JSONValue also when path is not typed.
+func (c *JSON) hasPathsBelow(t reflect.Type, path string) bool {
+	if c.typedBelow(path) {
+		return true
+	}
+	_, typed := c.typedPathIndex[path]
+	return !typed && isJSONValue(t)
+}
+
+// flattenObject adds the paths of v when it is an object that hasPathsBelow path.
+// It returns false for another value, which is that of path.
 func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, depth int) (bool, error) {
 	for n := 0; v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface; n++ {
 		if v.IsNil() || n == maxJSONPathDepth { // a pointer can point to itself
@@ -311,7 +336,7 @@ func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, d
 		}
 		v = v.Elem()
 	}
-	if (v.Type() != reflect.TypeFor[map[string]any]() && !isObjectType(v.Type())) || !c.typedBelow(path) {
+	if (v.Type() != reflect.TypeFor[map[string]any]() && !isObjectType(v.Type())) || !c.hasPathsBelow(v.Type(), path) {
 		return false, nil
 	}
 	object := v.Interface()
@@ -379,7 +404,7 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error 
 		if err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
-		if len(c.typedPaths) > 0 {
+		if len(c.typedPaths) > 0 || info.jsonValue && isJSONValue(fv.Type()) {
 			if err := c.scanBelow(row, fv, path); err != nil {
 				return err
 			}
@@ -415,13 +440,21 @@ func (c *JSON) scanSharedPaths(
 }
 
 // scanNoValue is for a field whose path the row does not have. A Scanner is told,
-// as it is of a NULL; another field keeps what it had, as with encoding/json.
+// as it is of a NULL. A JSONValue is empty, as scanBelow adds to it, and another
+// field keeps what it had, as with encoding/json.
 func scanNoValue(field reflect.Value) error {
 	if scanner, ok := reflect.TypeAssert[sql.Scanner](field.Addr()); ok {
 		return scanner.Scan(nil)
 	}
-	if field.Kind() == reflect.Pointer && field.Type().Implements(reflect.TypeFor[sql.Scanner]()) {
-		field.SetZero()
+	switch field.Kind() {
+	case reflect.Struct:
+		if field.Type() == jsonValueType {
+			field.SetZero()
+		}
+	case reflect.Pointer:
+		if isJSONValue(field.Type()) || field.Type().Implements(reflect.TypeFor[sql.Scanner]()) {
+			field.SetZero()
+		}
 	}
 	return nil
 }
@@ -507,8 +540,17 @@ func setStored(dest, v reflect.Value) bool {
 // scanBelow adds to the field of path, a map or a pointer to a struct, the paths
 // below it, when flattenObject would have made them of its value.
 func (c *JSON) scanBelow(row int, field reflect.Value, path string) error {
-	if !holdsBelow(field) || !c.typedBelow(path) || !c.hasBelow(row, path+".") {
+	if !holdsBelow(field) || !c.hasPathsBelow(field.Type(), path) || !c.hasBelow(row, path+".") {
 		return nil
+	}
+	if isJSONValue(field.Type()) {
+		if field.Kind() == reflect.Pointer {
+			if field.IsNil() {
+				field.Set(reflect.New(jsonValueType))
+			}
+			field = field.Elem()
+		}
+		return c.scanIntoJSONValue(row, field.Addr().Interface().(*JSONValue), path+".")
 	}
 	below, err := c.rowObjectBelow(row, path+".")
 	if err != nil {
@@ -541,8 +583,22 @@ func holdsBelow(field reflect.Value) bool {
 		return field.Type() == reflect.TypeFor[map[string]any]()
 	case reflect.Pointer:
 		return isObjectType(field.Type().Elem())
+	case reflect.Struct:
+		return field.Type() == jsonValueType
 	}
 	return false
+}
+
+// scanIntoJSONValue adds the paths of the row that start with prefix to dest.
+func (c *JSON) scanIntoJSONValue(row int, dest *JSONValue, prefix string) error {
+	leaves, err := c.rowLeaves(row, prefix, nil)
+	if dest.valuesByPath == nil {
+		dest.valuesByPath = make(map[string]any, len(leaves))
+	}
+	for _, leaf := range leaves {
+		dest.valuesByPath[leaf.path] = leaf.val
+	}
+	return err
 }
 
 // hasBelow reports whether the row has a value, not only NULLs, at a path that
@@ -579,7 +635,8 @@ func isSharedNull(data []byte) bool {
 		return false
 	}
 	switch helper.BinaryTypeIndex(data[0]) {
-	case helper.BinaryTypeIndexNothing, helper.BinaryTypeIndexNullable, helper.BinaryTypeIndexVariant:
+	case helper.BinaryTypeIndexNothing, helper.BinaryTypeIndexNullable, helper.BinaryTypeIndexVariant,
+		helper.BinaryTypeIndexLowCardinality, helper.BinaryTypeIndexDynamic:
 		v, err := decodeSharedKeys(data, newJSONKeys(1), nil)
 		return v == nil && err == nil
 	}
@@ -813,6 +870,11 @@ func assignShared(dest reflect.Value, v any) error {
 
 // assignSharedObject sets the fields of the struct dest that obj has.
 func assignSharedObject(dest reflect.Value, obj map[string]any) error {
+	if dest.Type() == jsonValueType {
+		paths := make(map[string]any, len(obj))
+		dest.Set(reflect.ValueOf(JSONValue{paths}))
+		return new(JSON).flattenMap(plainShared(obj).(map[string]any), paths)
+	}
 	for path, idx := range getStructFieldInfo(dest.Type()).fields {
 		var v any = obj
 		found := true

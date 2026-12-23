@@ -151,15 +151,19 @@ func (c *Map[K, V]) canAppend(value any) bool {
 }
 
 func (c *Map[K, V]) tryAppend(v map[K]V) error {
-	keyColumn, valueColumn := c.keyColumn.(Column[K]), c.valueColumn.(tryAppender[V])
+	keyColumn, valueColumn := c.keyColumn.(Column[K]), c.valueColumn.(Column[V])
 	start := keyColumn.NumRow()
 	for k, d := range v {
-		if err := valueColumn.tryAppend(d); err != nil {
+		if err := tryAppend(keyColumn, unhashed(k)); err != nil {
 			rollback(keyColumn, start)
-			rollback(c.valueColumn, start)
+			rollback(valueColumn, start)
+			return fmt.Errorf("could not append key of type %T to key column: %w", k, err)
+		}
+		if err := tryAppend(valueColumn, d); err != nil {
+			rollback(keyColumn, start)
+			rollback(valueColumn, start)
 			return fmt.Errorf("could not append value of type %T to value column: %w", d, err)
 		}
-		keyColumn.Append(unhashed(k))
 	}
 	c.AppendLen(len(v))
 	return nil

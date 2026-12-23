@@ -668,9 +668,20 @@ func (c *JSON) rowObject(row int) (map[string]any, error) {
 // rowObjectBelow is rowObject for the paths that start with prefix, without it. With
 // a prefix it leaves NULLs out.
 func (c *JSON) rowObjectBelow(row int, prefix string) (map[string]any, error) {
-	n := c.sharedPathCount(row)
 	pooled := jsonLeaves.Get().(*[]jsonLeaf)
-	leaves := (*pooled)[:0]
+	leaves, err := c.rowLeaves(row, prefix, (*pooled)[:0])
+	obj := jsonRow(leaves)
+	if cap(leaves) <= 1024 { // one long row is not worth keeping
+		clear(leaves)
+		*pooled = leaves
+		jsonLeaves.Put(pooled)
+	}
+	return obj, err
+}
+
+// rowLeaves appends the values of rowObjectBelow and their paths to leaves.
+func (c *JSON) rowLeaves(row int, prefix string, leaves []jsonLeaf) ([]jsonLeaf, error) {
+	n := c.sharedPathCount(row)
 	start, end := c.typedWith(prefix)
 	var firstErr error
 	for i := start; i < end; i++ {
@@ -705,13 +716,7 @@ func (c *JSON) rowObjectBelow(row int, prefix string) (map[string]any, error) {
 		}
 		leaves = append(leaves, jsonLeaf{path, keys.split(path), val})
 	}
-	obj := jsonRow(leaves)
-	if cap(leaves) <= 1024 { // one long row is not worth keeping
-		clear(leaves)
-		*pooled = leaves
-		jsonLeaves.Put(pooled)
-	}
-	return obj, firstErr
+	return leaves, firstErr
 }
 
 // sharedPathCount returns how many paths of the row are in the shared data.
@@ -811,6 +816,9 @@ func (c *JSON) Scan(row int, dest any) error {
 			obj, err := c.rowObject(row)
 			*d = obj
 			return err
+		case *JSONValue:
+			*d = JSONValue{}
+			return c.scanIntoJSONValue(row, d, "")
 		default:
 			// Try struct scan via reflection
 			rv := reflect.ValueOf(dest)
