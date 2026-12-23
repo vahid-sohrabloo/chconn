@@ -335,7 +335,7 @@ func (c *Variant) AppendAny(value any) error {
 		times = c.oneTime[:]
 	case []time.Time:
 		times = v
-	default:
+	case []*time.Time, [][]time.Time, [][][]time.Time, []any:
 		times = appendTimes(nil, value)
 	}
 	if len(times) > 0 {
@@ -369,8 +369,6 @@ func (c *Variant) AppendAny(value any) error {
 // appendTimes appends the times in value, a list or a list of lists.
 func appendTimes(times []time.Time, value any) []time.Time {
 	switch v := value.(type) {
-	case time.Time:
-		times = append(times, v)
 	case []time.Time:
 		times = append(times, v...)
 	case []*time.Time:
@@ -389,7 +387,12 @@ func appendTimes(times []time.Time, value any) []time.Time {
 		}
 	case []any:
 		for _, item := range v {
-			times = appendTimes(times, item)
+			switch item := item.(type) {
+			case time.Time:
+				times = append(times, item)
+			case []time.Time, []*time.Time, [][]time.Time, [][][]time.Time, []any:
+				times = appendTimes(times, item)
+			}
 		}
 	}
 	return times
