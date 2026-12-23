@@ -117,6 +117,9 @@ func TestEncodeSharedMatchesServer(t *testing.T) {
 		'allow_suspicious_low_cardinality_types')`)
 	require.NoError(t, err)
 	settings := strings.Fields(string(known))
+	if !slices.Contains(settings, "allow_experimental_dynamic_type") {
+		t.Skip("the server has no Dynamic type")
+	}
 	checked := 0
 	for _, expr := range []string{
 		"toUInt8(200)", "toInt8(-3)", "toUInt16(60000)", "toInt16(-300)", "toUInt32(4000000000)", "toInt32(-70000)",
@@ -396,8 +399,10 @@ func TestEncodeSharedRefusedTypes(t *testing.T) {
 	settings := strings.Fields(string(known))
 	quote := strings.NewReplacer(`\`, `\\`, `'`, `\'`)
 	for chType, ok := range allowed {
-		_, serverErr := sharedWriteHTTP(t, "SELECT defaultValueOfTypeName('"+quote.Replace(chType)+"') FORMAT Null", settings...)
-		assert.Equal(t, ok, serverErr == nil, "the server: %s: %v", chType, serverErr)
+		if !strings.Contains(chType, "JSON") || slices.Contains(settings, "allow_experimental_json_type") {
+			_, serverErr := sharedWriteHTTP(t, "SELECT defaultValueOfTypeName('"+quote.Replace(chType)+"') FORMAT Null", settings...)
+			assert.Equal(t, ok, serverErr == nil, "the server: %s: %v", chType, serverErr)
+		}
 		_, err := appendBinaryType(nil, []byte(chType))
 		assert.Equal(t, ok, err == nil, "%s: %v", chType, err)
 	}
