@@ -192,3 +192,28 @@ func TestVariantFixedStringInside(t *testing.T) {
 	require.Error(t, v.AppendAny([]string{"ab", "abcd"}))
 	assert.Zero(t, v.NumRow())
 }
+
+func TestVariantTimesInLists(t *testing.T) {
+	epoch, before := time.UnixMilli(0).UTC(), time.UnixMilli(-1234).UTC()
+	ms := time.UnixMilli(-1).UTC()
+	for _, tc := range []struct {
+		chType string
+		value  any
+		member string
+	}{
+		{"Variant(Array(DateTime64(0)), Array(DateTime64(1)))", []time.Time{epoch, before}, "Array(DateTime64(1))"},
+		{"Variant(Array(DateTime64(0)), Array(DateTime64(3)))", []time.Time{ms}, "Array(DateTime64(3))"},
+		{"Variant(Array(DateTime64(0)), Array(DateTime64(3)))", []any{ms}, "Array(DateTime64(3))"},
+		{"Variant(Array(DateTime64(0)), Array(DateTime64(3)))", []*time.Time{&ms}, "Array(DateTime64(3))"},
+		{"Variant(Array(Array(DateTime64(0))), Array(Array(DateTime64(3))))", [][]time.Time{{ms}}, "Array(Array(DateTime64(3)))"},
+		{"Variant(Array(Array(DateTime64(0))), Array(Array(DateTime64(3))))", []any{[]any{ms}}, "Array(Array(DateTime64(3)))"},
+	} {
+		v := columnOf(t, tc.chType).(*Variant)
+		if err := v.AppendAny(tc.value); err != nil {
+			require.IsType(t, []*time.Time{}, tc.value, err) // no member takes pointers
+			continue
+		}
+		i, _ := v.RowPos(0)
+		assert.Equal(t, tc.member, v.Columns()[i].FullType(), "%T", tc.value)
+	}
+}

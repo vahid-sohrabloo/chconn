@@ -302,6 +302,7 @@ func timeScoreOf(col ColumnCore, times []time.Time) timeScore {
 type timeScore struct {
 	inRange   int // how many are in the range of the column
 	exact     int // how many it keeps as they are
+	zero      int // how many are read as no time
 	precision int // of the column
 }
 
@@ -309,6 +310,7 @@ func (s timeScore) better(o timeScore) bool {
 	return cmp.Or(
 		cmp.Compare(s.inRange, o.inRange),
 		cmp.Compare(s.exact, o.exact),
+		cmp.Compare(o.zero, s.zero),
 		cmp.Compare(s.precision, o.precision),
 	) > 0
 }
@@ -325,13 +327,8 @@ func (c *Variant) AppendAny(value any) error {
 		times = c.oneTime[:]
 	case []time.Time:
 		times = v
-	case []*time.Time:
-		times = make([]time.Time, 0, len(v))
-		for _, t := range v {
-			if t != nil {
-				times = append(times, *t)
-			}
-		}
+	default:
+		times = appendTimes(nil, value)
 	}
 	if len(times) > 0 {
 		if col := c.memberForTimes(value, times); col != nil {
@@ -359,6 +356,35 @@ func (c *Variant) AppendAny(value any) error {
 	}
 
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
+}
+
+// appendTimes appends the times in value, a list or a list of lists.
+func appendTimes(times []time.Time, value any) []time.Time {
+	switch v := value.(type) {
+	case time.Time:
+		times = append(times, v)
+	case []time.Time:
+		times = append(times, v...)
+	case []*time.Time:
+		for _, t := range v {
+			if t != nil {
+				times = append(times, *t)
+			}
+		}
+	case [][]time.Time:
+		for _, list := range v {
+			times = append(times, list...)
+		}
+	case [][][]time.Time:
+		for _, list := range v {
+			times = appendTimes(times, list)
+		}
+	case []any:
+		for _, item := range v {
+			times = appendTimes(times, item)
+		}
+	}
+	return times
 }
 
 // appendTo appends the value to a member, and a row for it: a Tuple does not
