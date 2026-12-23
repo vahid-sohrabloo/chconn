@@ -8,6 +8,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// So is one of a FixedString: the empty string, not the zero bytes that the server has for it.
+func TestLowCardinalityNullFixedString(t *testing.T) {
+	const chType = "LowCardinality(Nullable(FixedString(3)))"
+	written := kindsColumn(t, kindsCase{chType: chType}, []any{nil, "abc", "\x00\x00\x00"})
+	prefix, data := columnData(t, written)
+	read, err := readKindsColumn(chType, ColumnHeader{}, 3, append(prefix, data...))
+	require.NoError(t, err)
+	for name, col := range map[string]ColumnCore{"appended": written, "read": read} {
+		c := col.(*LowCardinalityNullable[string])
+		want := []string{"", "abc", "\x00\x00\x00"}
+		assert.Equal(t, want, c.Data(), name)
+		assert.Equal(t, want, c.Read(nil), name)
+		assert.Equal(t, []string{c.Row(0), c.Row(1), c.Row(2)}, want, name)
+		got := "old"
+		require.NoError(t, c.Scan(0, &got))
+		assert.Empty(t, got, name)
+		assert.Equal(t, []*string{nil, new("abc"), new("\x00\x00\x00")}, c.DataP(), name)
+	}
+	again, data := columnData(t, read)
+	assert.Equal(t, prefix, again)
+	_, first := columnData(t, written)
+	assert.Equal(t, first, data, "written back as it was")
+}
+
 // A NULL is the zero time, as in a Nullable, not the value the server has for it.
 func TestLowCardinalityNullDate(t *testing.T) {
 	day := time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
