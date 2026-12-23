@@ -11,6 +11,9 @@ import (
 func (c *Base[T]) readBufferHook() {
 }
 
+func toLittleEndian([]byte) {
+}
+
 func (c *Base[T]) WriteTo(w io.Writer) (int64, error) {
 	s := helper.ConvertToByte(c.values, c.size)
 	var n int64

@@ -1,0 +1,335 @@
+package column
+
+import (
+	"bytes"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
+	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
+)
+
+func encodeShared(t *testing.T, col ColumnCore) string {
+	t.Helper()
+	b, err := appendBinaryType(nil, typeForBinary(col))
+	require.NoError(t, err)
+	b, err = col.appendRowBinary(b, 0)
+	require.NoError(t, err)
+	return hex.EncodeToString(b)
+}
+
+// The bytes are of a ClickHouse 26.8 server: a Dynamic in RowBinary.
+func TestEncodeSharedKnownBytes(t *testing.T) {
+	five, null := int32(5), (*int32)(nil)
+	for _, tc := range []struct {
+		chType string
+		value  any
+		want   string
+	}{
+		{"Int64", int64(-5), "0afbffffffffffffff"},
+		{"Bool", true, "2d01"},
+		{"String", "hello", "150568656c6c6f"},
+		{"FixedString(3)", "ab", "1603616200"},
+		{"Enum8('b' = -2, 'a' = 1)", int8(-2), "17020162fe016101fe"},
+		{"Enum16('z' = 300)", int16(300), "1801017a2c012c01"},
+		{"Decimal(9, 2)", types.Decimal32(150), "19090296000000"},
+		{"Decimal(18, 3)", types.Decimal64(-12345), "1a1203c7cfffffffffffff"},
+		{"Array(Array(UInt8))", [][]uint8{{1}, {}}, "1e1e0102010100"},
+		{"Array(Nullable(Int32))", []*int32{null, &five}, "1e23090201" + "00" + "05000000"},
+		{"Map(String, Int32)", map[string]int32{"k": 7}, "27150901016b07000000"},
+		{"LowCardinality(String)", "lc", "2615026c63"},
+	} {
+		col, err := ColumnByType([]byte(tc.chType), 0, false, false, "UTC")
+		require.NoError(t, err, tc.chType)
+		require.NoError(t, col.SetColumnHeader(ColumnHeader{ChType: []byte(tc.chType)}), tc.chType)
+		require.NoError(t, col.AppendAny(tc.value), tc.chType)
+		assert.Equal(t, tc.want, encodeShared(t, col), tc.chType)
+	}
+	for chType, want := range map[string]string{
+		"BFloat16":                     "31",
+		"DateTime64(3, 'Asia/Tehran')": "14030b417369612f54656872616e",
+		"DateTime('UTC')":              "1203555443",
+		"Time":                         "32",
+		"Time64(3)":                    "3403",
+		"Point":                        "2c05506f696e74",
+		"Dynamic":                      "2b20",
+		"Dynamic(max_types=3)":         "2b03",
+		"Tuple(a UInt8, b String)":     "20020161010162" + "15",
+		"Variant(String, UInt64)":      "2a021504",
+		"Array(LowCardinality(Nullable(String)))":              "1e262315",
+		"JSON(max_dynamic_paths=1)":                            "30000120000000",
+		"JSON(a UInt8, SKIP q, SKIP REGEXP '^r')":              "300080082001016101" + "010171" + "01025e72",
+		"JSON(max_dynamic_types=8, SKIP `a b`, `SKIP` String)": "300080080801" + "04534b495015" + "0103612062" + "00",
+		`Enum8('a\'b, (' = 1)`:                                 "1701" + "06" + "6127622c2028" + "01",
+	} {
+		b, err := appendBinaryType(nil, []byte(chType))
+		require.NoError(t, err, chType)
+		assert.Equal(t, want, hex.EncodeToString(b), chType)
+	}
+	for _, chType := range []string{
+		"SimpleAggregateFunction(sum, UInt64)", "Array(SimpleAggregateFunction(sum, UInt64))",
+		"AggregateFunction(sum, UInt64)", "Foo", "",
+	} {
+		_, err := appendBinaryType(nil, []byte(chType))
+		require.Error(t, err, chType)
+	}
+}
+
+func sharedWriteHTTP(t *testing.T, query string, settings ...string) ([]byte, error) {
+	t.Helper()
+	// Without a revision, Native has no time zones in its types.
+	q := url.Values{"client_protocol_version": {"54420"}}
+	for _, s := range settings {
+		q.Set(s, "1")
+	}
+	resp, err := http.Post(os.Getenv("CHX_TEST_HTTP_CONN_STRING")+"/?"+q.Encode(), "text/plain", strings.NewReader(query))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New(string(body))
+	}
+	return body, nil
+}
+
+// A value is encoded as the server encodes it.
+func TestEncodeSharedMatchesServer(t *testing.T) {
+	known, err := sharedWriteHTTP(t, `SELECT name FROM system.settings WHERE name IN ('allow_experimental_json_type',
+		'allow_experimental_dynamic_type', 'allow_experimental_variant_type',
+		'allow_suspicious_low_cardinality_types')`)
+	require.NoError(t, err)
+	settings := strings.Fields(string(known))
+	checked := 0
+	for _, expr := range []string{
+		"toUInt8(200)", "toInt8(-3)", "toUInt16(60000)", "toInt16(-300)", "toUInt32(4000000000)", "toInt32(-70000)",
+		"toUInt64(18446744073709551615)", "toInt64(-5)",
+		"toUInt128('340282366920938463463374607431768211455')", "toInt128('-170141183460469231731687303715884105728')",
+		"toUInt256('115792089237316195423570985008687907853269984665640564039457584007913129639935')", "toInt256('-5')",
+		"toFloat32(1.5)", "toFloat64(-2.25)",
+		"toDecimal32('1.23', 2)", "toDecimal64('-1.2345', 4)", "toDecimal128('12345678901234567890.1', 10)", "toDecimal256('-1.5', 40)",
+		`'abc\0é'`, "''", "toFixedString('ab', 3)",
+		"toDate('2020-01-02')", "toDate32('1900-01-01')", "toDateTime('2020-01-01 00:00:00')", "toDateTime('2020-01-01 00:00:00', 'UTC')",
+		"toDateTime64('2020-01-01 00:00:00.123', 3, 'Asia/Tehran')", "toDateTime64('2020-01-01 00:00:00.123456', 6)",
+		"toUUID('00112233-4455-6677-8899-aabbccddeeff')", "toIPv4('1.2.3.4')", "toIPv6('2001:db8::1')", "true",
+		`CAST('b', 'Enum8(\'a\' = 1, \'b\' = -2)')`, `CAST('y', 'Enum16(\'x\' = 1000, \'y\' = -1000)')`,
+		`CAST(1, 'Enum8(\'a\\\'b, (\\n\' = 1)')`,
+		"CAST([1, 2], 'Array(UInt8)')", "CAST([], 'Array(String)')", "CAST([[1], [], [2, 3]], 'Array(Array(Int64))')",
+		"CAST([NULL, 1], 'Array(Nullable(Int32))')", "CAST([NULL, 'x'], 'Array(Nullable(String))')",
+		"CAST([NULL, 'ab'], 'Array(Nullable(FixedString(2)))')", "CAST([NULL, '2020-01-02'], 'Array(Nullable(Date))')",
+		"[NULL]", "CAST((1, 'x'), 'Tuple(UInt8, String)')", "CAST((1, 'x'), 'Tuple(a UInt8, `b c` String)')",
+		"CAST(map('a', 1, 'b', 2), 'Map(String, UInt8)')", "CAST(map(1, 'x'), 'Map(UInt8, Nullable(String))')",
+		"CAST('a', 'LowCardinality(String)')", "CAST(['a', 'b', 'a'], 'Array(LowCardinality(String))')",
+		"CAST(['a', NULL], 'Array(LowCardinality(Nullable(String)))')",
+		"[CAST(1::UInt64, 'Variant(String, UInt64)'), CAST('x', 'Variant(String, UInt64)'), NULL]",
+		"CAST((1.5, 2.5), 'Point')", "CAST([(1., 2.), (3., 4.)], 'Ring')", "CAST([[(1., 2.), (3., 4.)]], 'Polygon')",
+		"[NULL, 1::Dynamic, 'x'::Dynamic]", "[1::Dynamic(max_types=0), 'x'::Dynamic(max_types=0)]",
+		`CAST('{"a": 1, "b": {"c": "x"}, "d": [1, 2]}', 'JSON(max_dynamic_paths=1)')`,
+		`CAST('{"a": 1, "z": 2.5}', 'JSON(a UInt8, max_dynamic_types=4, SKIP q, SKIP REGEXP \'^r\')')`,
+		`(CAST('{"a": 1}', 'JSON'), 1)`,
+	} {
+		native, err := sharedWriteHTTP(t, "SELECT materialize("+expr+") AS v FORMAT Native", settings...)
+		if err == nil {
+			var want []byte
+			want, err = sharedWriteHTTP(t, "SELECT CAST(materialize("+expr+") AS Dynamic) FORMAT RowBinary", settings...)
+			if err == nil {
+				col := readNativeColumn(t, native)
+				got, err := appendBinaryType(nil, typeForBinary(col))
+				require.NoError(t, err, expr)
+				got, err = col.appendRowBinary(got, 0)
+				require.NoError(t, err, expr)
+				assert.Equal(t, hex.EncodeToString(want), hex.EncodeToString(got), "%s (%s)", expr, col.Type())
+				checked++
+				continue
+			}
+		}
+		t.Logf("not on this server: %s: %v", expr, err)
+	}
+	assert.GreaterOrEqual(t, checked, 45)
+}
+
+func readNativeColumn(t *testing.T, native []byte) ColumnCore {
+	t.Helper()
+	const blockInfoLen = 8
+	r := readerwriter.NewReader(bytes.NewReader(native[blockInfoLen:]))
+	for range 2 {
+		n, err := r.Uvarint()
+		require.NoError(t, err)
+		require.Equal(t, uint64(1), n)
+	}
+	name, err := r.ByteString()
+	require.NoError(t, err)
+	chType, err := r.ByteString()
+	require.NoError(t, err)
+	col, err := ColumnByType(chType, 0, false, false, "UTC")
+	require.NoError(t, err, string(chType))
+	require.NoError(t, col.SetColumnHeader(ColumnHeader{Name: name, ChType: chType}))
+	require.NoError(t, col.ReadHeader(r, &shared.ServerInfo{Timezone: "UTC"}))
+	require.NoError(t, col.ReadRaw(1), string(chType))
+	return col
+}
+
+func jsonOfType(t *testing.T, typ string, rows ...map[string]any) *JSON {
+	t.Helper()
+	j := NewJSON()
+	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte(typ)}))
+	for _, row := range rows {
+		require.NoError(t, j.AppendAny(row))
+	}
+	return j
+}
+
+func writeJSON(t *testing.T, j *JSON) []byte {
+	t.Helper()
+	require.NoError(t, j.ValidateInsert())
+	var b bytes.Buffer
+	w := readerwriter.NewWriter()
+	j.HeaderWriter(w)
+	_, err := w.WriteTo(&b)
+	require.NoError(t, err)
+	_, err = j.WriteTo(&b)
+	require.NoError(t, err)
+	return b.Bytes()
+}
+
+func rereadJSON(t *testing.T, j *JSON) *JSON {
+	t.Helper()
+	out := jsonOfType(t, string(j.Type()))
+	require.NoError(t, out.ReadHeader(readerwriter.NewReader(bytes.NewReader(writeJSON(t, j))), &shared.ServerInfo{}))
+	require.NoError(t, out.ReadRaw(j.NumRow()))
+	return out
+}
+
+func sharedPathNames(j *JSON, row int) []string {
+	var names []string
+	for path := range j.sharedPaths(row) {
+		names = append(names, path)
+	}
+	return names
+}
+
+func TestJSONWritePastMaxDynamicPaths(t *testing.T) {
+	five := int64(5)
+	rows := []map[string]any{
+		{"b": int64(2), "t": int64(8)},
+		{"a": int64(1), "t": int64(9)},
+		{"z": "x", "a.c": []*int64{nil, &five}, "Z": true, "b": nil, "t": int64(0)},
+	}
+	j := jsonOfType(t, "JSON(max_dynamic_paths=2, t Int64)", rows...)
+	before := j.Data()
+	first := writeJSON(t, j)
+	assert.Equal(t, before, j.Data())
+	assert.Equal(t, first, writeJSON(t, j), "a repeated insert")
+
+	out := rereadJSON(t, j)
+	assert.Equal(t, []string{"b", "a"}, out.dynamicPaths)
+	assert.Empty(t, sharedPathNames(out, 0))
+	assert.Empty(t, sharedPathNames(out, 1))
+	assert.Equal(t, []string{"Z", "a.c", "z"}, sharedPathNames(out, 2))
+	for path, value := range out.sharedPaths(2) {
+		if path == "a.c" {
+			assert.Equal(t, "1e230a02"+"01"+"000500000000000000", hex.EncodeToString(value))
+		}
+	}
+	for row := range 3 {
+		assert.JSONEq(t, string(j.ToJSON(row, false, nil)), string(out.ToJSON(row, false, nil)))
+	}
+
+	// The paths of an earlier block take no place in the next one.
+	j.Reset()
+	require.NoError(t, j.AppendAny(map[string]any{"n1": int64(1), "t": int64(1)}))
+	require.NoError(t, j.AppendAny(map[string]any{"n2": int64(2), "t": int64(1)}))
+	out = rereadJSON(t, j)
+	assert.Equal(t, []string{"n1", "n2"}, out.dynamicPaths)
+	assert.Zero(t, out.sharedPathCount(0)+out.sharedPathCount(1))
+
+	many := map[string]any{}
+	for i := range 10001 {
+		many[fmt.Sprintf("p%05d", i)] = int64(i)
+	}
+	out = rereadJSON(t, jsonOfType(t, "JSON", many))
+	assert.Len(t, out.dynamicPaths, 1024)
+	assert.Equal(t, 10001-1024, out.sharedPathCount(0))
+	assert.True(t, slices.IsSorted(sharedPathNames(out, 0)))
+	assert.Equal(t, []any{many}, out.Data())
+
+	out = rereadJSON(t, jsonOfType(t, "JSON(max_dynamic_paths=0)", rows[0]))
+	assert.Empty(t, out.dynamicPaths)
+	assert.Equal(t, []any{rows[0]}, out.Data())
+}
+
+// Rows appended to a block that was read keep its shared data, and a path it
+// has there stays there.
+func TestJSONWriteAppendAfterReadShared(t *testing.T) {
+	const typ = "JSON(max_dynamic_paths=2)"
+	j := rereadJSON(t, jsonOfType(t, typ,
+		map[string]any{"a": int64(1)}, map[string]any{"b": int64(2)}, map[string]any{"m": "x"}))
+	require.Equal(t, []string{"m"}, sharedPathNames(j, 2))
+	want := append(j.Data(), map[string]any{"a": "s", "m": int64(3), "k": 1.5}, map[string]any{"b": int64(7)})
+	require.NoError(t, j.AppendAny(want[3]))
+	require.NoError(t, j.AppendAny(want[4]))
+	for range 2 {
+		out := rereadJSON(t, j)
+		assert.Equal(t, []string{"a", "b"}, out.dynamicPaths)
+		assert.Equal(t, []string{"m"}, sharedPathNames(out, 2))
+		assert.Equal(t, []string{"k", "m"}, sharedPathNames(out, 3))
+		assert.Equal(t, want, out.Data())
+		assert.Equal(t, want, j.Data())
+	}
+
+	// Also when there is room for it.
+	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON")}))
+	out := rereadJSON(t, j)
+	assert.ElementsMatch(t, []string{"a", "b", "k"}, out.dynamicPaths)
+	assert.Equal(t, []string{"m"}, sharedPathNames(out, 3))
+	assert.Equal(t, want, out.Data())
+}
+
+func TestJSONWriteFailedInsertKeepsRows(t *testing.T) {
+	j := jsonOfType(t, "JSON(max_dynamic_paths=1)", map[string]any{"a": int64(1)}, map[string]any{"b": int64(2), "c": "x"})
+	want := writeJSON(t, j)
+	j.HeaderWriter(readerwriter.NewWriter())
+	_, err := j.WriteTo(failingWriter{})
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+	assert.Equal(t, want, writeJSON(t, j))
+	require.NoError(t, j.AppendAny(map[string]any{"c": int64(3)}))
+	assert.Equal(t, j.Data(), rereadJSON(t, j).Data())
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestJSONWriteUnencodableType(t *testing.T) {
+	const simple = "SimpleAggregateFunction(sum, UInt64)"
+	for typ, refused := range map[string]bool{"JSON(max_dynamic_paths=1)": false, "JSON(max_dynamic_paths=0)": true} {
+		member := New[uint64]()
+		require.NoError(t, member.SetColumnHeader(ColumnHeader{ChType: []byte(simple)}))
+		d := NewDynamic(member)
+		require.NoError(t, d.AppendAny(uint64(1)))
+		j := jsonOfType(t, typ, map[string]any{"a": nil})
+		j.dynamicColumns[0] = d
+		if !refused {
+			require.NoError(t, j.ValidateInsert())
+			continue
+		}
+		require.ErrorContains(t, j.ValidateInsert(), `"a"`)
+		w := readerwriter.NewWriter()
+		j.HeaderWriter(w)
+		_, err := j.WriteTo(io.Discard)
+		require.ErrorContains(t, err, simple)
+		assert.Equal(t, 1, j.NumRow())
+	}
+}
