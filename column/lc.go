@@ -251,6 +251,7 @@ func (c *LowCardinality[T]) Delete(start, end int) {
 	}
 	c.keys = slices.Delete(c.keys, start, end)
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 func (c *LowCardinality[T]) DeleteFunc(del func(row int) bool) {
@@ -267,6 +268,7 @@ func (c *LowCardinality[T]) DeleteFunc(del func(row int) bool) {
 	clear(c.keys[i:]) // zero/nil out the obsolete elements, for GC
 	c.keys = c.keys[:i]
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 func (c *LowCardinality[T]) startBatchDelete() {
@@ -284,6 +286,7 @@ func (c *LowCardinality[T]) endBatchDelete() {
 	clear(c.keys[c.indexRemoveKeepIndex:]) // zero/nil out the obsolete elements, for GC
 	c.keys = c.keys[:c.indexRemoveKeepIndex]
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 // Dicts get dictionary data

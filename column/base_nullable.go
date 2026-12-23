@@ -166,12 +166,12 @@ func (c *BaseNullable[T]) AppendAny(value any) error {
 		return nil
 	}
 
-	if isNilPointer(value) {
-		c.AppendNil()
-
-		return nil
-	}
 	if val := reflect.ValueOf(value); val.Kind() == reflect.Pointer {
+		if val.IsNil() || val.Elem().Interface() == nil {
+			c.AppendNil()
+
+			return nil
+		}
 		value = val.Elem().Interface()
 	}
 

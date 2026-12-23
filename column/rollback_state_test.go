@@ -2,6 +2,7 @@ package column
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,9 +31,11 @@ func TestNullableAppendAnyOfNamedType(t *testing.T) {
 		require.NoError(t, c.AppendAny(v))
 	}
 	require.Error(t, c.AppendAny("a"))
-	require.Equal(t, 4, c.NumRow())
+	var null any
+	require.NoError(t, c.AppendAny(&null))
+	require.Equal(t, 5, c.NumRow())
 	one, three64 := int64(1), int64(3)
-	assert.Equal(t, []*int64{&one, nil, &three64, nil}, c.DataP())
+	assert.Equal(t, []*int64{&one, nil, &three64, nil, nil}, c.DataP())
 	c.Remove(1)
 	require.Equal(t, 1, c.NumRow())
 }
@@ -44,6 +47,8 @@ func TestVariantRefusesListOfItself(t *testing.T) {
 		loop[i] = loop
 	}
 	require.Error(t, NewVariant(NewString(), New[int64]()).AppendAny(loop))
+	times, _ := appendTimes(nil, []any{time.Unix(1, 0), loop}, 1)
+	assert.Len(t, times, 1) // what comes before it counts
 }
 
 // A value cut to the size of the FixedString is an error, also when the
@@ -55,6 +60,15 @@ func TestLowCardinalityTooLongValueOfKnownPrefix(t *testing.T) {
 		require.Error(t, c.ValidateInsert(), "%T", c)
 		c.Remove(1)
 		require.NoError(t, c.ValidateInsert(), "%T", c)
+		for _, remove := range []func(){
+			func() { c.Delete(1, 2) },
+			func() { c.DeleteFunc(func(row int) bool { return row == 1 }) },
+		} {
+			c.Append("wxyz")
+			require.Error(t, c.ValidateInsert(), "%T", c)
+			remove()
+			require.NoError(t, c.ValidateInsert(), "%T", c)
+		}
 		c.AppendMulti("abc", "wxy")
 		require.NoError(t, c.ValidateInsert(), "%T", c)
 		assert.Equal(t, []string{"wxy", "abc", "wxy"}, []string{c.Row(0), c.Row(1), c.Row(2)}, "%T", c)

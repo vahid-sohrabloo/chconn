@@ -367,8 +367,8 @@ func (c *Variant) AppendAny(value any) error {
 }
 
 // appendTimes appends the times in value: one, or a list or a list of lists of
-// them. An Array has at most 3 levels: a list below them, as in one that holds
-// itself, ends the search with ok false, as no column of times takes it.
+// them. A Go type of an Array has at most 3 levels: a list below them, as in one
+// that holds itself, ends the search with ok false.
 func appendTimes(times []time.Time, value any, level int) (_ []time.Time, ok bool) {
 	switch v := value.(type) {
 	case time.Time:
@@ -382,11 +382,11 @@ func appendTimes(times []time.Time, value any, level int) (_ []time.Time, ok boo
 		return append(times, v...), true
 	case []any:
 		if level > 3 {
-			return nil, false
+			return times, false
 		}
 		for _, item := range v {
 			if times, ok = appendTimes(times, item, level+1); !ok {
-				return nil, false
+				return times, false
 			}
 		}
 		return times, true
@@ -396,12 +396,12 @@ func appendTimes(times []time.Time, value any, level int) (_ []time.Time, ok boo
 		return times, true
 	}
 	if level > 3 {
-		return nil, false
+		return times, false
 	}
 	v := reflect.ValueOf(value)
 	for i := range v.Len() {
 		if times, ok = appendTimes(times, v.Index(i).Interface(), level+1); !ok {
-			return nil, false
+			return times, false
 		}
 	}
 	return times, true
