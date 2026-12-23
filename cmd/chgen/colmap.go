@@ -92,6 +92,9 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 		if err != nil {
 			return colInfo{}, err
 		}
+		if inner.constructor == "" {
+			return colInfo{}, fmt.Errorf("unsupported: %q in an Array", innerChType)
+		}
 		// Array(Nullable(T)): inner is nullable → ArrayNullable
 		if inner.isNullable {
 			elemType, isPtr := strings.CutPrefix(innerGoType, "*")
@@ -318,23 +321,38 @@ func mapTupleArgs(chType string) (keyChType, valChType string, ok bool) {
 	return keyChType, valChType, strings.HasPrefix(valChType, "Tuple(") && strings.HasSuffix(valChType, ")")
 }
 
-// tupleElemTypes returns the element types of Tuple(T1, ...) or Tuple(a T1, ...).
-func tupleElemTypes(chType string) []string {
-	var elems []string
+// tupleElems returns the element types of Tuple(T1, ...) or Tuple(a T1, ...), and
+// their names, or "".
+func tupleElems(chType string) (elems, names []string) {
 	for _, elem := range splitTupleArgs(chType[len("Tuple(") : len(chType)-1]) {
 		elem = strings.TrimSpace(elem)
+		var name string
 		// A named element is "name Type": a quoted name may hold spaces, and a
 		// type has no space before its "(".
 		if elem != "" && (elem[0] == '`' || elem[0] == '"') {
 			if end := quotedEnd(elem); end > 0 {
+				name = unescape(elem[1:end])
 				elem = strings.TrimSpace(elem[end+1:])
 			}
 		} else if i := strings.IndexAny(elem, " ("); i >= 0 && elem[i] == ' ' {
+			name = elem[:i]
 			elem = strings.TrimSpace(elem[i+1:])
 		}
-		elems = append(elems, elem)
+		elems, names = append(elems, elem), append(names, name)
 	}
-	return elems
+	return elems, names
+}
+
+// unescape removes the backslashes that escape the byte after them.
+func unescape(name string) string {
+	var b strings.Builder
+	for i := 0; i < len(name); i++ {
+		if name[i] == '\\' && i+1 < len(name) {
+			i++
+		}
+		b.WriteByte(name[i])
+	}
+	return b.String()
 }
 
 // splitTupleArgs splits Tuple arguments at top-level commas outside quoted names and literals.

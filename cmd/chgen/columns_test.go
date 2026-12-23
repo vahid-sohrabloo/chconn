@@ -107,6 +107,12 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		{"map_tuple_size.go", `MapTupleSize.V: map value: incompatible: ThreeScore has 2 exported fields without db:"-", ` +
 			`"Tuple(String, Float32, Int8)" has 3 elements`},
 		{"map_tuple_scalar.go", `MapTupleScalar.V: map value: incompatible: string for "Tuple(String, Float32)" is not a struct`},
+		{"map_tuple_enum.go", `MapTupleEnum.V: map value: EnumScore.Kind: incompatible: ` +
+			`Go type "**int8" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
+		{"enum_width.go", `EnumWidth.V: incompatible: Go type "[]Wide" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
+		{"map_tuple_array.go", `MapTupleArray.V: map value: ArrayScore.List: unsupported: "Tuple(Int8)" in an Array`},
+		{"map_tuple_names.go", `MapTupleNames.V: map value: incompatible: "Tuple(label String, name String)": element 1 is "label", ` +
+			`but field 1 of SwappedScore is Name and field 2 is label; put the fields and columns in the server's order`},
 		{"map_tuple_elem.go", `MapTupleElem.V: map value: IntScore.Col2: incompatible: Go type "int32" cannot map to chtype "Float32"`},
 		{"map_tuple_json.go", `MapTupleJSON.V: map value: JSONScore.Col1: json.RawMessage on "JSON" cannot be a typed Tuple element`},
 		{"map_tuple_json_array.go", `MapTupleJSONArray.V: map value: JSONArrayScore.Col1: []json.RawMessage on "Array(JSON)" ` +
