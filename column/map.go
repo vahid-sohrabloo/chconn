@@ -39,7 +39,7 @@ func (c *Map[K, V]) Data() []map[K]V {
 	for i, offset := range offsets {
 		val := make(map[K]V)
 		for ki, key := range keyColumnData[lastOffset:offset] {
-			val[key] = valueColumnData[lastOffset:offset][ki]
+			val[hashable(key)] = valueColumnData[lastOffset:offset][ki]
 		}
 		values[i] = val
 		lastOffset = offset
@@ -78,7 +78,7 @@ func (c *Map[K, V]) Row(row int) map[K]V {
 	val := make(map[K]V)
 	offset := c.offsetColumn.Row(row)
 	for i := lastOffset; i < offset; i++ {
-		val[keyColumn.Row(int(i))] = valueColumn.Row(int(i))
+		val[hashable(keyColumn.Row(int(i)))] = valueColumn.Row(int(i))
 	}
 	return val
 }
@@ -89,11 +89,27 @@ func (c *Map[K, V]) RowAny(row int) any {
 	return c.Row(row)
 }
 
+// hashable is mapKey when K is any.
+func hashable[K any](k K) K {
+	if v, ok := any(&k).(*any); ok {
+		*v = mapKey(*v)
+	}
+	return k
+}
+
+// unhashed is fromMapKey when K is any.
+func unhashed[K any](col ColumnCore, k K) K {
+	if v, ok := any(&k).(*any); ok {
+		*v = fromMapKey(col, *v)
+	}
+	return k
+}
+
 // Append value for insert
 func (c *Map[K, V]) Append(v map[K]V) {
 	c.AppendLen(len(v))
 	for k, d := range v {
-		c.keyColumn.(Column[K]).Append(k)
+		c.keyColumn.(Column[K]).Append(unhashed(c.keyColumn, k))
 		c.valueColumn.(Column[V]).Append(d)
 	}
 }
@@ -120,7 +136,7 @@ func (c *Map[K, V]) AppendMulti(val ...map[K]V) {
 	for _, v := range val {
 		c.AppendLen(len(v))
 		for k, d := range v {
-			c.keyColumn.(Column[K]).Append(k)
+			c.keyColumn.(Column[K]).Append(unhashed(c.keyColumn, k))
 			c.valueColumn.(Column[V]).Append(d)
 		}
 	}

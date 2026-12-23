@@ -153,6 +153,9 @@ func (c *Tuple) ScanValue(row int, dest reflect.Value) error {
 		return fmt.Errorf("scan dest should be a pointer")
 	}
 	if c.isEmpty {
+		if dest.IsNil() {
+			return fmt.Errorf("scan dest is a nil %s", dest.Type())
+		}
 		switch t := dest.Elem().Type(); t.Kind() {
 		case reflect.Map:
 			dest.Elem().Set(reflect.MakeMap(t))

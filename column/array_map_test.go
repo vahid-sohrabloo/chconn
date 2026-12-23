@@ -2,8 +2,10 @@ package column_test
 
 import (
 	"context"
+	"math"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -191,9 +193,9 @@ func TestMapListKeys(t *testing.T) {
 		key  any
 		want any
 	}{
-		"Array(Int64)":                 {[2]any{int64(1), int64(2)}, [2]any{int64(1), int64(2)}},
+		"Array(Int64)":                 {[2]any{int64(1), int64(2)}, [2]int64{1, 2}},
 		"Tuple(Int64, String)":         {[2]any{int64(1), "a"}, [2]any{int64(1), "a"}},
-		"Tuple(Int64, Array(String))":  {[2]any{int64(1), [1]any{"a"}}, [2]any{int64(1), [1]any{"a"}}},
+		"Tuple(Int64, Array(String))":  {[2]any{int64(1), [1]any{"a"}}, [2]any{int64(1), [1]string{"a"}}},
 		"Array(Tuple(Int64, Dynamic))": {[1]any{[2]any{int64(1), nil}}, [1]any{[2]any{int64(1), nil}}},
 	} {
 		col, err := column.ColumnByType([]byte("Map("+typ+", Int64)"), 0, false, false, "UTC")
@@ -227,6 +229,7 @@ func TestScanEmptyTupleReplacesTheRowBefore(t *testing.T) {
 	col, err := column.ColumnByType([]byte("Tuple()"), 0, false, false, "UTC")
 	require.NoError(t, err)
 	require.NoError(t, col.SetColumnHeader(column.ColumnHeader{ChType: []byte("Tuple()")}))
+	require.Error(t, col.Scan(0, (*[]int64)(nil)))
 	list, m, v := []int64{1}, map[string]int64{"a": 1}, any("x")
 	for _, dest := range []any{&list, &m, &v} {
 		require.NoError(t, col.Scan(0, dest))
@@ -234,4 +237,57 @@ func TestScanEmptyTupleReplacesTheRowBefore(t *testing.T) {
 	assert.Empty(t, list)
 	assert.Empty(t, m)
 	assert.Nil(t, v)
+}
+
+func TestMapKeysOfDynamicAndVariant(t *testing.T) {
+	when := time.Date(2024, 1, 2, 12, 34, 56, 789e6, time.Local)
+	for typ, want := range map[string]map[any]any{
+		"Variant(Array(Int64), Array(String))":       {[0]int64{}: int64(1), [0]string{}: int64(2), [1]string{"a"}: int64(3)},
+		"Variant(Array(Date), Array(DateTime64(3)))": {[1]time.Time{when}: int64(1)},
+		"Dynamic": {[2]int64{1, 2}: int64(1), "a": int64(2)},
+	} {
+		col, err := column.ColumnByType([]byte("Map("+typ+", Int64)"), 0, false, false, "UTC")
+		require.NoError(t, err, typ)
+		require.NoError(t, col.AppendAny(want), typ)
+		assert.Equal(t, want, col.RowAny(0), typ)
+		require.NoError(t, col.AppendAny(col.RowAny(0)), typ)
+		var got map[any]any
+		require.NoError(t, col.Scan(1, &got), typ)
+		assert.Equal(t, want, got, typ)
+	}
+
+	col := column.NewMap(column.NewDynamic(), column.New[int64]())
+	want := map[any]int64{[2]int64{1, 2}: 1, "a": 2}
+	col.Append(want)
+	assert.Equal(t, want, col.Row(0))
+	assert.Equal(t, []map[any]int64{want}, col.Data())
+}
+
+func TestMapNaNKeys(t *testing.T) {
+	for typ, key := range map[string]any{"Float64": math.NaN(), "Tuple(Float64)": [1]any{math.NaN()}} {
+		col, err := column.ColumnByType([]byte("Map("+typ+", Int64)"), 0, false, false, "UTC")
+		require.NoError(t, err, typ)
+		require.NoError(t, col.AppendAny(map[any]any{key: int64(7)}), typ)
+		require.NoError(t, col.AppendAny(col.RowAny(0)), typ)
+		for _, v := range col.RowAny(1).(map[any]any) {
+			assert.Equal(t, int64(7), v, typ)
+		}
+	}
+}
+
+func TestMapKeyWithMap(t *testing.T) {
+	col, err := column.ColumnByType([]byte("Map(Tuple(Map(String, Int64)), Int64)"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	var inner any = map[string]int64{"a": 1}
+	require.NoError(t, col.AppendAny(map[any]any{[1]any{&inner}: int64(7)}))
+	require.NoError(t, col.AppendAny(col.RowAny(0)))
+	assert.JSONEq(t, string(col.ToJSON(0, false, nil)), string(col.ToJSON(1, false, nil)))
+}
+
+func TestVariantEmptyMapWithListKeys(t *testing.T) {
+	col, err := column.ColumnByType([]byte("Variant(Map(Array(Int64), Int64), String)"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	require.NoError(t, col.AppendAny(map[[2]any]int64{}))
+	require.NoError(t, col.AppendAny(map[[2]int64]int64{}))
+	require.Error(t, col.AppendAny(map[[2]string]int64{}))
 }
