@@ -61,5 +61,25 @@ func TestBaseBytesOnEveryMachine(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, shared)
 		}
+		row := tc.col.RowAny(0)
+		_, err := tc.col.(ZeroCopyColumn).ReadFromBytes(1, tc.want)
+		require.NoError(t, err)
+		assert.Equal(t, row, tc.col.RowAny(0))
 	}
+}
+
+// A column of more than one chunk is written whole, and stays as it was.
+func TestBaseWriteLong(t *testing.T) {
+	col := New[uint32]()
+	var want []byte
+	for i := range uint32(20_000) {
+		col.Append(i)
+		want = binary.LittleEndian.AppendUint32(want, i)
+	}
+	var b bytes.Buffer
+	n, err := col.WriteTo(&b)
+	require.NoError(t, err)
+	assert.Equal(t, int64(len(want)), n)
+	assert.True(t, bytes.Equal(want, b.Bytes()))
+	assert.Equal(t, uint32(19_999), col.Row(19_999))
 }
