@@ -5,6 +5,7 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/kelindar/bitmap"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -106,6 +107,32 @@ func (c *MapBase) canAppend(value any) bool {
 	}
 
 	return true
+}
+
+// appendsExactly reports a map whose keys and values the columns keep.
+func (c *MapBase) appendsExactly(value any) bool {
+	m := reflect.ValueOf(value)
+	if m.Kind() != reflect.Map {
+		return false
+	}
+	if m.Len() == 0 {
+		return c.canAppend(value)
+	}
+	for it := m.MapRange(); it.Next(); {
+		if !keepsPart(c.keyColumn, it.Key().Interface()) || !keepsPart(c.valueColumn, it.Value().Interface()) {
+			return false
+		}
+	}
+	return true
+}
+
+// keepsPart reports a part of a value that col takes as it is, or a time: how
+// much of it is kept is for timeRank to tell.
+func keepsPart(col ColumnCore, value any) bool {
+	if _, ok := value.(time.Time); ok {
+		return col.canAppend(value) && timeRankOf(col, nil, "") != (timeScore{})
+	}
+	return takesExactly(col, value)
 }
 
 // canAppendZero reports whether c takes values of type t, judged by the zero value of t.

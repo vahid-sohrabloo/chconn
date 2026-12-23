@@ -328,10 +328,10 @@ type timesAt struct {
 // and pointers of them.
 type timeWalk struct {
 	times valueTimes
-	// seen is true for what the walk is inside of, and false for a part that
-	// has parts itself and no times, which is walked only once.
+	// seen is true for what the walk is inside of, and false for a part without
+	// times, which is walked only once unless it is small.
 	seen map[timesAt]bool
-	// parts counts the parts walked.
+	// parts counts the parts come across.
 	parts int
 	// endless is set for a value that contains itself: no column can hold it.
 	endless bool
@@ -372,12 +372,12 @@ func (w *timeWalk) addShared(side string, v reflect.Value) (found bool) {
 	if v.Kind() == reflect.Slice {
 		at.n = v.Len()
 	}
+	w.parts++
 	if inside, ok := w.seen[at]; ok {
 		w.endless = inside
 		return false
 	}
 	w.seen[at] = true
-	w.parts++
 	parts := w.parts
 	switch v.Kind() {
 	case reflect.Pointer:
@@ -392,7 +392,8 @@ func (w *timeWalk) addShared(side string, v reflect.Value) (found bool) {
 			found = w.add(side, v.Index(i)) || found
 		}
 	}
-	if found || w.parts == parts {
+	const small = 8
+	if found || w.parts == parts && (v.Kind() == reflect.Pointer || v.Len() <= small) {
 		delete(w.seen, at)
 	} else {
 		w.seen[at] = false

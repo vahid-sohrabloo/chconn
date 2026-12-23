@@ -126,6 +126,21 @@ func TestVariantTimeMember(t *testing.T) {
 	v = NewVariant(NewDate[types.Date]().LC(), plain)
 	require.NoError(t, v.AppendAny(tm))
 	assert.Equal(t, 1, plain.NumRow())
+	// The other side of a map goes to the member of its own type, in a list too.
+	key := time.Date(2024, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
+	ints := NewMap(dt64(3), New[int64]())
+	v = NewVariant(NewMap(dt64(9), NewDate[types.Date]()), ints)
+	require.NoError(t, v.AppendAny(map[time.Time]int64{key: 123}))
+	require.NoError(t, v.AppendAny(map[any]any{key: int64(123)}))
+	assert.Equal(t, 2, ints.NumRow())
+	texts := NewMap(NewDate[types.Date](), NewString())
+	v = NewVariant(NewMap(NewDate[types.DateTime](), NewFixedString(2).LC()), texts)
+	require.NoError(t, v.AppendAny(map[time.Time]string{tm: "abc"}))
+	assert.Equal(t, 1, texts.NumRow())
+	list := New[int64]().Array()
+	v = NewVariant(NewDate[types.Date]().Array(), list)
+	require.NoError(t, v.AppendAny([]any{int64(1), int64(2)}))
+	assert.Equal(t, 1, list.NumRow())
 	// A value of shared parts is not walked where no member holds times.
 	var shared any = 1
 	for range 60 {
