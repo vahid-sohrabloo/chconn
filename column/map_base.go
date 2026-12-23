@@ -272,9 +272,11 @@ func (c *MapBase) endBatchDelete() {
 	c.valueColumn.endBatchDelete()
 }
 
-// RowAny returns the row as a map[any]any. A key that Go cannot hash, the []any
-// of a Tuple or the list of an Array, is an array of the same values, as
-// [2]any{1, "a"} or [2]int64{1, 2}; AppendAny takes it too.
+// RowAny returns the row as a map[any]any. A key that Go cannot hash is an array
+// of the same values: the []any of a Tuple as [2]any{1, "a"}, the list of an
+// Array as [2]int64{1, 2}, and a Map as its entries, [1][2]any{{"a", 1}}. A
+// Nullable value in it is the value or nil, not a pointer. AppendAny takes these
+// keys too.
 func (c *MapBase) RowAny(row int) any {
 	var lastOffset uint64
 	if row != 0 {
@@ -289,72 +291,6 @@ func (c *MapBase) RowAny(row int) any {
 		val[mapKey(c.keyColumn.RowAny(int(i)))] = c.valueColumn.RowAny(int(i))
 	}
 	return val
-}
-
-// mapKey returns v, or for a list or a map a value that Go can hash.
-func mapKey(v any) any {
-	t := reflect.TypeOf(v)
-	if t == nil {
-		return v
-	}
-	switch t.Kind() {
-	case reflect.Slice, reflect.Map, reflect.Array, reflect.Struct:
-		return hashableKey(v)
-	}
-	return v
-}
-
-func hashableKey(v any) any {
-	val := reflect.ValueOf(v)
-	switch {
-	case val.Comparable():
-		return v
-	case val.Kind() != reflect.Slice:
-		return &v
-	}
-	elem := val.Type().Elem()
-	if elem.Kind() != reflect.Interface && elem.Comparable() {
-		key := reflect.New(reflect.ArrayOf(val.Len(), elem)).Elem()
-		reflect.Copy(key, val)
-		return key.Interface()
-	}
-	key := reflect.New(reflect.ArrayOf(val.Len(), reflect.TypeFor[any]())).Elem()
-	for i := range val.Len() {
-		if item := mapKey(val.Index(i).Interface()); item != nil {
-			key.Index(i).Set(reflect.ValueOf(item))
-		}
-	}
-	return key.Interface()
-}
-
-// fromMapKey returns the value that mapKey made v of, unless col takes only v.
-func fromMapKey(col ColumnCore, v any) any {
-	t := reflect.TypeOf(v)
-	if t == nil || t.Kind() != reflect.Array && t != reflect.TypeFor[*any]() {
-		return v
-	}
-	if key := unhashedKey(v); col.canAppend(key) {
-		return key
-	}
-	return v
-}
-
-func unhashedKey(v any) any {
-	if p, ok := v.(*any); ok && p != nil {
-		return *p
-	}
-	val := reflect.ValueOf(v)
-	if val.Kind() != reflect.Array || val.Type().Name() != "" {
-		return v
-	}
-	list := reflect.MakeSlice(reflect.SliceOf(val.Type().Elem()), val.Len(), val.Len())
-	reflect.Copy(list, val)
-	if items, ok := reflect.TypeAssert[[]any](list); ok {
-		for i, item := range items {
-			items[i] = unhashedKey(item)
-		}
-	}
-	return list.Interface()
 }
 
 func (c *MapBase) Scan(row int, dest any) error {
@@ -391,11 +327,11 @@ func (c *MapBase) scanMap(row int, val reflect.Value) error {
 		if err != nil {
 			return fmt.Errorf("scan key: %w", err)
 		}
-		if !key.Comparable() {
-			if t.Key() != reflect.TypeFor[any]() {
-				return fmt.Errorf("scan key: a value of %s cannot be the key of a Go map", key.Type())
-			}
-			key = reflect.ValueOf(mapKey(key.Interface()))
+		if t.Key() == reflect.TypeFor[any]() {
+			k := mapKey(key.Interface())
+			key = reflect.ValueOf(&k).Elem()
+		} else if !key.Comparable() {
+			return fmt.Errorf("scan key: a value of %s cannot be the key of a Go map", key.Type())
 		}
 		value, err := values.scan(c.valueColumn, int(i))
 		if err != nil {

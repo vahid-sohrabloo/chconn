@@ -174,7 +174,7 @@ func (c *Tuple) ScanValue(row int, dest reflect.Value) error {
 	case reflect.Slice:
 		return c.scanSlice(row, dest)
 	case reflect.Interface:
-		if dest.NumMethod() == 0 {
+		if dest.Elem().NumMethod() == 0 {
 			dest.Elem().Set(reflect.ValueOf(c.RowAny(row)))
 			return nil
 		}
@@ -364,6 +364,10 @@ func (c *Tuple) chconnType() string {
 	}
 	result := chConn.String()
 	return result[:len(result)-2] + ")"
+}
+
+func (c *Tuple) elementColumns() []ColumnCore {
+	return c.columns
 }
 
 func (c *Tuple) canAppend(value any) bool {

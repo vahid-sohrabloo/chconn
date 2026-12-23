@@ -2,6 +2,7 @@ package column_test
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"reflect"
 	"testing"
@@ -275,13 +276,87 @@ func TestMapNaNKeys(t *testing.T) {
 	}
 }
 
-func TestMapKeyWithMap(t *testing.T) {
-	col, err := column.ColumnByType([]byte("Map(Tuple(Map(String, Int64)), Int64)"), 0, false, false, "UTC")
-	require.NoError(t, err)
-	var inner any = map[string]int64{"a": 1}
-	require.NoError(t, col.AppendAny(map[any]any{[1]any{&inner}: int64(7)}))
-	require.NoError(t, col.AppendAny(col.RowAny(0)))
-	assert.JSONEq(t, string(col.ToJSON(0, false, nil)), string(col.ToJSON(1, false, nil)))
+// A key is equal in every read, and AppendAny takes it back.
+func TestMapKeysAreEqualInEveryRead(t *testing.T) {
+	for typ, tc := range map[string]struct{ key, want any }{
+		"Tuple(Nullable(Int64), Nullable(String))":           {[2]any{int64(1), nil}, nil},
+		"Array(Nullable(Int64))":                             {[2]any{int64(1), nil}, nil},
+		"Tuple(Map(String, Int64))":                          {[1]any{[2][2]any{{"b", int64(2)}, {"a", int64(1)}}}, [1]any{[2][2]any{{"a", int64(1)}, {"b", int64(2)}}}},
+		"Map(Array(Int64), Array(Nullable(Int8)))":           {[1][2]any{{[1]int64{1}, [2]any{int8(1), nil}}}, nil},
+		"Array(Map(String, Int64))":                          {[2]any{[0][2]any{}, [1][2]any{{"a", int64(1)}}}, nil},
+		"Tuple(FixedString(3))":                              {[1]any{"abc"}, nil},
+		"Array(FixedString(3))":                              {[2]string{"abc", "abd"}, nil},
+		"Tuple(Array(Tuple(FixedString(3))))":                {[1]any{[1]any{[1]any{"abc"}}}, nil},
+		"Array(Array(Int64))":                                {[2]any{[2]int64{1, 2}, [0]int64{}}, nil},
+		"Array(Array(Array(String)))":                        {[0][0][0]string{}, nil},
+		"Dynamic":                                            {[1]any{[2]int64{1, 2}}, nil},
+		"Tuple(Dynamic)":                                     {[1]any{[1]any{[1]string{"a"}}}, nil},
+		"Array(Dynamic)":                                     {[2]any{[1]any{[1]int64{1}}, int64(2)}, nil},
+		"Variant(Array(Array(Int64)), Array(Array(String)))": {[0][0]string{}, nil},
+		"Variant(Tuple(Array(Int64)), Array(String))":        {[1]any{[1]int64{1}}, nil},
+	} {
+		if tc.want == nil {
+			tc.want = tc.key
+		}
+		col, err := column.ColumnByType([]byte("Map("+typ+", Int64)"), 0, false, false, "UTC")
+		require.NoError(t, err, typ)
+		require.NoError(t, col.AppendAny(map[any]any{tc.key: int64(7)}), typ)
+		want := map[any]any{tc.want: int64(7)}
+		assert.Equal(t, want, col.RowAny(0), typ)
+		require.NoError(t, col.AppendAny(col.RowAny(0)), typ)
+		assert.Equal(t, int64(7), col.RowAny(1).(map[any]any)[tc.want], typ)
+		assert.JSONEq(t, string(col.ToJSON(0, false, nil)), string(col.ToJSON(1, false, nil)), typ)
+		var got map[any]any
+		require.NoError(t, col.Scan(1, &got), typ)
+		assert.Equal(t, want, got, typ)
+	}
+
+	// A Dynamic keeps the type of a list of Nullable.
+	dynamic := column.NewMapBase(column.NewDynamic(), column.New[int64]())
+	for _, key := range []any{[2]any{int64(1), nil}, [1]any{int64(1)}, [1]any{[1]any{"a"}}} {
+		dynamic.Reset()
+		require.NoError(t, dynamic.AppendAny(map[any]int64{key: 7}))
+		assert.Equal(t, map[any]any{key: int64(7)}, dynamic.RowAny(0))
+	}
+	require.Error(t, dynamic.AppendAny(map[any]int64{[2]any{int64(1), "a"}: 7}))
+
+	type pair struct {
+		Col1 any
+		Col2 []int64
+	}
+	newPair := func() *column.Tuple2[pair, any, []int64] {
+		return column.NewTuple2[pair](column.NewDynamic(), column.New[int64]().Array())
+	}
+	p := pair{[]string{"a"}, []int64{1, 2}}
+	pairKey := [2]any{[1]string{"a"}, [2]int64{1, 2}}
+	for _, tc := range []struct {
+		col        column.ColumnCore
+		value, key any
+	}{
+		{newPair(), p, pairKey},
+		{newPair().Array(), []pair{p}, [1]any{pairKey}},
+		{column.NewTuple1(column.New[int64]().Array()), []int64{1}, [1]int64{1}},
+	} {
+		require.NoError(t, tc.col.AppendAny(tc.value))
+		col := column.NewMapBase(tc.col, column.New[int64]())
+		col.ValueColumn().(*column.Base[int64]).Append(7)
+		col.AppendLen(1)
+		want := map[any]any{tc.key: int64(7)}
+		assert.Equal(t, want, col.RowAny(0))
+		require.NoError(t, col.AppendAny(col.RowAny(0)))
+		assert.Equal(t, want, col.RowAny(1))
+	}
+}
+
+// Text and tuples do not fit an interface with methods.
+func TestScanIntoInterfaceWithMethods(t *testing.T) {
+	for typ, value := range map[string]any{"String": "a", "FixedString(1)": "a", "Tuple(String)": []any{"a"}} {
+		col, err := column.ColumnByType([]byte("Array("+typ+")"), 0, false, false, "UTC")
+		require.NoError(t, err)
+		require.NoError(t, col.AppendAny([]any{value}), typ)
+		var dest []fmt.Stringer
+		require.Error(t, col.Scan(0, &dest), typ)
+	}
 }
 
 func TestVariantEmptyMapWithListKeys(t *testing.T) {

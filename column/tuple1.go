@@ -58,6 +58,11 @@ func (c *Tuple1[T]) Append(v T) {
 	c.col1.Append(v)
 }
 
+// onlyColumn is the column whose values are the values of the tuple.
+func (c *Tuple1[T]) onlyColumn() ColumnCore {
+	return c.col1
+}
+
 func (c *Tuple1[T]) canAppend(value any) bool {
 	return c.col1.canAppend(value)
 }

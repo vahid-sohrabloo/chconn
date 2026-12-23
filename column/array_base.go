@@ -46,6 +46,10 @@ func (c *ArrayBase) AppendLen(v int) {
 	c.preHookAppend()
 }
 
+func (c *ArrayBase) itemColumn() ColumnCore {
+	return c.dataColumn
+}
+
 func (c *ArrayBase) canAppend(value any) bool {
 	sliceVal := reflect.ValueOf(value)
 	if sliceVal.Kind() != reflect.Slice {
