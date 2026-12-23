@@ -182,24 +182,28 @@ func TestTupleOfMapKeyType(t *testing.T) {
 	}
 	p := int8(3)
 	type pointerKey struct {
-		Of *pointer
-		V  [2]any
+		Key typedKeyMark
+		Of  *pointer
+		V   [2]any
 	}
 	key := func(k pointerKey) any {
 		return struct {
-			Of *pointer
-			V  [2]any
+			Key typedKeyMark
+			Of  *pointer
+			V   [2]any
 		}(k)
 	}
 	require.Equal(t, key(pointerKey{V: [2]any{plain{A: 1}, p}}), mapKey(pointer{plain{A: 1}, &p}))
 	require.Equal(t, key(pointerKey{V: [2]any{plain{A: 1}, nil}}), mapKey(pointer{plain{A: 1}, nil}))
 	require.Equal(t, struct {
-		Of *plain
-		V  [3]any
+		Key typedKeyMark
+		Of  *plain
+		V   [3]any
 	}{V: [3]any{int64(1), [2]byte{}, p}}, mapKey(plain{A: 1, V: &p}))
 	require.Equal(t, struct {
-		Of *[1]pointer
-		V  [1]any
+		Key typedKeyMark
+		Of  *[1]pointer
+		V   [1]any
 	}{V: [1]any{key(pointerKey{V: [2]any{plain{A: 1}, p}})}}, mapKey([1]pointer{{plain{A: 1}, &p}}))
 }
 
@@ -266,4 +270,40 @@ func TestTupleOfMapKeysInVariant(t *testing.T) {
 	require.Equal(t, []p{{&ten}, {&ten}}, ps.Data())
 	require.Equal(t, []r{{&ten}, {&ten}}, rs.Data())
 	require.Equal(t, []q{q1, q1}, qs.Data())
+}
+
+// Structs of the user that look like what a key is made of are kept as they are.
+func TestMapKeyOfLookalikes(t *testing.T) {
+	type inner struct{ P *int64 }
+	type lookalike = struct {
+		Of *inner
+		V  [1]any
+	}
+	n := func() *int64 { return new(int64(10)) }
+	user := lookalike{V: [1]any{int64(10)}}
+	require.NotEqual(t, mapKey(user), mapKey(inner{n()}))
+	require.Equal(t, user, fromMapKey(mapKey(user)))
+
+	type item = struct{ V int64 }
+	type itemOfAny = struct{ V any }
+	type itemOrNull = struct {
+		V     int64
+		Valid bool
+	}
+	for _, v := range []any{
+		[]item{{1}, {2}}, []item{}, [][]item{{{1}}, {}}, []itemOfAny{{int64(1)}, {"a"}}, []itemOfAny{},
+		[]itemOrNull{{1, true}, {2, false}}, []itemOrNull{},
+	} {
+		require.Equal(t, v, fromMapKey(mapKey(v)), "%#v", mapKey(v))
+	}
+	require.NotEqual(t, mapKey([]item{{1}}), mapKey([]int64{1}))
+
+	type list struct {
+		ID int64
+		L  []item
+		N  []itemOrNull
+	}
+	testTupleOfKey(t, "list", "Tuple(Int64, Array(Tuple(Int64)), Array(Tuple(Int64, Bool)))", func() []ColumnCore {
+		return []ColumnCore{New[int64](), NewNestedOf[item](New[int64]()), NewNestedOf[itemOrNull](New[int64](), New[bool]())}
+	}, list{1, []item{{1}, {2}}, []itemOrNull{{1, true}, {}}}, list{ID: 2})
 }

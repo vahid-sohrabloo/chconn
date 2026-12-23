@@ -198,13 +198,16 @@ func NewNestedOf[T any](columns ...ColumnCore) *Array[T] {
 // setChecks finds out how the column can refuse a value of the field, which has
 // type t, and whether Scan needs that of the column.
 func (f *tupleField) setChecks(t reflect.Type) {
+	nested, ok := f.col.(interface{ hasScans() bool })
+	f.scans = holdsInterface(t) || ok && nested.hasScans()
+	if _, ok := f.fieldAccess.(*reflectField); ok {
+		f.scans = false // Scan can be that of the column inside, for another type
+	}
 	if f.custom {
 		return // what is inside can get other values than the field has
 	}
 	f.hasSize = hasFixedString(f.col)
 	f.canRefuse = t.Kind() == reflect.Interface || f.col.canRefuse()
-	nested, ok := f.col.(interface{ hasScans() bool })
-	f.scans = holdsInterface(t) || ok && nested.hasScans()
 }
 
 // hasFixedString reports whether there is a FixedString in col.
@@ -633,6 +636,14 @@ func (c *TupleOf[T]) AppendErr() error {
 // Array return a Array type for this column
 func (c *TupleOf[T]) Array() *Array[T] {
 	return NewArray[T](c)
+}
+
+// Elem returns the column in arrayLevel arrays.
+func (c *TupleOf[T]) Elem(arrayLevel int) ColumnCore {
+	if arrayLevel > 0 {
+		return NewArrayBase(c).elem(arrayLevel - 1)
+	}
+	return c
 }
 
 // noescape hides p from escape analysis, so the value it points to can stay on

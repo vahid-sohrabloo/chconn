@@ -3,6 +3,7 @@ package column
 import (
 	"bytes"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -306,4 +307,21 @@ func TestTupleOfNamesInside(t *testing.T) {
 	c := NewTupleOf[brokenOuter](New[int8](), newBrokenUser())
 	err := c.SetColumnHeader(ColumnHeader{ChType: []byte("Tuple(user Int8, n Tuple(Int64, String))")})
 	require.ErrorContains(t, err, brokenUserErr)
+}
+
+// Elem keeps the check of the names, and the error of a T that does not fit.
+func TestTupleOfElem(t *testing.T) {
+	type names struct{ First, Last string }
+	c := NewTupleOf[names](NewString(), NewString())
+	require.Same(t, c, c.Elem(0))
+	for level := range 5 {
+		of := func(tuple string) ColumnHeader {
+			return ColumnHeader{ChType: []byte(strings.Repeat("Array(", level) + tuple + strings.Repeat(")", level))}
+		}
+		elem := NewTupleOf[names](NewString(), NewString()).Elem(level)
+		require.NoError(t, elem.SetColumnHeader(of("Tuple(first String, last String)")))
+		require.ErrorContains(t, elem.SetColumnHeader(of("Tuple(last String, first String)")), `element 1 is "last"`)
+		require.EqualError(t, newBrokenUser().Elem(level).SetColumnHeader(of("Tuple(Int64, String)")), brokenUserErr)
+		require.ErrorContains(t, newBrokenUser().Elem(level).ValidateInsert(), brokenUserErr)
+	}
 }

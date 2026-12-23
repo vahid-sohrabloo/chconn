@@ -287,3 +287,19 @@ func testNestedRefused[T any](t *testing.T, c Column[T], good, bad T) {
 	check(1)
 	require.NoError(t, c.ValidateInsert())
 }
+
+// An Array of typed arrays, which can be deeper than Array3, takes back a refused row too.
+func TestNewArrayOfRefused(t *testing.T) {
+	type row struct {
+		ID  int64
+		Any any
+	}
+	newList := func() *Array[row] { return NewNestedOf[row](New[int64](), NewVariant(NewString())) }
+	good, bad := []row{{1, "a"}, {2, nil}}, []row{{3, "b"}, {4, 1.5}, {5, "c"}}
+	testNestedRefused(t, NewArray(newList()), [][]row{good, nil}, [][]row{good, bad, good})
+	level3 := func(l []row) [][][]row { return [][][]row{{good}, {l, good}} }
+	level4 := NewArray(newList().Array().Array())
+	testNestedRefused(t, level4, [][][][]row{level3(good), nil}, [][][][]row{level3(good), level3(bad)})
+	level5 := NewArray(newList().Array().Array()).Array()
+	testNestedRefused(t, level5, [][][][][]row{{level3(good)}}, [][][][][]row{{level3(good)}, {level3(good), level3(bad)}})
+}

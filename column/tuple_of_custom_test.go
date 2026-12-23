@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // timesTen embeds a column and changes its Row and Append.
@@ -217,4 +218,69 @@ func TestTupleOfCustomColumnWithTwoRows(t *testing.T) {
 	require.ErrorContains(t, c.AppendAny(row{1, 1}), "field Count: the column added 2 rows")
 	require.Zero(t, id.NumRow())
 	require.Zero(t, count.NumRow())
+}
+
+// The error of a custom column inside a list or map is that of the row.
+func TestTupleOfCustomColumnInsideRefused(t *testing.T) {
+	type row struct {
+		ID     int64
+		List   []any
+		Lists  [][]any
+		Values map[string]any
+	}
+	newLabels := func() labels { return labels{column.NewVariant(column.NewString())} }
+	c := column.NewTupleOf[row](column.New[int64](),
+		column.NewArray[any](newLabels()),
+		column.NewArray[any](newLabels()).Array(),
+		column.NewMap[string, any](column.NewString(), newLabels()))
+	good := row{1, []any{"a"}, [][]any{{"b"}, {"c"}}, map[string]any{"k": "d"}}
+	require.NoError(t, c.AppendAny(good))
+	first := c.Row(0)
+	for _, bad := range []row{
+		{2, []any{"a", 1.5}, good.Lists, good.Values},
+		{2, good.List, [][]any{{"b"}, {1.5}}, good.Values},
+		{2, good.List, good.Lists, map[string]any{"k": 1.5}},
+	} {
+		require.ErrorContains(t, c.AppendAny(bad), "could not append field")
+		require.NoError(t, c.ValidateInsert())
+		require.Equal(t, 1, c.NumRow())
+		require.NoError(t, c.AppendAny(good))
+		require.Equal(t, []row{first, first}, c.Data())
+		c.Remove(1)
+	}
+}
+
+// cents changes what Scan gives.
+type cents struct{ *column.Variant }
+
+func (c cents) Scan(row int, dest any) error {
+	d, ok := dest.(*any)
+	if !ok {
+		return errors.New("not an any")
+	}
+	*d = c.Row(row).(int64) * 100
+	return nil
+}
+
+// words has another type than the column it embeds, whose Scan does not know it.
+type words struct{ column.String }
+
+func (c *words) Append(v []any)    { c.String.Append(v[0].(string)) }
+func (c *words) Row(row int) []any { return []any{c.String.Row(row)} }
+
+// Scan of a custom column is used for a field that can hold an any.
+func TestTupleOfCustomColumnScan(t *testing.T) {
+	type row struct {
+		Price any
+		Label any
+		Words []any
+	}
+	price := column.NewVariant(column.New[types.Decimal64]())
+	require.NoError(t, price.SetColumnHeader(column.ColumnHeader{ChType: []byte("Variant(Decimal(18, 2))")}))
+	c := column.NewTupleOf[row](labels{price}, cents{column.NewVariant(column.New[int64]())}, &words{})
+	require.NoError(t, c.AppendAny(row{types.Decimal64(123), int64(2), []any{"a"}}))
+	var got row
+	require.NoError(t, c.Scan(0, &got))
+	assert.Equal(t, row{1.23, int64(200), []any{"a"}}, got)
+	assert.Equal(t, row{types.Decimal64(123), int64(2), []any{"a"}}, c.Row(0))
 }
