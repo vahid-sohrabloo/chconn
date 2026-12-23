@@ -216,6 +216,17 @@ func TestMemberOrderOfColumns(t *testing.T) {
 		"d", "dynamicType", d)
 }
 
+// NULLs of a LowCardinality in a Dynamic made by hand are no empty strings.
+func TestDynamicLowCardinalityNullable(t *testing.T) {
+	ctx, _, o := memberConn(t)
+	list := column.NewString().LowCardinality().Nullable().Array()
+	d := column.NewDynamic(list)
+	value := "a"
+	list.AppendP([]*string{&value, nil})
+	requireInsertedAs(ctx, t, o, "Dynamic",
+		"SELECT ['a', NULL]::Array(LowCardinality(Nullable(String)))::Dynamic AS d", "d", "dynamicType", d)
+}
+
 func TestJSONPathMemberOrder(t *testing.T) {
 	ctx, conn, o := memberConn(t)
 	row := func(value string) string { return `\x01\x01p` + value }

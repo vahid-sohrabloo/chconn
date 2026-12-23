@@ -254,6 +254,14 @@ func elemOfLowCardinalityNullable[T comparable](c *LowCardinalityNullable[T], ar
 	return c
 }
 
+func (c *LowCardinalityNullable[T]) FullType() string {
+	chType := "LowCardinality(Nullable(" + c.dictColumn.FullType() + "))"
+	if len(c.columnHeader.Name) == 0 {
+		return chType
+	}
+	return string(c.columnHeader.Name) + " " + chType
+}
+
 func (c *LowCardinalityNullable[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 	k := c.keys[row]
 	if k == 0 {

@@ -42,7 +42,7 @@ func dynamicNames(t *testing.T, d *Dynamic) []string {
 // A column made by hand has the name it makes itself, whatever its Type is.
 func TestMemberNamesOfColumns(t *testing.T) {
 	columns := []struct {
-		name string // the same as in v3.4.0
+		name string
 		make func() ColumnCore
 	}{
 		{"UInt8", func() ColumnCore { return New[uint8]() }},
@@ -56,6 +56,10 @@ func TestMemberNamesOfColumns(t *testing.T) {
 		{"Map(String, Int64)", func() ColumnCore { return NewMap(NewString(), New[int64]()) }},
 		{"Array(UInt8)", func() ColumnCore { return byType(t, "UInt8", 1, false, false) }},
 		{"Nullable(UInt8)", func() ColumnCore { return byType(t, "UInt8", 0, true, false) }},
+		{
+			"Array(LowCardinality(Nullable(String)))",
+			func() ColumnCore { return NewString().LowCardinality().Nullable().Array() },
+		},
 		{"LowCardinality(String)", func() ColumnCore { return byType(t, "String", 0, false, true) }},
 		{
 			"Array(LowCardinality(UInt8))",
