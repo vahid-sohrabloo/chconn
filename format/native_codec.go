@@ -98,14 +98,14 @@ func readCompressedHeader(r io.Reader, wantName string) error {
 	}
 	nameLen, err := readUvarint(r)
 	if err != nil {
-		return fmt.Errorf("native: read codec name length: %w", err)
+		return fmt.Errorf("native: read codec name length: %w", midBlock(err))
 	}
 	if nameLen > 255 {
 		return fmt.Errorf("native: codec name length %d exceeds 255", nameLen)
 	}
 	name := make([]byte, nameLen)
 	if _, err := io.ReadFull(r, name); err != nil {
-		return fmt.Errorf("native: read codec name: %w", err)
+		return fmt.Errorf("native: read codec name: %w", midBlock(err))
 	}
 	if string(name) != wantName {
 		return fmt.Errorf("native: codec mismatch: file written with %q, reader configured with %q", string(name), wantName)
@@ -141,14 +141,14 @@ func readCompressedUnit(r io.Reader, codec *Codec) ([]byte, error) {
 	}
 	uncompLen, err := readUvarint(r)
 	if err != nil {
-		return nil, fmt.Errorf("native: read uncompressed length: %w", err)
+		return nil, fmt.Errorf("native: read uncompressed length: %w", midBlock(err))
 	}
 	if compLen > maxCompressedUnit || uncompLen > maxCompressedUnit {
 		return nil, fmt.Errorf("native: compressed unit length out of range (comp=%d uncomp=%d)", compLen, uncompLen)
 	}
 	comp := make([]byte, compLen)
 	if _, err := io.ReadFull(r, comp); err != nil {
-		return nil, fmt.Errorf("native: read compressed unit: %w", err)
+		return nil, fmt.Errorf("native: read compressed unit: %w", midBlock(err))
 	}
 	plain, err := codec.Decompress(make([]byte, 0, uncompLen), comp)
 	if err != nil {
