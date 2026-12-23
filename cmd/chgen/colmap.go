@@ -105,6 +105,19 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 				rowMethod:    "RowP",
 			}, nil
 		}
+		// The same with more levels: ArrayNullable → Array2Nullable → Array3Nullable
+		if column, elemType, ok := strings.Cut(inner.fieldType, "Nullable["); ok && strings.HasPrefix(column, "*column.Array") {
+			outer, ok := map[string]string{"*column.Array": "*column.Array2", "*column.Array2": "*column.Array3"}[column]
+			if !ok {
+				return colInfo{}, fmt.Errorf("unsupported: %q has more than three levels of arrays", chType)
+			}
+			return colInfo{
+				fieldType:    outer + "Nullable[" + elemType,
+				constructor:  inner.constructor + ".Array()",
+				appendMethod: "AppendP",
+				rowMethod:    "RowP",
+			}, nil
+		}
 		// Array(Array(T)): inner is Array → Array2
 		if strings.HasPrefix(inner.fieldType, "*column.Array[") {
 			elemType := inner.fieldType[len("*column.Array[") : len(inner.fieldType)-1]
