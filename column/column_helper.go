@@ -566,6 +566,20 @@ func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore,
 	}
 }
 
+// geoColumn returns a column of Point in so many arrays. A Go type has at most
+// three; the ones around these are of any.
+func geoColumn(chType []byte, arrays int) ColumnCore {
+	var c ColumnCore = NewPoint()
+	if arrays > 0 {
+		c = elemOfArray(NewPoint().Array(), min(arrays, 3)-1)
+	}
+	for range arrays - 3 {
+		c = NewArrayBase(c)
+	}
+	c.SetType(chType)
+	return c
+}
+
 // ColumnByType creates a [ColumnCore] from a ClickHouse type string.
 // It handles all built-in types including Array, Nullable, LowCardinality, Map, Tuple, and Variant.
 //
@@ -756,34 +770,13 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		c.SetType(chType)
 		return c, nil
 	case string(chType) == "Point":
-		var c ColumnCore = NewPoint()
-		if arrayLevel > 0 {
-			c = NewPoint().Array()
-		}
-		c.SetType(chType)
-		return c, nil
+		return geoColumn(chType, arrayLevel), nil
 	case helper.IsRing(chType), helper.IsLineString(chType):
-		c := NewPoint().Array()
-		if arrayLevel > 0 {
-			c2 := c.Array()
-			c2.SetType(chType)
-			return c2, nil
-		}
-		c.SetType(chType)
-		return c, nil
+		return geoColumn(chType, arrayLevel+1), nil
 	case helper.IsPolygon(chType), helper.IsMultiLineString(chType):
-		c := NewPoint().Array().Array()
-		if arrayLevel > 0 {
-			c2 := c.Array()
-			c2.SetType(chType)
-			return c2, nil
-		}
-		c.SetType(chType)
-		return c, nil
+		return geoColumn(chType, arrayLevel+2), nil
 	case string(chType) == "MultiPolygon":
-		c := NewPoint().Array().Array().Array()
-		c.SetType(chType)
-		return c, nil
+		return geoColumn(chType, arrayLevel+3), nil
 
 	case helper.IsNullable(chType):
 		c, err := ColumnByType(chType[helper.LenNullableStr:len(chType)-1], arrayLevel, true, lc, serverTimeZone)
