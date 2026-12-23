@@ -72,6 +72,63 @@ func TestWriteBlockDateAfterOtherGoType(t *testing.T) {
 	}
 }
 
+// One member of another Go type is the one type that is left. With more it is not
+// known which is which, and a value could get the type of another member.
+func TestWriteBlockVariantOfOtherGoTypes(t *testing.T) {
+	for _, tc := range []struct {
+		chType string
+		of     func() *column.Variant
+		row    any
+		want   string // empty if refused
+	}{
+		{"Variant(DateTime, String)", func() *column.Variant {
+			return column.NewVariant(column.New[uint32](), column.NewString())
+		}, uint32(1234), "1970-01-01"},
+		{"Variant(Date, DateTime)", func() *column.Variant {
+			return column.NewVariant(column.NewDate[types.Date](), column.NewDate[types.DateTime]())
+		}, time.Unix(1234, 0), "1970-01-01"},
+		{"Variant(DateTime, Int64)", func() *column.Variant {
+			return column.NewVariant(column.New[uint32](), column.New[int64]())
+		}, uint32(1234), "1970-01-01"},
+		{"Variant(Date, DateTime)", func() *column.Variant {
+			return column.NewVariant(column.NewDate[types.DateTime](), column.NewDate[types.Date]())
+		}, time.Unix(1234, 0), ""},
+		{"Variant(DateTime, IPv4)", func() *column.Variant {
+			return column.NewVariant(column.New[uint32](), column.New[int32]())
+		}, uint32(1234), ""},
+		{"Variant(Date, DateTime64(3, 'UTC'))", func() *column.Variant {
+			return column.NewVariant(column.New[uint16](), column.NewDate[types.DateTime64]())
+		}, uint16(1), ""},
+	} {
+		t.Run(tc.chType, func(t *testing.T) {
+			v := tc.of()
+			require.NoError(t, v.AppendAny(tc.row))
+			for name, w := range map[string]struct {
+				col    column.ColumnCore
+				chType string
+			}{
+				"variant": {v, tc.chType},
+				"tuple":   {column.NewTuple(v), "Tuple(" + tc.chType + ")"},
+			} {
+				w.col.SetType([]byte(w.chType))
+				for range 2 { // the second time the members have had a type
+					var buf bytes.Buffer
+					err := NewNativeWriter(&buf).WriteBlock(w.col)
+					if tc.want == "" {
+						require.ErrorContains(t, err, "cannot tell which member is which type of "+tc.chType, name)
+						assert.Zero(t, buf.Len())
+						continue
+					}
+					require.NoError(t, err, name)
+					columns, err := NewNativeReader().ReadBlock(&buf, shared.EmptyServerInfo())
+					require.NoError(t, err, name)
+					assert.Contains(t, string(columns[0].ToJSON(0, false, nil)), tc.want, name)
+				}
+			}
+		})
+	}
+}
+
 // The type of a file is that of SetType on the column, also for a date inside it.
 func TestWriteBlockDateInAnotherColumn(t *testing.T) {
 	type date = *column.Date[types.DateTime64]
