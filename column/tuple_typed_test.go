@@ -318,3 +318,16 @@ func TestTypedTupleEmptyList(t *testing.T) {
 	require.NoError(t, c.AppendAny([][][]pair{{}, {{}}}))
 	require.Equal(t, 2, c.NumRow())
 }
+
+// Scan into an any takes a Map too, so it does not fail the Scan of a struct.
+func TestTypedTupleScanMapInVariant(t *testing.T) {
+	type pair = types.Tuple2[any, int64]
+	m, err := ColumnByType([]byte("Map(String, Int64)"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	c := NewTuple2[pair](NewVariant(m), New[int64]())
+	require.NoError(t, c.AppendAny(pair{Col1: map[string]int64{"a": 1}, Col2: 2}))
+	var got pair
+	require.NoError(t, c.Scan(0, &got))
+	require.Equal(t, c.Row(0), got)
+	require.NotNil(t, got.Col1)
+}
