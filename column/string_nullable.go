@@ -32,9 +32,6 @@ func NewStringNullable[T ~string](dataColumn *StringBase[T]) *StringNullable[T] 
 }
 
 // Data get all the data in current block as a slice.
-//
-// NOTE: the slice is only valid until the next block is read: the column reads the next block into the
-// same memory. To keep the values, copy the slice or use Read.
 func (c *StringNullable[T]) Data() []T {
 	return c.dataColumn.Data()
 }
