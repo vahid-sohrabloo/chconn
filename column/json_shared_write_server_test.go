@@ -44,7 +44,7 @@ func requireSaneMemory(t *testing.T, conn chconn.Conn) {
 // makes of the same JSON text.
 func TestJSONInsertPastMaxDynamicPaths(t *testing.T) {
 	conn, o := jsonTestConn(t)
-	skipIfCHBelow(t, conn.ServerInfo(), 25, 3, "JSON object insert")
+	skipIfCHBelow(t, conn.ServerInfo(), 24, 8, "JSON object insert")
 	ctx := context.Background()
 	const blocks, rows = 3, 40
 	exec := func(sql string) {
@@ -139,12 +139,12 @@ func TestJSONInsertPastMaxDynamicPaths(t *testing.T) {
 // Without max_dynamic_paths in the type, a block has 1024 dynamic paths.
 func TestJSONInsertPastDefaultMaxDynamicPaths(t *testing.T) {
 	conn, o := jsonTestConn(t)
-	skipIfCHBelow(t, conn.ServerInfo(), 25, 3, "JSON object insert")
+	skipIfCHBelow(t, conn.ServerInfo(), 24, 8, "JSON object insert")
 	ctx := context.Background()
 	for _, engine := range []string{"Memory", "MergeTree ORDER BY tuple()"} {
 		t.Run(engine, func(t *testing.T) {
 			require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS test_json_past_default"))
-			require.NoError(t, conn.Exec(ctx, "CREATE TABLE test_json_past_default (j JSON) ENGINE = "+engine))
+			require.NoError(t, conn.ExecWithOption(ctx, "CREATE TABLE test_json_past_default (j JSON) ENGINE = "+engine, o))
 			stmt, err := conn.InsertStreamWithOption(ctx, "INSERT INTO test_json_past_default (j) VALUES", o)
 			require.NoError(t, err)
 			defer stmt.Close()

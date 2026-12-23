@@ -151,7 +151,7 @@ func selectStrings(t *testing.T, conn chconn.Conn, o *chconn.QueryOptions, query
 func TestJSONInsertTypedPaths(t *testing.T) {
 	t.Parallel()
 	conn, o := jsonTestConn(t)
-	skipIfCHBelow(t, conn.ServerInfo(), 25, 3, "JSON object insert")
+	skipIfCHBelow(t, conn.ServerInfo(), 24, 8, "JSON object insert")
 	ctx := context.Background()
 	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS test_json_typed_insert"))
 	require.NoError(t, conn.ExecWithOption(ctx,
@@ -289,7 +289,7 @@ func TestJSONAppendUnsupportedValue(t *testing.T) {
 func TestJSONTypedInDynamicInsert(t *testing.T) {
 	t.Parallel()
 	conn, o := jsonTestConn(t)
-	skipIfCHBelow(t, conn.ServerInfo(), 25, 3, "JSON object insert")
+	skipIfCHBelow(t, conn.ServerInfo(), 24, 8, "JSON object insert")
 	ctx := context.Background()
 	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS test_json_typed_dynamic"))
 	require.NoError(t, conn.ExecWithOption(ctx, "CREATE TABLE test_json_typed_dynamic (d Dynamic, n UInt8) Engine=Memory", o))
