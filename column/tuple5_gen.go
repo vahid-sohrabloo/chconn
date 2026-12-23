@@ -208,7 +208,7 @@ func (c *Tuple5[T, T1, T2, T3, T4, T5]) AppendAny(value any) error {
 			return fmt.Errorf("could not append col4: %w", err)
 		}
 
-		err = c.col4.AppendAny(v[4])
+		err = c.col5.AppendAny(v[4])
 		if err != nil {
 			removeLast(c.col1, c.col2, c.col3, c.col4)
 			return fmt.Errorf("could not append col5: %w", err)
