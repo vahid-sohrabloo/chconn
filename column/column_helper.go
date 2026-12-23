@@ -555,6 +555,9 @@ func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore,
 	case reflect.String:
 		return NewString().Elem(arrayLevel, nullable, false), nil
 	case reflect.Slice:
+		if arrayLevel == 3 {
+			return nil, fmt.Errorf("max array level is 3")
+		}
 		return type2Column(rtype.Elem(), arrayLevel+1, false)
 	case reflect.Pointer:
 		return type2Column(rtype.Elem(), arrayLevel, true)

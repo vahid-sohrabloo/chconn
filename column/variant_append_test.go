@@ -53,3 +53,12 @@ func TestTypedDynamicAppendString(t *testing.T) {
 	require.Error(t, d.AppendAny("x"))
 	assert.Zero(t, d.NumRow())
 }
+
+func TestAppendAnyDeepLists(t *testing.T) {
+	deep := [][][][]string{{{{"a"}}}}
+	d := NewDynamic()
+	require.NoError(t, d.AppendAny(deep[0]))
+	require.ErrorContains(t, d.AppendAny(deep), "max array level is 3")
+	require.ErrorContains(t, NewJSON().AppendAny(map[string]any{"a": deep}), "max array level is 3")
+	assert.Equal(t, 1, d.NumRow())
+}
