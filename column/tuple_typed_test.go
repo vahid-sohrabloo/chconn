@@ -435,3 +435,58 @@ func TestVariantMapListKeys(t *testing.T) {
 	require.Error(t, c.AppendAny(map[any]any{[1]string{"abc"}: "cd"}))
 	require.Equal(t, 1, m.NumRow())
 }
+
+// The error of a value in a Map is not lost, and an empty Map is as from RowAny.
+func TestMapScanAnyError(t *testing.T) {
+	shared := NewSharedVariant()
+	keys := NewString()
+	m := NewMapBase(keys, NewDynamic(shared))
+	require.NoError(t, m.SetColumnHeader(ColumnHeader{ChType: []byte("Map(String, Dynamic)")}))
+	keys.AppendMulti("a", "b")
+	shared.AppendMulti("\x15\x01x", "\xff")
+	m.AppendLen(1)
+	m.AppendLen(1)
+	m.AppendLen(0)
+	require.NoError(t, m.ValidateInsert())
+	got := any("old")
+	require.ErrorContains(t, m.Scan(1, &got), "scan value: ")
+	require.Equal(t, "old", got)
+	for _, row := range []int{0, 2} {
+		require.NoError(t, m.Scan(row, &got))
+		require.Equal(t, m.RowAny(row), got)
+	}
+}
+
+// Scan keeps a field that has no element, but not the value of the row before.
+func TestTypedTupleScanReused(t *testing.T) {
+	type inner = types.Tuple2[int64, int64]
+	type row = types.Tuple2[inner, any]
+	c := NewTuple2[row](NewTuple2[inner](New[int64](), New[int64]()), NewVariant(NewString()))
+	require.NoError(t, c.SetColumnHeader(ColumnHeader{
+		ChType: []byte("Tuple(Tuple(Col1 Int64, other Int64), Variant(String))"),
+	}))
+	c.Append(row{Col1: inner{Col1: 1, Col2: 2}, Col2: "a"})
+	c.Append(row{Col1: inner{Col1: 3, Col2: 4}})
+	got := row{Col1: inner{Col2: 9}}
+	require.NoError(t, c.Scan(0, &got))
+	require.Equal(t, row{Col1: inner{Col1: 1, Col2: 9}, Col2: "a"}, got)
+	require.NoError(t, c.Scan(1, &got))
+	require.Equal(t, row{Col1: inner{Col1: 3, Col2: 9}}, got)
+}
+
+// A Tuple1 is looked through for the size of a FixedString.
+func TestTypedTupleSizeInTuple1(t *testing.T) {
+	type inner = types.Tuple2[string, map[string]string]
+	type pair = types.Tuple2[inner, int64]
+	newInner := func(size int) *Tuple2[inner, string, map[string]string] {
+		return NewTuple2[inner](NewFixedString(size), NewTuple1(NewMap[string, string](NewString(), NewFixedString(size))))
+	}
+	long := NewTuple2[pair](NewTuple1(newInner(10)), New[int64]())
+	short := NewTuple2[pair](newInner(2), New[int64]())
+	c := NewVariant(long, short)
+	require.NoError(t, c.AppendAny(pair{Col1: inner{Col1: "ab", Col2: map[string]string{"k": "ab"}}}))
+	require.Equal(t, 1, short.NumRow())
+	require.NoError(t, c.AppendAny(pair{Col1: inner{Col1: "ab", Col2: map[string]string{"k": "abcd"}}}))
+	require.Equal(t, 1, long.NumRow())
+	require.NoError(t, c.ValidateInsert())
+}

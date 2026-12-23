@@ -136,7 +136,7 @@ func (c *Tuple4[T, T1, T2, T3, T4]) Scan(row int, dest any) error {
 	if !ok || d == nil || c.hasNames() || row >= c.NumRow() {
 		return c.Tuple.Scan(row, dest)
 	}
-	var t tuple4Value[T1, T2, T3, T4]
+	t := tuple4Value[T1, T2, T3, T4](*d)
 	if err := scanElement(c.col1, row, &t.Col1); err != nil {
 		return fmt.Errorf("tuple: scan 0: %w", err)
 	}

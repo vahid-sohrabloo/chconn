@@ -315,11 +315,24 @@ func (c *MapBase) RowAny(row int) any {
 
 func (c *MapBase) Scan(row int, dest any) error {
 	if d, ok := dest.(*any); ok {
-		*d = c.RowAny(row)
+		var m map[any]any // nil for an empty one, as from RowAny
+		if c.rowLen(row) > 0 {
+			if err := c.scanMap(row, reflect.ValueOf(&m)); err != nil {
+				return err
+			}
+		}
+		*d = m
 		return nil
 	}
 	val := reflect.ValueOf(dest)
 	return c.ScanValue(row, val)
+}
+
+func (c *MapBase) rowLen(row int) int {
+	if row == 0 {
+		return int(c.offsetColumn.Row(0))
+	}
+	return int(c.offsetColumn.Row(row) - c.offsetColumn.Row(row-1))
 }
 
 func (c *MapBase) ScanValue(row int, dest reflect.Value) error {
