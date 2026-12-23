@@ -494,6 +494,8 @@ func TestJSONScanDecodeError(t *testing.T) {
 		require.ErrorIs(t, j.Scan(0, dest), io.ErrUnexpectedEOF)
 	}
 	assert.JSONEq(t, `{"ok":"1","bad":null}`, s)
+	x := string([]byte{byte(helper.BinaryTypeIndexString), 1, 'x'})
+	require.ErrorIs(t, sharedJSONRow(t, "JSON", map[string]any{}, map[string]string{"bad": bad, "bad.b": x}).Scan(0, &s), io.ErrUnexpectedEOF)
 }
 
 func TestJSONStructScannerFields(t *testing.T) {

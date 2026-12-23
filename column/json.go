@@ -1017,6 +1017,9 @@ func (c *JSON) objectToJSON(row int, ignoreDoubleQuotes bool, b []byte) ([]byte,
 			return b
 		}, func() bool {
 			v, err := decodeSharedKeys(data, newJSONKeys(n))
+			if err != nil && firstErr == nil {
+				firstErr = fmt.Errorf("json: path %q: %w", path, err)
+			}
 			return v == nil || err != nil
 		})
 	}

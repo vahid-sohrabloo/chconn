@@ -195,12 +195,9 @@ func (c *Date[T]) timeRank(times valueTimes, side string) int {
 	}
 	allInRange, allExact := true, true
 	for _, t := range times[side] {
-		// Out of range, a value is the nearest one the type has. 0 is read as
-		// no time, not as 1970.
-		held := time.Unix(0, 0)
-		if v := zero.FromTime(t, c.precision); v != zero {
-			held = v.ToTime(time.UTC, c.precision)
-		}
+		// Out of range, a value is the nearest one the type has. As it is
+		// read: a DateTime64 of 1970-01-01 is read as no time.
+		held := zero.FromTime(t, c.precision).ToTime(time.UTC, c.precision)
 		lost := held.Sub(t).Abs()
 		allInRange = allInRange && lost < cut
 		allExact = allExact && lost == 0

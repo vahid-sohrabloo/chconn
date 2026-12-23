@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
@@ -234,7 +235,7 @@ func (c *Variant) memberFor(value any, takes func(ColumnCore) bool) ColumnCore {
 		return best
 	}
 	times := make(valueTimes)
-	times.add("", reflect.ValueOf(value), 0, new(int))
+	times.add("", reflect.ValueOf(value), make(map[unsafe.Pointer]bool))
 	if len(times) == 0 {
 		return best
 	}
@@ -267,35 +268,54 @@ func timeRankOf(col ColumnCore, times valueTimes, side string) int {
 type valueTimes map[string][]time.Time
 
 // add adds the times in v: a time.Time, or slices, arrays, maps and pointers of
-// them. A value that contains itself has no end: depth and seen, the values
-// looked at, are limited.
-func (t valueTimes) add(side string, v reflect.Value, depth int, seen *int) {
-	const maxDepth, maxSeen = 64, 1 << 20
-	*seen++
-	if depth > maxDepth || *seen > maxSeen {
-		return
-	}
+// them. open holds what v is inside of, so that a value that contains itself
+// has an end.
+func (t valueTimes) add(side string, v reflect.Value, open map[unsafe.Pointer]bool) {
 	switch v.Kind() {
 	case reflect.Struct:
 		if tm, ok := reflect.TypeAssert[time.Time](v); ok {
 			t[side] = append(t[side], tm)
 		}
-	case reflect.Pointer, reflect.Interface:
-		if !v.IsNil() {
-			t.add(side, v.Elem(), depth+1, seen)
+		return
+	case reflect.Interface:
+		t.add(side, v.Elem(), open)
+		return
+	case reflect.Array:
+		for i := range v.Len() {
+			t.add(side, v.Index(i), open)
 		}
-	case reflect.Slice, reflect.Array:
-		if v.Type().Elem().Kind() != reflect.Uint8 {
-			for i := range v.Len() {
-				t.add(side, v.Index(i), depth+1, seen)
-			}
-		}
+		return
+	case reflect.Pointer, reflect.Map, reflect.Slice:
+	default:
+		return
+	}
+	at := v.UnsafePointer()
+	if v.IsNil() || open[at] || v.Kind() == reflect.Slice && !mayHoldTimes(v.Type().Elem()) {
+		return
+	}
+	if v.Kind() != reflect.Slice || holdsInterface(v.Type()) {
+		open[at] = true
+		defer delete(open, at)
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		t.add(side, v.Elem(), open)
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			t.add(side+"k", it.Key(), depth+1, seen)
-			t.add(side+"v", it.Value(), depth+1, seen)
+			t.add(side+"k", it.Key(), open)
+			t.add(side+"v", it.Value(), open)
+		}
+	case reflect.Slice:
+		for i := range v.Len() {
+			t.add(side, v.Index(i), open)
 		}
 	}
+}
+
+// mayHoldTimes is false for the types of plain values, so that a long slice of
+// them is not walked.
+func mayHoldTimes(t reflect.Type) bool {
+	return t.Kind() > reflect.Complex128 && t.Kind() != reflect.String
 }
 
 func (c *Variant) AppendAny(value any) error {

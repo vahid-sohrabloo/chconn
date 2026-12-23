@@ -41,7 +41,7 @@ func TestVariantTimeMember(t *testing.T) {
 	assert.Equal(t, 1, milli.NumRow())
 	v.Reset()
 	v = NewVariant(date, dateTime)
-	require.NoError(t, v.AppendAny(time.Unix(0, 0)))
+	require.NoError(t, v.AppendAny(time.Unix(1, 0)))
 	require.NoError(t, v.AppendAny(time.Date(2140, 1, 1, 5, 0, 0, 0, time.UTC))) // past what a DateTime holds
 	assert.Equal(t, 1, dateTime.NumRow())
 	assert.Equal(t, 1, date.NumRow())
@@ -91,6 +91,16 @@ func TestVariantTimeMember(t *testing.T) {
 	require.NoError(t, v.AppendAny(time.Date(2262, 4, 11, 23, 47, 17, 0, time.UTC))) // 145 ms past nanoseconds
 	assert.Equal(t, 1, milli.NumRow())
 	v.Reset()
+	// However many there are, all count.
+	many := make([]time.Time, 1<<20+1)
+	for i := range many {
+		many[i] = tm
+	}
+	many[len(many)-1] = time.Date(2280, 1, 1, 0, 0, 0, 0, time.UTC)
+	allMilli := dt64(3).Array()
+	v = NewVariant(dt64(9).Array(), allMilli)
+	require.NoError(t, v.AppendAny(many))
+	assert.Equal(t, 1, allMilli.NumRow())
 	cyclic := map[string]any{}
 	cyclic["a"] = cyclic
 	require.Error(t, NewVariant(NewMapBase(NewString(), NewDynamic())).AppendAny(cyclic))

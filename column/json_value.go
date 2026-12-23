@@ -93,7 +93,8 @@ type jsonLeafObject map[string]any
 // jsonRow builds the nested map of a row. A JSON can hold both a value at a path
 // and paths below it, which a nested map cannot: the value then keeps its key,
 // and the paths below it are dotted keys next to it, as in {"a": 1, "a.b": 2}.
-// A NULL holds no value to keep: the paths below replace it. Whatever the order
+// Appending that gives the same paths, but for a value that is an object: its keys
+// are then paths too, and an error when one is there already. A NULL holds no value to keep: the paths below replace it. Whatever the order
 // of the leaves, the result is the same.
 func jsonRow(leaves []jsonLeaf) map[string]any {
 	row, ok := buildJSONRow(leaves, false)
