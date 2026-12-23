@@ -214,23 +214,24 @@ func (f *tupleField) setChecks(t reflect.Type) {
 	if nested, ok := f.col.(interface{ refusesValues() bool }); ok && nested.refusesValues() {
 		f.takesAny = true
 	}
-	if f.custom {
-		if c, ok := f.col.(refuser); ok {
-			f.refusers = append(f.refusers, c)
-		}
-	}
 	f.inspect(f.col)
+	nested, ok := f.col.(interface{ hasScans() bool })
+	f.scans = holdsInterface(t) || ok && nested.hasScans()
+	if _, ok := f.fieldAccess.(*reflectField); ok {
+		f.scans = false // Scan can be that of the column inside, for another type
+	}
 	if f.custom {
 		f.hasSize = false // what is inside can get other values than the field has
 		return
 	}
 	f.canRefuse = f.takesAny || len(f.refusers) > 0
-	nested, ok := f.col.(interface{ hasScans() bool })
-	f.scans = holdsInterface(t) || ok && nested.hasScans()
 }
 
 // inspect finds the refusers and FixedStrings in col.
 func (f *tupleField) inspect(col ColumnCore) {
+	if c, ok := col.(refuser); ok && isCustomType(col) {
+		f.refusers = append(f.refusers, c)
+	}
 	switch c := col.(type) {
 	case *Variant:
 		f.refusers = append(f.refusers, c)
