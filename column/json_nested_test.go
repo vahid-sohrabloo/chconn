@@ -253,3 +253,34 @@ func TestJSONNestedPointerValuer(t *testing.T) {
 		require.Equal(t, value, got, chType)
 	}
 }
+
+// Scan fills a pointer to a struct from a typed path as it does a struct.
+func TestJSONScanNestedPointer(t *testing.T) {
+	type nested struct {
+		A int64               `json:"a"`
+		K *struct{ B string } `json:"k"`
+	}
+	type row struct {
+		J *nested `json:"j"`
+	}
+	for _, chType := range []string{"JSON(j JSON)", "JSON(j JSON(a Int64))", "JSON(j Variant(Int64, JSON))"} {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		require.NoError(t, src.AppendAny(map[string]any{"j": map[string]any{"a": int64(7)}}))
+		roundTripDynamicJSON(t, src, dst)
+		for _, got := range []row{{}, {&nested{A: 1}}} {
+			require.NoError(t, dst.Scan(0, &got), chType)
+			require.Equal(t, int64(7), got.J.A, chType)
+		}
+		var top *row
+		require.NoError(t, dst.Scan(0, &top), chType)
+		require.Equal(t, int64(7), top.J.A, chType)
+	}
+	src := typedJSON(t, "JSON(j JSON(k JSON))")
+	require.NoError(t, src.AppendAny(map[string]any{"j": map[string]any{"k": map[string]any{"B": "x"}}}))
+	var got row
+	require.NoError(t, src.Scan(0, &got))
+	require.Equal(t, "x", got.J.K.B)
+	var number *int64
+	require.ErrorContains(t, src.Scan(0, &number), "unsupported scan destination")
+	require.Nil(t, number)
+}

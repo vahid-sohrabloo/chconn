@@ -787,6 +787,9 @@ func (c *JSON) Scan(row int, dest any) error {
 			if rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Map {
 				return c.scanIntoMap(row, rv.Elem())
 			}
+			if ok, err := scanIntoPointer(dest, false, func(d any) error { return c.Scan(row, d) }); ok {
+				return err
+			}
 			return fmt.Errorf("json: unsupported scan destination %T", dest)
 		}
 	}
