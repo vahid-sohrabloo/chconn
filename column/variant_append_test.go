@@ -266,3 +266,37 @@ func TestVariantStringToNullableFixedString(t *testing.T) {
 	assert.Equal(t, 1, c.NumRow())
 	assert.Equal(t, `[null,"ab\u0000"]`, string(c.ToJSON(0, false, nil)))
 }
+
+// A list that holds itself is an error like any other value no member takes.
+func TestVariantAppendListInItself(t *testing.T) {
+	loop := make([]any, 2)
+	loop[0], loop[1] = loop, loop
+	for _, c := range []ColumnCore{
+		NewVariant(NewString(), New[int64]()),
+		NewVariant(NewDate[types.DateTime64]().Array(), NewFixedString(3).Array()),
+		NewTuple(NewString(), New[int64]()),
+		NewDynamic(),
+	} {
+		require.Error(t, c.AppendAny(loop))
+		assert.Zero(t, c.NumRow())
+	}
+}
+
+// The typed tuples take a string for a FixedString as Tuple does.
+func TestVariantStringToFixedStringInTypedTuple(t *testing.T) {
+	pair := func() ColumnCore {
+		return NewTuple2[types.Tuple2[string, uint8]](NewFixedString(3), New[uint8]())
+	}
+	c := NewVariant(pair(), New[uint8]())
+	require.NoError(t, c.AppendAny([]any{"ab", uint8(1)}))
+	require.Error(t, c.AppendAny([]any{"abcd", uint8(1)}))
+	require.Error(t, c.AppendAny([]string{"ab", "c"}))
+	require.NoError(t, c.ValidateInsert())
+	assert.Equal(t, types.Tuple2[string, uint8]{Col1: "ab\x00", Col2: 1}, c.Row(0))
+	assert.Equal(t, 1, c.NumRow())
+
+	one := NewVariant(NewTuple1(NewFixedString(3)), New[uint8]())
+	require.NoError(t, one.AppendAny("ab"))
+	require.NoError(t, one.ValidateInsert())
+	assert.Equal(t, "ab\x00", one.Row(0))
+}

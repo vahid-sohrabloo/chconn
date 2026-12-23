@@ -401,7 +401,7 @@ func (c *Tuple) AppendAny(value any) error {
 		err := c.columns[i].AppendAny(item)
 		if err != nil {
 			removeLast(c.columns[:i]...)
-			return fmt.Errorf("cannot append %dth item to tuple %v: %w", i, item, err)
+			return fmt.Errorf("cannot append %dth item to tuple %T: %w", i, item, err)
 		}
 	}
 

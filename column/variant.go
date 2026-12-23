@@ -336,7 +336,7 @@ func (c *Variant) AppendAny(value any) error {
 	case []time.Time:
 		times = v
 	case []*time.Time, [][]time.Time, [][][]time.Time, []any:
-		times = appendTimes(nil, value)
+		times = appendTimes(nil, value, 1)
 	}
 	if len(times) > 0 {
 		if col := c.memberForTimes(value, times); col != nil {
@@ -366,8 +366,13 @@ func (c *Variant) AppendAny(value any) error {
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
 }
 
-// appendTimes appends the times in value, a list or a list of lists.
-func appendTimes(times []time.Time, value any) []time.Time {
+// appendTimes appends the times in value, a list or a list of lists. An Array
+// has at most 3 levels: below them, as in a list that holds itself, no column
+// of times is met.
+func appendTimes(times []time.Time, value any, level int) []time.Time {
+	if level > 3 {
+		return times
+	}
 	switch v := value.(type) {
 	case []time.Time:
 		times = append(times, v...)
@@ -383,7 +388,7 @@ func appendTimes(times []time.Time, value any) []time.Time {
 		}
 	case [][][]time.Time:
 		for _, list := range v {
-			times = appendTimes(times, list)
+			times = appendTimes(times, list, level+1)
 		}
 	case []any:
 		for _, item := range v {
@@ -391,7 +396,7 @@ func appendTimes(times []time.Time, value any) []time.Time {
 			case time.Time:
 				times = append(times, item)
 			case []time.Time, []*time.Time, [][]time.Time, [][][]time.Time, []any:
-				times = appendTimes(times, item)
+				times = appendTimes(times, item, level+1)
 			}
 		}
 	}
@@ -458,6 +463,14 @@ func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
 		return fixedStringSizes(value, -1, func(int) ColumnCore { return c.Column() })
 	case *Tuple:
 		return fixedStringSizes(value, len(c.columns), func(i int) ColumnCore { return c.columns[i] })
+	case interface{ Columns() []ColumnCore }: // Tuple1 to Tuple5
+		columns := c.Columns()
+		if len(columns) == 1 {
+			return fixedStringSize(columns[0], value)
+		}
+		if _, ok := value.([]any); ok {
+			return fixedStringSizes(value, len(columns), func(i int) ColumnCore { return columns[i] })
+		}
 	}
 	return 0, false
 }
