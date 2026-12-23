@@ -531,7 +531,7 @@ func (c *Dynamic) WriteTo(w io.Writer) (int64, error) {
 // headerHasRows says if the variant that HeaderWriter made of the appended rows
 // has the rows as they are.
 func (c *Dynamic) headerHasRows() bool {
-	return c.variant != nil && len(c.variant.columns) == len(c.columnsAppend)+1 &&
+	return c.variant != nil && len(c.variant.columns) == len(c.appendMembers())+1 &&
 		slices.EqualFunc(c.variant.discriminators.values, c.discriminatorsAppend, func(d uint8, col ColumnCore) bool {
 			if col == nil {
 				return d == 255
