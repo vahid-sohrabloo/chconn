@@ -954,12 +954,15 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 			// Held until the whole object is read, so it counts now.
 			r.outMax -= len(v)
 			held += len(v)
-			root.add(r.keys.split(path), func(b []byte) []byte { return append(b, v...) }, func() bool {
+			root.add(r.keys.split(path), func(b []byte, onlyNull bool) ([]byte, bool) {
+				if !onlyNull {
+					return append(b, v...), false
+				}
 				if string(v) != "null" {
-					return false
+					return b, false
 				}
 				val, err := start.readValue(t) // a NaN is null in JSON too
-				return val == nil || err != nil
+				return b, val == nil || err != nil
 			})
 			return err
 		})

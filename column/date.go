@@ -201,7 +201,7 @@ func (c *Date[T]) timeRank(times valueTimes, side string) int {
 		// read: a DateTime64 of 1970-01-01 is read as no time.
 		held := zero.FromTime(t, c.precision).ToTime(time.UTC, c.precision)
 		lost := held.Sub(t).Abs()
-		if lost < cut || cut == 0 && held.Format(time.DateOnly) == t.Format(time.DateOnly) {
+		if lost < cut || cut == 0 && sameDate(held, t) {
 			rank += inRange
 		}
 		if lost == 0 {
@@ -209,6 +209,12 @@ func (c *Date[T]) timeRank(times valueTimes, side string) int {
 		}
 	}
 	return rank
+}
+
+func sameDate(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
 }
 
 func (c *Date[T]) appendsExactly(value any) bool {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // JSONValue is a path-based value store for object-mode JSON inserts.
@@ -86,6 +87,9 @@ type jsonLeaf struct {
 	val  any
 }
 
+// jsonLeaves holds the leaves of a row while it is built.
+var jsonLeaves = sync.Pool{New: func() any { return new([]jsonLeaf) }}
+
 // jsonLeafObject marks an object that is the value of a path, and not made of
 // paths, while a row is built.
 type jsonLeafObject map[string]any
@@ -154,27 +158,27 @@ func buildJSONRow(leaves []jsonLeaf, sorted bool) (map[string]any, bool) {
 // flattenMap flattens a nested map[string]any into dot-separated paths. Two keys
 // that name the same path, as in {"a": {"b": 1}, "a.b": 2}, are an error.
 func flattenMap(m, out map[string]any) error {
-	var below func(m map[string]any, prefix string, depth int) error
-	below = func(m map[string]any, prefix string, depth int) error {
-		if depth > maxJSONPathDepth {
-			//nolint:err113
-			return fmt.Errorf("json: objects nested more than %d deep", maxJSONPathDepth)
-		}
-		for k, v := range m {
-			path := prefix + k
-			if nested, ok := v.(map[string]any); ok {
-				if err := below(nested, path+".", depth+1); err != nil {
-					return err
-				}
-				continue
-			}
-			if _, ok := out[path]; ok {
-				//nolint:err113
-				return fmt.Errorf("json: path %q is given twice", path)
-			}
-			out[path] = v
-		}
-		return nil
+	return flattenBelow(m, out, "", 1)
+}
+
+func flattenBelow(m, out map[string]any, prefix string, depth int) error {
+	if depth > maxJSONPathDepth {
+		//nolint:err113
+		return fmt.Errorf("json: objects nested more than %d deep", maxJSONPathDepth)
 	}
-	return below(m, "", 1)
+	for k, v := range m {
+		path := prefix + k
+		if nested, ok := v.(map[string]any); ok {
+			if err := flattenBelow(nested, out, path+".", depth+1); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, ok := out[path]; ok {
+			//nolint:err113
+			return fmt.Errorf("json: path %q is given twice", path)
+		}
+		out[path] = v
+	}
+	return nil
 }

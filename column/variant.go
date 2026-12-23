@@ -25,6 +25,9 @@ type Variant struct {
 	discriminatorCounts    [256]int
 	// batchSubRow[i] is the row of parent row i inside its member column, during a batch delete.
 	batchSubRow []int
+	// times is reused for a value that is a time.Time or a slice of them.
+	times   valueTimes
+	oneTime [1]time.Time
 }
 
 // NewVariant create a new Variant of Variant(T1,T2,.....,Tn) ClickHouse data type
@@ -222,30 +225,61 @@ type exactAppender interface {
 	appendsExactly(value any) bool
 }
 
+func takesExactly(col ColumnCore, value any) bool {
+	e, ok := col.(exactAppender)
+	return ok && e.appendsExactly(value)
+}
+
 // memberFor returns the first member that takes value, or nil. When value holds
 // times, it is the member that keeps the most of them: the server lists its
 // members by name, a Date before a DateTime64.
-func (c *Variant) memberFor(value any, takes func(ColumnCore) bool) ColumnCore {
-	first := slices.IndexFunc(c.columns, takes)
-	if first < 0 {
+func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) bool) ColumnCore {
+	first := 0
+	for ; first < len(c.columns); first++ {
+		if takes(c.columns[first], value) {
+			break
+		}
+	}
+	if first == len(c.columns) {
 		return nil
 	}
 	best := c.columns[first]
 	if timeRankOf(best, nil, "") == 0 {
 		return best // no column of times: the times in value do not matter
 	}
-	times := make(valueTimes)
-	times.add("", reflect.ValueOf(value), make(map[unsafe.Pointer]bool))
-	if len(times) == 0 {
-		return best
+	var times valueTimes
+	switch v := value.(type) {
+	case time.Time:
+		c.oneTime[0] = v
+		times = c.timesOf(c.oneTime[:])
+	case []time.Time:
+		if len(v) == 0 {
+			return best
+		}
+		times = c.timesOf(v)
+		defer c.timesOf(nil) // v is the caller's
+	default:
+		times = make(valueTimes)
+		times.add("", reflect.ValueOf(value), make(map[unsafe.Pointer]bool))
+		if len(times) == 0 {
+			return best
+		}
 	}
 	bestRank := timeRankOf(best, times, "")
 	for _, col := range c.columns[first+1:] {
-		if r := timeRankOf(col, times, ""); r > bestRank && takes(col) {
+		if r := timeRankOf(col, times, ""); r > bestRank && takes(col, value) {
 			best, bestRank = col, r
 		}
 	}
 	return best
+}
+
+func (c *Variant) timesOf(v []time.Time) valueTimes {
+	if c.times == nil {
+		c.times = make(valueTimes, 1)
+	}
+	c.times[""] = v
+	return c.times
 }
 
 // timeRanker is a column of dates or times, or one that holds such columns.
@@ -323,14 +357,12 @@ func (c *Variant) AppendAny(value any) error {
 	}
 	// A member of the value's own Go type comes first: Date and Decimal members
 	// also accept an int64, which belongs in an Int64 member.
-	exactly := func(col ColumnCore) bool {
-		e, ok := col.(exactAppender)
-		return ok && e.appendsExactly(value)
+	col := c.memberFor(value, takesExactly)
+	if col == nil {
+		col = c.memberFor(value, ColumnCore.canAppend)
 	}
-	for _, takes := range []func(ColumnCore) bool{exactly, func(col ColumnCore) bool { return col.canAppend(value) }} {
-		if col := c.memberFor(value, takes); col != nil {
-			return col.AppendAny(value)
-		}
+	if col != nil {
+		return col.AppendAny(value)
 	}
 
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
