@@ -196,21 +196,34 @@ func TestTimeWalk(t *testing.T) {
 	require.Len(t, w.times[""], 2)
 
 	// A value that contains itself, also as another type.
-	inner := []any{nil, tm}
-	outer := map[string]any{"a": inner}
-	inner[0] = outer
-	require.True(t, walk([]any{inner, outer}).endless)
-	type named map[string]any
-	self := map[string]any{"t": tm}
-	self["self"] = named(self)
+	type named []any
+	self := []any{nil, tm}
+	self[0] = named(self)
 	require.True(t, walk(self).endless)
+	// Through a map it ends where no column has times.
+	m := map[string]any{"t": tm}
+	m["self"] = m
+	w = walk(m)
+	require.False(t, w.endless)
+	require.Len(t, w.times["v"], 1)
+	require.Len(t, w.times["vv"], 1)
+
+	// The same map on two sides is searched on both.
+	many := make(map[string]any)
+	for i := range 9 {
+		many[string(rune('a'+i))] = tm
+	}
+	w = &timeWalk{times: make(valueTimes), sides: map[string]bool{"": true, "v": true}, seen: make(map[timesAt]bool)}
+	w.add("", reflect.ValueOf([]any{map[string]any{"x": many}, many}))
+	require.Len(t, w.times["v"], 9)
 }
 
 func TestTimeScore(t *testing.T) {
 	require.True(t, timeScore{inRange: 2}.better(timeScore{inRange: 1, exact: 1 << 30, precision: 13}))
 	require.True(t, timeScore{exact: 2}.better(timeScore{exact: 1, precision: 1 << 20}))
 	require.False(t, timeScore{}.better(timeScore{}))
-	require.True(t, timeScore{}.better(timeScore{misplaced: 1, inRange: 9}))
+	require.True(t, timeScore{}.better(timeScore{misplaced: 1, exact: 9}))
+	require.True(t, timeScore{inRange: 1, misplaced: 1}.better(timeScore{}))
 }
 
 type listA []listB

@@ -30,7 +30,7 @@ type Variant struct {
 	times valueTimes
 	// timeSides are the sides of the columns, when there were timeSidesOf.
 	timeSides   map[string]bool
-	timeSidesOf int
+	timeSidesOf []ColumnCore
 	oneTime     [1]time.Time
 }
 
@@ -248,8 +248,8 @@ func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) boo
 		return nil
 	}
 	best := c.columns[first]
-	if timeRankOf(best, nil, "") == (timeScore{}) {
-		return best // no column of times: the times in value do not matter
+	if first == len(c.columns)-1 || timeRankOf(best, nil, "") == (timeScore{}) {
+		return best // no choice, or no column of times: the times in value do not matter
 	}
 	var times valueTimes
 	switch v := value.(type) {
@@ -279,8 +279,8 @@ func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) boo
 }
 
 func (c *Variant) sidesOfTimes() map[string]bool {
-	if c.timeSides == nil || c.timeSidesOf != len(c.columns) {
-		c.timeSides, c.timeSidesOf = map[string]bool{"": true}, len(c.columns)
+	if c.timeSides == nil || !slices.Equal(c.timeSidesOf, c.columns) {
+		c.timeSides, c.timeSidesOf = map[string]bool{"": true}, slices.Clone(c.columns)
 		for _, col := range c.columns {
 			addTimeSides(col, "", c.timeSides)
 		}
@@ -314,20 +314,20 @@ func addTimeSides(col ColumnCore, side string, sides map[string]bool) {
 
 // timeScore is how much a column keeps of some times, the most important first.
 type timeScore struct {
-	misplaced int // columns of times where the value has none: an int64 is no date
 	inRange   int // how many are in the range of the column
+	misplaced int // columns of times where the value has none: an int64 is no date
 	exact     int // how many it keeps as they are
 	precision int // of the column
 }
 
 func (s timeScore) plus(o timeScore) timeScore {
-	return timeScore{s.misplaced + o.misplaced, s.inRange + o.inRange, s.exact + o.exact, s.precision + o.precision}
+	return timeScore{s.inRange + o.inRange, s.misplaced + o.misplaced, s.exact + o.exact, s.precision + o.precision}
 }
 
 func (s timeScore) better(o timeScore) bool {
 	return cmp.Or(
-		cmp.Compare(o.misplaced, s.misplaced),
 		cmp.Compare(s.inRange, o.inRange),
+		cmp.Compare(o.misplaced, s.misplaced),
 		cmp.Compare(s.exact, o.exact),
 		cmp.Compare(s.precision, o.precision),
 	) > 0
@@ -346,9 +346,10 @@ type valueTimes map[string][]time.Time
 
 // timesAt is a pointer, a map or a slice in a value.
 type timesAt struct {
-	t reflect.Type
-	p unsafe.Pointer
-	n int
+	side string // sides differ in whether they are searched
+	t    reflect.Type
+	p    unsafe.Pointer
+	n    int
 }
 
 // timeWalk collects the times in a value: a time.Time, or slices, arrays, maps
@@ -362,7 +363,8 @@ type timeWalk struct {
 	seen map[timesAt]bool
 	// parts counts the parts come across.
 	parts int
-	// endless is set for a value that contains itself: no column can hold it.
+	// endless is set for a slice that contains itself, which no column can hold;
+	// with a map on the way, the sides end the walk.
 	endless bool
 }
 
@@ -397,7 +399,7 @@ func (w *timeWalk) addShared(side string, v reflect.Value) (found bool) {
 	if v.Kind() == reflect.Slice && !mayHoldTimes(v.Type().Elem()) {
 		return false
 	}
-	at := timesAt{v.Type(), v.UnsafePointer(), 0}
+	at := timesAt{side, v.Type(), v.UnsafePointer(), 0}
 	if v.Kind() == reflect.Slice {
 		at.n = v.Len()
 	}
