@@ -77,9 +77,15 @@ func isTimeZone(name []byte) bool {
 // appendBinaryType appends the type in the server's binary type encoding, as
 // sharedReader.readType reads it. A type the server refuses is an error: it
 // does not check those in shared data, and cannot read their values.
-//
-//nolint:gocyclo,funlen
 func appendBinaryType(b, chType []byte) ([]byte, error) {
+	return appendNestedType(b, chType, 1)
+}
+
+//nolint:gocyclo,funlen
+func appendNestedType(b, chType []byte, depth int) ([]byte, error) {
+	if depth > sharedMaxDepth {
+		return nil, fmt.Errorf("type nesting depth is more than %d", sharedMaxDepth)
+	}
 	if idx, ok := helper.BinaryTypes[string(chType)]; ok {
 		return append(b, byte(idx)), nil
 	}
@@ -148,14 +154,14 @@ func appendBinaryType(b, chType []byte) ([]byte, error) {
 	case helper.IsEnum8(chType), helper.IsEnum16(chType):
 		return appendBinaryEnum(b, params, helper.IsEnum16(chType))
 	case helper.IsArray(chType):
-		return appendBinaryType(append(b, byte(helper.BinaryTypeIndexArray)), params)
+		return appendNestedType(append(b, byte(helper.BinaryTypeIndexArray)), params, depth+1)
 	case helper.IsNullable(chType), helper.IsLowCardinality(chType):
 		idx := helper.BinaryTypeIndexNullable
 		if helper.IsLowCardinality(chType) {
 			idx = helper.BinaryTypeIndexLowCardinality
 		}
 		inner := len(b) + 1
-		b, err := appendBinaryType(append(b, byte(idx)), params)
+		b, err := appendNestedType(append(b, byte(idx)), params, depth+1)
 		if err == nil && !typeFits(idx, b[inner:]) {
 			return nil, errType()
 		}
@@ -170,7 +176,7 @@ func appendBinaryType(b, chType []byte) ([]byte, error) {
 		}
 		return append(b, byte(helper.BinaryTypeIndexDynamic), byte(n)), nil
 	case helper.IsJSON(chType):
-		return appendBinaryJSONType(b, chType)
+		return appendBinaryJSONType(b, chType, depth)
 	}
 
 	named := false
@@ -209,7 +215,7 @@ func appendBinaryType(b, chType []byte) ([]byte, error) {
 			b = appendBinaryString(b, e.Name)
 		}
 		inner := len(b)
-		if b, err = appendBinaryType(b, e.ChType); err != nil {
+		if b, err = appendNestedType(b, e.ChType, depth+1); err != nil {
 			return nil, err
 		}
 		isMapValue := idx == helper.BinaryTypeIndexMap && i > 0
@@ -254,7 +260,7 @@ func appendBinaryEnum(b, params []byte, is16 bool) ([]byte, error) {
 }
 
 // appendBinaryJSONType appends a JSON type with its parameters.
-func appendBinaryJSONType(b, chType []byte) ([]byte, error) {
+func appendBinaryJSONType(b, chType []byte, depth int) ([]byte, error) {
 	typed, maxPaths, err := jsonTypedPaths(chType)
 	if err != nil {
 		return nil, err
@@ -304,7 +310,7 @@ func appendBinaryJSONType(b, chType []byte) ([]byte, error) {
 	b = binary.AppendUvarint(b, uint64(len(typed)))
 	for _, t := range typed {
 		b = appendBinaryString(b, t.Name)
-		if b, err = appendBinaryType(b, t.ChType); err != nil {
+		if b, err = appendNestedType(b, t.ChType, depth+1); err != nil {
 			return nil, err
 		}
 	}

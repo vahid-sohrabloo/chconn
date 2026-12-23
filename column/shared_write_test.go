@@ -489,3 +489,35 @@ func TestJSONAppendRefusedHalfWay(t *testing.T) {
 		map[string]any{"a": []any{int64(3)}, "b": []any{int64(4)}},
 	}, rereadJSON(t, j).Data())
 }
+
+// Paths are ordered and kept as bytes, valid UTF-8 or not.
+func TestJSONWriteSharedPathBytes(t *testing.T) {
+	want := map[string]any{"\xff": int64(1), "\ufffd": int64(2), "\ue000": int64(3), "\xed\xa0\x80": int64(4), "\ufeffa": "\ufeffv", "a": "v"}
+	out := rereadJSON(t, jsonOfType(t, "JSON(max_dynamic_paths=0)", want))
+	assert.Equal(t, []string{"a", "\xed\xa0\x80", "\ue000", "\ufeffa", "\ufffd", "\xff"}, sharedPathNames(out, 0))
+	assert.Equal(t, []any{want}, out.Data())
+}
+
+// A type nested deeper than sharedReader reads is refused, however it nests.
+func TestEncodeSharedTypeDepth(t *testing.T) {
+	for _, wrap := range []string{"Array(%s)", "Tuple(%s)", "Tuple(a %s)", "Map(UInt8, %s)", "Nested(a %s)", "JSON(p %s)"} {
+		for _, inner := range []string{"UInt8", "Nullable(UInt8)", "LowCardinality(Nullable(String))", "Variant(Array(UInt8))"} {
+			chType := inner
+			for depth := range sharedMaxDepth + 2 {
+				b, err := appendBinaryType(nil, []byte(chType))
+				innerDepth := strings.Count(inner, "(") + 1
+				if depth+innerDepth > sharedMaxDepth {
+					require.ErrorContains(t, err, "nesting", chType)
+					break
+				}
+				require.NoError(t, err, chType)
+				if !strings.HasPrefix(wrap, "Nested") { // not read from shared data
+					r := newSharedReader(b, newJSONKeys(1))
+					_, err = r.readType(1)
+					require.NoError(t, err, chType)
+				}
+				chType = fmt.Sprintf(wrap, chType)
+			}
+		}
+	}
+}
