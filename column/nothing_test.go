@@ -107,7 +107,7 @@ func TestNothing(t *testing.T) {
 	assert.Equal(t, []*column.NothingData{(*column.NothingData)(nil), (*column.NothingData)(nil)}, nothingNullableCol.DataP())
 	assert.Equal(t, []*column.NothingData{(*column.NothingData)(nil), (*column.NothingData)(nil)}, nothingNullableCol.ReadP(nil))
 	assert.Equal(t, (*column.NothingData)(nil), nothingNullableCol.RowP(0))
-	assert.Equal(t, (*column.NothingData)(nil), nothingNullableCol.RowAny(0))
+	assert.Equal(t, nil, nothingNullableCol.RowAny(0))
 	assert.Equal(t, []bool{true, true}, nothingNullableCol.DataNil())
 	assert.Equal(t, []bool{true, true}, nothingNullableCol.ReadNil(nil))
 	assert.Equal(t, true, nothingNullableCol.RowIsNil(0))

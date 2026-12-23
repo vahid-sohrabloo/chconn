@@ -189,6 +189,11 @@ func TestScanNullNothing(t *testing.T) {
 	assert.Equal(t, recordScanner{calls: 1}, scanner)
 	require.Error(t, col.Scan(0, "no pointer"))
 	require.Error(t, col.Scan(0, (*string)(nil)))
+
+	array := kindsColumn(t, kindsCase{chType: "Array(Nullable(Nothing))"}, []any{[]any{nil}})
+	list := []any{"old"}
+	require.NoError(t, array.Scan(0, &list))
+	assert.Equal(t, []any{nil}, list)
 }
 
 // Arrays scan their elements one by one into a slice of another type.
