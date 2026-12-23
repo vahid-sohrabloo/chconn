@@ -273,10 +273,12 @@ func (c *MapBase) endBatchDelete() {
 }
 
 // RowAny returns the row as a map[any]any. A key that Go cannot hash is an array
-// of the same values: the []any of a Tuple as [2]any{1, "a"}, the list of an
-// Array as [2]int64{1, 2} but of bytes as [2]any, and a Map as its entries, [1][2]any{{"a", 1}}. A
-// Nullable value in it is the value or nil, not a pointer. AppendAny takes these
-// keys too.
+// of the same values, which AppendAny takes too:
+//   - [2]any{1, "a"} for the []any of a Tuple, or a list of bytes
+//   - [2]int64{1, 2} for any other list
+//   - [1][2]any{{"a", 1}} for a Map, its entries
+//
+// A Nullable value in a key is the value or nil, not a pointer.
 func (c *MapBase) RowAny(row int) any {
 	var lastOffset uint64
 	if row != 0 {
