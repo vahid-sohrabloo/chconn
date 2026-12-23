@@ -50,7 +50,7 @@ func NewDynamic(columns ...ColumnCore) *Dynamic {
 			if _, ok := col.(*SharedVariant); ok {
 				continue
 			}
-			ft := col.FullType()
+			ft := string(helper.ServerType([]byte(col.FullType())))
 			if _, exists := seen[ft]; exists {
 				panic("Dynamic column has duplicate column type: " + ft)
 			}

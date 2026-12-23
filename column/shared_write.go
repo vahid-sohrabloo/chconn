@@ -19,12 +19,12 @@ const (
 )
 
 // typeForBinary returns the type of a member column of a Dynamic: the server's
-// own name for it when the column was read.
+// name for it, whose order the Variants and Enums in it have.
 func typeForBinary(col ColumnCore) []byte {
 	if t := col.Type(); len(t) > 0 {
-		return t
+		return helper.ServerType(t)
 	}
-	return []byte(col.FullType())
+	return helper.ServerType([]byte(col.FullType()))
 }
 
 func appendBinaryString[S ~string | ~[]byte](b []byte, s S) []byte {

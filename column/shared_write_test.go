@@ -45,6 +45,7 @@ func TestEncodeSharedKnownBytes(t *testing.T) {
 		{"String", "hello", "150568656c6c6f"},
 		{"FixedString(3)", "ab", "1603616200"},
 		{"Enum8('b' = -2, 'a' = 1)", int8(-2), "17020162fe016101fe"},
+		{"Enum8('b' = 2, 'a' = 1)", int8(2), "1702016101016202" + "02"},
 		{"Enum16('z' = 300)", int16(300), "1801017a2c012c01"},
 		{"Decimal(9, 2)", types.Decimal32(150), "19090296000000"},
 		{"Decimal(18, 3)", types.Decimal64(-12345), "1a1203c7cfffffffffffff"},

@@ -62,7 +62,7 @@ func (c *Variant) memberName(i int) string {
 	if i < len(c.names) && c.names[i] != nil {
 		return string(c.names[i])
 	}
-	return c.columns[i].FullType()
+	return string(helper.ServerType([]byte(c.columns[i].FullType())))
 }
 
 // reorderColumn puts the columns in the server's order: by name.
