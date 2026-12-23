@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
 )
 
@@ -31,19 +32,12 @@ func TestArrayOfMapOnServer(t *testing.T) {
 		require.NoError(t, conn.Exec(ctx, "CREATE TABLE "+table+" (i UInt8, d "+tc.typ+") ENGINE=Memory"))
 		require.NoError(t, conn.Exec(ctx, "INSERT INTO "+table+" VALUES (0, "+tc.value+"), (1, "+tc.value+")"), tc.typ)
 
-		stmt, err := conn.SelectWithOption(ctx, "SELECT d FROM "+table+" ORDER BY i", o)
-		require.NoError(t, err, tc.typ)
-		require.True(t, stmt.Next(), "%s %v", tc.typ, stmt.Err())
-		read := stmt.Columns()[0]
-		assert.Equal(t, tc.typ, read.FullType()[len("d "):])
+		read := selectJSON(t, conn, o, table, tc.typ, tc.json, 2)
 		appended, err := column.ColumnByType([]byte(tc.typ), 0, false, false, "UTC")
 		require.NoError(t, err)
 		for i := range read.NumRow() {
-			assert.JSONEq(t, tc.json, string(read.ToJSON(i, false, nil)), tc.typ)
 			require.NoError(t, appended.AppendAny(read.RowAny(i)), tc.typ)
 		}
-		require.False(t, stmt.Next())
-		require.NoError(t, stmt.Err(), tc.typ)
 
 		require.NoError(t, conn.Exec(ctx, "TRUNCATE TABLE "+table))
 		for _, col := range []column.ColumnCore{read, appended} {
@@ -51,10 +45,30 @@ func TestArrayOfMapOnServer(t *testing.T) {
 			i.AppendMulti(0, 1)
 			require.NoError(t, conn.Insert(ctx, "INSERT INTO "+table+" VALUES", i, col), tc.typ)
 		}
-		same := selectStrings(t, conn, o, "SELECT toString(countIf(toString(d) = toString("+tc.value+"::"+tc.typ+"))) FROM "+table)
-		assert.Equal(t, []string{"4"}, same, tc.typ)
+		selectJSON(t, conn, o, table, tc.typ, tc.json, 4)
 	}
 	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS "+table))
+}
+
+// selectJSON checks that table has the given number of rows, each with the
+// value of the JSON text, and returns the column that read them.
+func selectJSON(t *testing.T, conn chconn.Conn, o *chconn.QueryOptions, table, typ, json string, rows int) column.ColumnCore {
+	t.Helper()
+	stmt, err := conn.SelectWithOption(context.Background(), "SELECT d FROM "+table+" ORDER BY i SETTINGS max_threads = 1", o)
+	require.NoError(t, err, typ)
+	n := 0
+	var last column.ColumnCore
+	for stmt.Next() {
+		last = stmt.Columns()[0]
+		assert.Equal(t, typ, last.FullType()[len("d "):])
+		for i := range last.NumRow() {
+			assert.JSONEq(t, json, string(last.ToJSON(i, false, nil)), typ)
+		}
+		n += last.NumRow()
+	}
+	require.NoError(t, stmt.Err(), typ)
+	require.Equal(t, rows, n, typ)
+	return last
 }
 
 func TestArrayOfMapScan(t *testing.T) {
@@ -97,4 +111,84 @@ func TestMapScanValues(t *testing.T) {
 	require.NoError(t, col.AppendAny(map[string]int64{"k": 1}))
 	var wrong map[string]string
 	require.ErrorContains(t, col.Scan(0, &wrong), "scan value")
+
+	list, err := column.ColumnByType([]byte("Array(Int64)"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	col = column.NewMapBase(list, column.New[int64]())
+	require.NoError(t, list.AppendAny([]int64{1}))
+	require.NoError(t, col.ValueColumn().AppendAny(int64(2)))
+	col.AppendLen(1)
+	var anyKey map[any]int64
+	require.ErrorContains(t, col.Scan(0, &anyKey), "scan key")
+}
+
+// Scan of a Tuple into a list or a map of one type.
+func TestTupleScanValues(t *testing.T) {
+	col, err := column.ColumnByType([]byte("Tuple(a Nullable(String), b Nullable(String))"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	require.NoError(t, col.AppendAny([]any{"x", nil}))
+	var pointers []*string
+	require.NoError(t, col.Scan(0, &pointers))
+	x := "x"
+	assert.Equal(t, []*string{&x, nil}, pointers)
+	col, err = column.ColumnByType([]byte("Tuple(Int64, String)"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	require.NoError(t, col.AppendAny([]any{int64(1), "x"}))
+	var wrong []string
+	require.ErrorContains(t, col.Scan(0, &wrong), "tuple: scan 0")
+	var list []any
+	require.NoError(t, col.Scan(0, &list))
+	assert.Equal(t, []any{int64(1), "x"}, list)
+	type name string
+	var named map[name]any
+	require.NoError(t, col.Scan(0, &named))
+	assert.Equal(t, map[name]any{"0": int64(1), "1": "x"}, named)
+}
+
+// A variable scanned into for each row holds only that row, and the rows
+// scanned before do not change.
+func TestScanReplacesTheRowBefore(t *testing.T) {
+	for typ, tc := range map[string]struct{ values, want []any }{
+		"Map(String, Int64)": {
+			[]any{map[string]int64{"a": 1}, map[string]int64{"b": 2}, map[string]int64{}},
+			[]any{map[string]int64{"a": 1}, map[string]int64{"b": 2}, map[string]int64{}},
+		},
+		"Array(Map(String, Int64))": {
+			[]any{[]map[string]int64{{"a": 1}}, []map[string]int64{{"b": 2}}},
+			[]any{[]map[string]int64{{"a": 1}}, []map[string]int64{{"b": 2}}},
+		},
+		"Tuple(a String, b String)": {
+			[]any{[]any{"x", "y"}, []any{"z", "w"}},
+			[]any{map[string]string{"a": "x", "b": "y"}, map[string]string{"a": "z", "b": "w"}},
+		},
+		"Tuple(Int64, Int64)": {
+			[]any{[]any{int64(1), int64(2)}, []any{int64(3), int64(4)}},
+			[]any{[]int64{1, 2}, []int64{3, 4}},
+		},
+		"Tuple(m Map(String, Int64))": {
+			[]any{[]any{map[string]int64{"a": 1}}, []any{map[string]int64{"b": 2}}},
+			[]any{map[string]map[string]int64{"m": {"a": 1}}, map[string]map[string]int64{"m": {"b": 2}}},
+		},
+		"Map(String, Tuple(i Int64))": {
+			[]any{map[string]any{"k": []any{int64(1)}}, map[string]any{"k": []any{int64(2)}}},
+			[]any{map[string]map[string]int64{"k": {"i": 1}}, map[string]map[string]int64{"k": {"i": 2}}},
+		},
+		"Tuple(t Tuple(i Int64))": {
+			[]any{[]any{[]any{int64(1)}}, []any{[]any{int64(2)}}},
+			[]any{map[string]map[string]int64{"t": {"i": 1}}, map[string]map[string]int64{"t": {"i": 2}}},
+		},
+	} {
+		col, err := column.ColumnByType([]byte(typ), 0, false, false, "UTC")
+		require.NoError(t, err)
+		for _, value := range tc.values {
+			require.NoError(t, col.AppendAny(value), typ)
+		}
+		dest := reflect.New(reflect.TypeOf(tc.want[0]))
+		var got []any
+		for i := range tc.want {
+			require.NoError(t, col.Scan(i, dest.Interface()), typ)
+			got = append(got, dest.Elem().Interface())
+		}
+		assert.Equal(t, tc.want, got, typ)
+	}
 }

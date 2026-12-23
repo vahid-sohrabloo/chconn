@@ -306,29 +306,43 @@ func (c *MapBase) scanMap(row int, val reflect.Value) error {
 		lastOffset = c.offsetColumn.Row(row - 1)
 	}
 	endOffset := c.offsetColumn.Row(row)
-	if val.Elem().IsNil() {
-		val.Elem().Set(reflect.MakeMap(val.Elem().Type()))
-	}
+	t := val.Elem().Type()
+	m := reflect.MakeMapWithSize(t, int(endOffset-lastOffset))
+	keys, values := itemScanner{t: t.Key()}, itemScanner{t: t.Elem()}
 	for i := lastOffset; i < endOffset; i++ {
-		key, err := scanMapItem(c.keyColumn, int(i), val.Elem().Type().Key())
+		key, err := keys.scan(c.keyColumn, int(i))
 		if err != nil {
 			return fmt.Errorf("scan key: %w", err)
 		}
-		value, err := scanMapItem(c.valueColumn, int(i), val.Elem().Type().Elem())
+		if !key.Comparable() {
+			return fmt.Errorf("scan key: a %s cannot be the key of a Go map", key.Type())
+		}
+		value, err := values.scan(c.valueColumn, int(i))
 		if err != nil {
 			return fmt.Errorf("scan value: %w", err)
 		}
-		val.Elem().SetMapIndex(key, value)
+		m.SetMapIndex(key, value)
 	}
+	val.Elem().Set(m)
 	return nil
 }
 
-// scanMapItem returns the row of col as a value of type t.
-func scanMapItem(col ColumnCore, row int, t reflect.Type) (reflect.Value, error) {
-	if v := reflect.ValueOf(col.RowAny(row)); v.IsValid() && v.Type().AssignableTo(t) {
-		return v, nil
+// itemScanner makes values of type t from the rows of a column.
+type itemScanner struct {
+	t reflect.Type
+	// direct is the type of the last value that was assignable to t.
+	direct reflect.Type
+}
+
+func (s *itemScanner) scan(col ColumnCore, row int) (reflect.Value, error) {
+	if v := reflect.ValueOf(col.RowAny(row)); v.IsValid() {
+		vt := v.Type()
+		if vt == s.direct || vt.AssignableTo(s.t) {
+			s.direct = vt
+			return v, nil
+		}
 	}
-	dest := reflect.New(t)
+	dest := reflect.New(s.t)
 	err := col.Scan(row, dest.Interface())
 	return dest.Elem(), err
 }

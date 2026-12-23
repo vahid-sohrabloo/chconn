@@ -177,38 +177,20 @@ func (c *Tuple) scanMap(row int, val reflect.Value) error {
 	if val.Elem().Type().Key().Kind() != reflect.String {
 		return fmt.Errorf("tuple: scan: map key should be string")
 	}
-	if val.Elem().IsNil() {
-		val.Elem().Set(reflect.MakeMapWithSize(val.Elem().Type(), len(c.columns)))
-	}
+	t := val.Elem().Type()
+	m := reflect.MakeMapWithSize(t, len(c.columns))
 	for i, col := range c.columns {
 		colName := string(col.Name())
 		if colName == "" {
 			colName = strconv.Itoa(i)
 		}
-		index := reflect.ValueOf(colName)
-
-		// Check if the key exists in the map
-		mapIndexValue := val.Elem().MapIndex(index)
-
-		// If the key does not exist, create a new value of the appropriate type
-		if !mapIndexValue.IsValid() {
-			mapIndexValue = reflect.New(val.Elem().Type().Elem()).Elem()
+		item := reflect.New(t.Elem())
+		if err := col.Scan(row, item.Interface()); err != nil {
+			return fmt.Errorf("tuple: scan %s: %w", colName, err)
 		}
-		if colTuple, ok := col.(*Tuple); ok {
-			err := colTuple.ScanValue(row, mapIndexValue.Addr())
-			if err != nil {
-				return fmt.Errorf("tuple: scan %s: %w", colName, err)
-			}
-		} else {
-			err := col.Scan(row, mapIndexValue.Addr().Interface())
-			if err != nil {
-				return fmt.Errorf("tuple: scan %s: %w", colName, err)
-			}
-		}
-
-		// Set the new or existing value in the map
-		val.Elem().SetMapIndex(index, mapIndexValue)
+		m.SetMapIndex(reflect.ValueOf(colName).Convert(t.Key()), item.Elem())
 	}
+	val.Elem().Set(m)
 	return nil
 }
 
@@ -232,9 +214,16 @@ func (c *Tuple) scanStruct(row int, val reflect.Value) error {
 }
 
 func (c *Tuple) scanSlice(row int, val reflect.Value) error {
-	for _, col := range c.columns {
-		val.Elem().Set(reflect.Append(val.Elem(), reflect.ValueOf(col.RowAny(row))))
+	list := reflect.MakeSlice(val.Elem().Type(), len(c.columns), len(c.columns))
+	items := itemScanner{t: list.Type().Elem()}
+	for i, col := range c.columns {
+		item, err := items.scan(col, row)
+		if err != nil {
+			return fmt.Errorf("tuple: scan %d: %w", i, err)
+		}
+		list.Index(i).Set(item)
 	}
+	val.Elem().Set(list)
 	return nil
 }
 
