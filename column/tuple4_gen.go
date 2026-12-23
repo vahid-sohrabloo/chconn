@@ -130,12 +130,27 @@ func (c *Tuple4[T, T1, T2, T3, T4]) Append(v T) {
 	c.col4.Append(t.Col4)
 }
 
+// Scan scans the row into dest: a *T, or what [Tuple.Scan] takes.
+func (c *Tuple4[T, T1, T2, T3, T4]) Scan(row int, dest any) error {
+	if d, ok := dest.(*T); ok && d != nil {
+		*d = c.Row(row)
+		return nil
+	}
+	return c.Tuple.Scan(row, dest)
+}
+
+// appendsExactly reports a T: other columns, such as JSON, take any struct.
+func (c *Tuple4[T, T1, T2, T3, T4]) appendsExactly(value any) bool {
+	_, ok := value.(T)
+	return ok
+}
+
 func (c *Tuple4[T, T1, T2, T3, T4]) canAppend(value any) bool {
 	switch v := value.(type) {
 	case T:
 		return true
 	case []any:
-		if len(v) != 2 {
+		if len(v) != 4 {
 			return false
 		}
 
