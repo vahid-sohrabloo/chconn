@@ -9,8 +9,11 @@ import (
 
 func TestDateTime64Range(t *testing.T) {
 	t.Parallel()
+	days := []string{
+		"1900-01-02", "1969-12-31", "1970-01-01", "1970-01-02", "2024-02-29", "2262-04-10", "2262-04-12", "2299-12-31",
+	}
 	for precision := range 10 {
-		for _, day := range []string{"1900-01-02", "1969-12-31", "1970-01-01", "1970-01-02", "2024-02-29", "2262-04-10", "2262-04-12", "2299-12-31"} {
+		for _, day := range days {
 			in, err := time.Parse(time.DateOnly, day)
 			assert.NoError(t, err)
 			in = in.Add(23*time.Hour + 123456789).Truncate(time.Duration(precisionFactor[precision]))
