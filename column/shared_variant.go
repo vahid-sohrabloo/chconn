@@ -173,6 +173,8 @@ type sharedReader struct {
 	depth int
 	// keys bounds the keys of the JSON objects of the row.
 	keys *jsonKeys
+	// limitErr is set when the value is past a limit of the reader.
+	limitErr error
 	// ticks makes a DateTime64 a sharedDateTime64, for assignShared.
 	ticks bool
 }
@@ -271,8 +273,9 @@ func (r *sharedReader) spend() error {
 
 func (r *sharedReader) errBudget() error {
 	//nolint:err113
-	return fmt.Errorf("shared variant: more values than the %d a value of %d bytes may hold",
+	r.limitErr = fmt.Errorf("shared variant: more values than the %d a value of %d bytes may hold",
 		sharedMaxEmptyElements+r.size, r.size)
+	return r.limitErr
 }
 
 // decodeSharedValue decodes one value of a Dynamic's shared variant.
@@ -354,7 +357,8 @@ func (r *sharedReader) elems(depth, n int, named bool) ([]sharedType, []string, 
 func (r *sharedReader) readType(depth int) (sharedType, error) {
 	if depth > sharedMaxDepth {
 		//nolint:err113
-		return sharedType{}, fmt.Errorf("shared variant: type nesting depth is more than %d", sharedMaxDepth)
+		r.limitErr = fmt.Errorf("shared variant: type nesting depth is more than %d", sharedMaxDepth)
+		return sharedType{}, r.limitErr
 	}
 	tag, err := r.u8()
 	if err != nil {

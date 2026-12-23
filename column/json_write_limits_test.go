@@ -49,6 +49,68 @@ func columnWithRow(t *testing.T, typ string, value any) ColumnCore {
 	return c
 }
 
+// A value that shared data cannot hold, or that could not be read from it, is
+// refused before anything is written.
+func TestJSONSharedValueLimits(t *testing.T) {
+	const tupleOfDynamic = "Tuple(Dynamic)"
+	nested := func(n int) *JSON {
+		c := columnWithRow(t, tupleOfDynamic, []any{int64(1)})
+		for range n - 1 {
+			d := NewDynamic(c)
+			d.variant.AppendDiscriminators(c.getLocationInParent())
+			c = NewTuple(d)
+			c.SetType([]byte(tupleOfDynamic))
+		}
+		return jsonWithMember(t, tupleOfDynamic, c)
+	}
+	// What is not refused is read back.
+	refused := 0
+	for n := 1; n <= sharedMaxDepth+1; n++ {
+		j := nested(n)
+		if err := j.ValidateInsert(); err != nil {
+			require.ErrorContains(t, err, `path "p" is past max_dynamic_paths: shared variant: type nesting`)
+			refused++
+			continue
+		}
+		require.Zero(t, refused, n)
+		out := jsonOfType(t, "JSON(max_dynamic_paths=0)")
+		roundTripDynamicJSON(t, j, out)
+		assert.Equal(t, string(j.ToJSON(0, false, nil)), string(out.ToJSON(0, false, nil)))
+	}
+	require.Positive(t, refused)
+
+	nothings := func(n int) *JSON {
+		c, err := ColumnByType([]byte("Array(Nothing)"), 0, false, false, "UTC")
+		require.NoError(t, err)
+		w := readerwriter.NewWriter()
+		w.Uint64(uint64(n))
+		var data bytes.Buffer
+		_, err = w.WriteTo(&data)
+		require.NoError(t, err)
+		data.Write(make([]byte, n))
+		require.NoError(t, c.ReadHeader(readerwriter.NewReader(&data), &shared.ServerInfo{}))
+		require.NoError(t, c.ReadRaw(1))
+		return jsonWithMember(t, "Array(Nothing)", c)
+	}
+	require.NoError(t, nothings(100).ValidateInsert())
+	require.ErrorContains(t, nothings(sharedMaxEmptyElements+10).ValidateInsert(),
+		`path "p" is past max_dynamic_paths: shared variant: more values`)
+
+	text := jsonWithMember(t, "Tuple(JSON)", columnWithRow(t, "Tuple(JSON)", []any{`{"x":1}`}))
+	require.ErrorContains(t, text.ValidateInsert(), "a JSON string has no binary encoding")
+}
+
+// A long list is read back: it is within the limits.
+func TestJSONSharedLongList(t *testing.T) {
+	long := make([]int64, 200_000)
+	long[7] = 7
+	j := jsonOfType(t, "JSON(max_dynamic_paths=0)", map[string]any{"p": long})
+	require.NoError(t, j.ValidateInsert())
+	out := jsonOfType(t, "JSON(max_dynamic_paths=0)")
+	roundTripDynamicJSON(t, j, out)
+	assert.Equal(t, string(j.ToJSON(0, false, nil)), string(out.ToJSON(0, false, nil)))
+}
+
 func TestJSONWriteAfterRowsChanged(t *testing.T) {
 	const typ = "JSON(max_dynamic_paths=1, t Int64)"
 	// b comes first, so it is the dynamic path.
@@ -89,10 +151,4 @@ func TestJSONWriteAfterRowsChanged(t *testing.T) {
 	require.NoError(t, out.ReadHeader(readerwriter.NewReader(&b), &shared.ServerInfo{}))
 	require.NoError(t, out.ReadRaw(1))
 	assert.Equal(t, j.Data(), out.Data())
-}
-
-// A value that shared data cannot hold is refused before anything is written.
-func TestJSONSharedTextRefused(t *testing.T) {
-	text := jsonWithMember(t, "Tuple(JSON)", columnWithRow(t, "Tuple(JSON)", []any{`{"x":1}`}))
-	require.ErrorContains(t, text.ValidateInsert(), "a JSON string has no binary encoding")
 }

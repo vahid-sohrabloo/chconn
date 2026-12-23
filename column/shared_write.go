@@ -492,6 +492,22 @@ func (c *Dynamic) appendShared(b []byte, row int, types map[ColumnCore][]byte) (
 	return col.appendRowBinary(append(b, t...), colRow)
 }
 
+// checkShared returns an error when sharedReader has a limit that data is past:
+// the row's value as appendShared made it with types. A value that was read
+// from shared data stays as it is.
+func (c *Dynamic) checkShared(data []byte, row int, types map[ColumnCore][]byte) error {
+	col, _ := c.member(row)
+	t, ok := types[col]
+	// Only elements of no bytes (Nothing), types in the value (of a Dynamic or
+	// JSON), or very many elements can be past one.
+	if !ok || len(data) < sharedMaxEmptyElements/sharedMaxDepth && !bytes.ContainsAny(t, "\x00\x2b\x30") {
+		return nil
+	}
+	r := newSharedReader(data, newJSONKeys(1))
+	_, _ = r.decode()
+	return r.limitErr
+}
+
 // appendRowBinary appends the paths in the server's order: typed, dynamic, shared.
 func (c *JSON) appendRowBinary(b []byte, row int) ([]byte, error) {
 	if c.isStringSerialization() {

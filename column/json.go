@@ -952,6 +952,9 @@ func (c *JSON) sharedDataWith(moved []int) (ColumnCore, error) {
 				return nil, fmt.Errorf("json: path %q is past max_dynamic_paths: %w", c.dynamicPaths[i], err)
 			}
 			if len(buf) > start {
+				if err := c.dynamicColumns[i].checkShared(buf[start:], row, types); err != nil {
+					return nil, fmt.Errorf("json: path %q is past max_dynamic_paths: %w", c.dynamicPaths[i], err)
+				}
 				entries = append(entries, entry{c.dynamicPaths[i], buf[start:]})
 			}
 		}
