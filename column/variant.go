@@ -249,6 +249,10 @@ func (c *Variant) canAppend(value any) bool {
 			return true
 		}
 	}
+	if n, ok := stringLen(value); ok {
+		col, _ := c.fixedStringFor(n)
+		return col != nil
+	}
 	return false
 }
 
@@ -350,6 +354,14 @@ func (c *Variant) AppendAny(value any) error {
 		}
 	}
 
+	if n, ok := stringLen(value); ok {
+		if col, longest := c.fixedStringFor(n); col != nil {
+			return c.appendTo(col, value)
+		} else if longest > 0 {
+			return fmt.Errorf("cannot append a string of %d bytes to Variant column: its longest FixedString has %d", n, longest)
+		}
+	}
+
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
 }
 
@@ -364,6 +376,43 @@ func (c *Variant) appendTo(col ColumnCore, value any) error {
 		c.AppendDiscriminators(col.getLocationInParent())
 	}
 	return nil
+}
+
+// stringLen returns the length of a string that a FixedString can take.
+func stringLen(value any) (n int, ok bool) {
+	switch v := value.(type) {
+	case string:
+		return len(v), true
+	case []byte:
+		return len(v), true
+	case *string:
+		if v != nil {
+			return len(*v), true
+		}
+	case *[]byte:
+		if v != nil {
+			return len(*v), true
+		}
+	}
+	return 0, false
+}
+
+// fixedStringFor returns the shortest FixedString member that holds n bytes,
+// or nil, and the size of the longest.
+func (c *Variant) fixedStringFor(n int) (col ColumnCore, longest int) {
+	best := 0
+	for _, member := range c.columns {
+		f, ok := member.(interface{ fixedSize() int })
+		if !ok {
+			continue
+		}
+		size := f.fixedSize()
+		longest = max(longest, size)
+		if size >= n && size > 0 && (col == nil || size < best) {
+			col, best = member, size
+		}
+	}
+	return col, longest
 }
 
 // AppendMulti append multiple value to the column

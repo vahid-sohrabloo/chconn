@@ -231,6 +231,10 @@ func (c *FixedString) canAppend(value any) bool {
 	return c.isSizedArray(v)
 }
 
+func (c *FixedString) fixedSize() int {
+	return c.size
+}
+
 func (c *FixedString) isSizedArray(v reflect.Value) bool {
 	return v.Kind() == reflect.Array && v.Type().Elem() == reflect.TypeFor[byte]() && v.Len() == c.size
 }

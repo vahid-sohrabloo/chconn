@@ -62,3 +62,30 @@ func TestAppendAnyDeepLists(t *testing.T) {
 	require.ErrorContains(t, NewJSON().AppendAny(map[string]any{"a": deep}), "max array level is 3")
 	assert.Equal(t, 1, d.NumRow())
 }
+
+func TestVariantAppendAnyFixedString(t *testing.T) {
+	text := "ab"
+	for name, member := range map[string]ColumnCore{
+		"FixedString":                 NewFixedString(3),
+		"LowCardinality(FixedString)": NewFixedString(3).LC(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := NewVariant(member, New[int64]())
+			v.AppendMulti("abc", &text, []byte("xyz"), int64(1))
+			require.NoError(t, v.ValidateInsert())
+			assert.Equal(t, []any{"abc", "ab\x00", "xyz", int64(1)}, v.Data())
+			require.ErrorContains(t, v.AppendAny("abcd"), "4 bytes")
+			require.NoError(t, v.ValidateInsert())
+			assert.Equal(t, 4, v.NumRow())
+		})
+	}
+
+	short, long, str := NewFixedString(2), NewFixedString(10), NewString()
+	v := NewVariant(long, short)
+	v.AppendMulti("a", "ab", "abc")
+	assert.Equal(t, []int{2, 1}, []int{short.NumRow(), long.NumRow()}, "the shortest that holds it")
+	v = NewVariant(NewFixedString(3), str)
+	v.AppendMulti("abc", [3]byte{'x', 'y', 'z'})
+	assert.Equal(t, []string{"abc"}, str.Data(), "a String member comes first")
+	require.NoError(t, v.ValidateInsert())
+}

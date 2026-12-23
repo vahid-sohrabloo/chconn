@@ -155,6 +155,14 @@ func (c *LowCardinality[T]) canAppend(value any) bool {
 	return c.dictColumn.canAppend(value)
 }
 
+// fixedSize returns the size of a FixedString dictionary, 0 for another.
+func (c *LowCardinality[T]) fixedSize() int {
+	if f, ok := c.dictColumn.(interface{ fixedSize() int }); ok {
+		return f.fixedSize()
+	}
+	return 0
+}
+
 // appendsExactly reports a value of the column's own Go type that its
 // dictionary accepts: a FixedString dictionary has Go type string but takes no
 // Go string. As for Date, a time.Time is not exact: the column may cut it.
