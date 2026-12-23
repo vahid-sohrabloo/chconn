@@ -3,6 +3,7 @@ package column
 import (
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -126,17 +127,40 @@ func (c *LowCardinality[T]) addLastDictRow() uint32 {
 	last := c.dictColumn.NumRow() - 1
 	// The map key is the stored value, not the input: the input can alias a caller buffer.
 	stored := c.dictColumn.Row(last)
-	if key, ok := c.dict[stored]; ok {
+	known, ok := c.dict[stored]
+	// With an error the row stays: it can be the one the error is of.
+	if ok && c.dictColumn.ValidateInsert() == nil {
 		c.dictColumn.Remove(last)
-		return key
+		return known
 	}
 	key := uint32(last)
 	if c.nullable {
 		key--
 	}
 	c.readDict = append(c.readDict, stored)
-	c.dict[stored] = key
+	if !ok {
+		c.dict[stored] = key
+	}
 	return key
+}
+
+// dropRefused removes the last values of the dictionary that no row has, if it
+// has an error: that of a row that was removed must not refuse the others.
+func (c *LowCardinality[T]) dropRefused() {
+	if c.dictColumn.ValidateInsert() == nil {
+		return
+	}
+	var first uint32 // the dictionary row of the first value
+	if c.nullable {
+		first = 1
+	}
+	used := first
+	for _, key := range c.keys {
+		used = max(used, key+1)
+	}
+	c.dictColumn.Remove(int(used))
+	c.readDict = c.readDict[:used]
+	maps.DeleteFunc(c.dict, func(_ T, key uint32) bool { return key >= used-first })
 }
 
 // Set value at given row
@@ -212,6 +236,7 @@ func (c *LowCardinality[T]) Remove(n int) {
 	}
 	c.keys = c.keys[:n]
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 func (c *LowCardinality[T]) Delete(start, end int) {

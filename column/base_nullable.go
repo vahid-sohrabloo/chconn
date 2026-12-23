@@ -166,19 +166,22 @@ func (c *BaseNullable[T]) AppendAny(value any) error {
 		return nil
 	}
 
-	val := reflect.ValueOf(value)
-	valueKind := val.Kind()
-	if valueKind == reflect.Pointer {
-		value = reflect.ValueOf(value).Elem().Interface()
-	}
-
-	if value == nil {
+	if isNilPointer(value) {
 		c.AppendNil()
 
 		return nil
 	}
+	if val := reflect.ValueOf(value); val.Kind() == reflect.Pointer {
+		value = val.Elem().Interface()
+	}
 
-	return c.dataColumn.AppendAny(value)
+	if err := c.dataColumn.AppendAny(value); err != nil {
+		return err
+	}
+	c.preHookAppend()
+	c.values = append(c.values, 0)
+
+	return nil
 }
 
 // AppendMulti value for insert

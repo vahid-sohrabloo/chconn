@@ -336,7 +336,7 @@ func (c *Variant) AppendAny(value any) error {
 	case []time.Time:
 		times = v
 	default:
-		times = appendTimes(nil, value, 1)
+		times, _ = appendTimes(nil, value, 1)
 	}
 	if len(times) > 0 {
 		if col := c.memberForTimes(value, times); col != nil {
@@ -367,36 +367,44 @@ func (c *Variant) AppendAny(value any) error {
 }
 
 // appendTimes appends the times in value: one, or a list or a list of lists of
-// them. An Array has at most 3 levels: below them, as in a list that holds
-// itself, no column of times is met.
-func appendTimes(times []time.Time, value any, level int) []time.Time {
+// them. An Array has at most 3 levels: a list below them, as in one that holds
+// itself, ends the search with ok false, as no column of times takes it.
+func appendTimes(times []time.Time, value any, level int) (_ []time.Time, ok bool) {
 	switch v := value.(type) {
 	case time.Time:
-		return append(times, v)
+		return append(times, v), true
 	case *time.Time:
 		if v != nil {
 			times = append(times, *v)
 		}
-		return times
+		return times, true
 	case []time.Time:
-		return append(times, v...)
+		return append(times, v...), true
 	case []any:
-		if level <= 3 {
-			for _, item := range v {
-				times = appendTimes(times, item, level+1)
+		if level > 3 {
+			return nil, false
+		}
+		for _, item := range v {
+			if times, ok = appendTimes(times, item, level+1); !ok {
+				return nil, false
 			}
 		}
-		return times
+		return times, true
 	}
 	t := reflect.TypeOf(value)
-	if t == nil || t.Kind() != reflect.Slice || level > 3 || !holdsTimes(t) {
-		return times
+	if t == nil || t.Kind() != reflect.Slice || !holdsTimes(t) {
+		return times, true
+	}
+	if level > 3 {
+		return nil, false
 	}
 	v := reflect.ValueOf(value)
 	for i := range v.Len() {
-		times = appendTimes(times, v.Index(i).Interface(), level+1)
+		if times, ok = appendTimes(times, v.Index(i).Interface(), level+1); !ok {
+			return nil, false
+		}
 	}
-	return times
+	return times, true
 }
 
 // holdsTimes reports whether a list of type t, of at most 3 levels, can hold
