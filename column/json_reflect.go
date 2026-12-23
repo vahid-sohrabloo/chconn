@@ -1,6 +1,7 @@
 package column
 
 import (
+	"bytes"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
@@ -98,6 +99,54 @@ func (c *JSON) structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 	return jv, nil
 }
 
+// isNoValue reports whether fv, the zero value of a field, is no value of path. A
+// nil slice or map is an empty one where the path takes no NULL, as the server
+// makes it of a null.
+func (c *JSON) isNoValue(fv reflect.Value, path string) bool {
+	i, typed := c.typedPathIndex[path]
+	switch fv.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return true
+	case reflect.Slice, reflect.Map:
+		return !typed || c.typedColumns[i].canAppend(nil)
+	}
+	return !typed
+}
+
+// takesZero reports whether the typed path has val, the zero value of a field.
+// One that its column does not have is no value.
+func (c *JSON) takesZero(path string, val any) bool {
+	col := c.typedColumns[c.typedPathIndex[path]]
+	switch val.(type) {
+	case int8, int16:
+		if chType := col.Type(); bytes.Contains(chType, []byte("Enum")) {
+			return bytes.Contains(chType, []byte("' = 0,")) || bytes.Contains(chType, []byte("' = 0)"))
+		}
+	}
+	if !col.canAppend(nil) {
+		return true
+	}
+	if _, ok := val.(time.Time); ok {
+		return false
+	}
+	val = widenInt(val)
+	if _, ok := col.(*Dynamic); ok {
+		return hasDynamicColumn(val)
+	}
+	_, ok := fixedStringSize(col, val)
+	return ok
+}
+
+// hasDynamicColumn reports whether a Dynamic column takes val.
+func hasDynamicColumn(val any) bool {
+	switch val.(type) {
+	case nil, string:
+		return val != nil
+	}
+	t := reflect.TypeOf(val)
+	return t.Kind() != reflect.Int && t.Kind() != reflect.Uint && storedType(t) != nil
+}
+
 func prefixed(prefix, name string) string {
 	if prefix == "" { // the most common, and quicker so
 		return name
@@ -148,16 +197,14 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 			continue
 		}
 		fv := rv.FieldByIndex(idx)
-		if fv.IsZero() {
+		path := prefixed(prefix, name)
+		zero := fv.IsZero()
+		if zero && c.isNoValue(fv, path) {
 			continue
 		}
 		if fv.Kind() == reflect.Pointer {
-			if fv.IsNil() {
-				continue
-			}
 			fv = fv.Elem()
 		}
-		path := prefixed(prefix, name)
 		val := fv.Interface()
 		valuer, ok := val.(driver.Valuer)
 		if !ok && fv.CanAddr() {
@@ -179,6 +226,9 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 			if split {
 				continue
 			}
+		}
+		if zero && !c.takesZero(path, val) {
+			continue
 		}
 		if err := setJSONPath(out, path, val); err != nil {
 			return err
