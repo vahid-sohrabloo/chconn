@@ -3,9 +3,11 @@ package column
 import (
 	"bytes"
 	"fmt"
+	"reflect"
 	"strconv"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 var chColumnByteSize = map[string]int{
@@ -31,6 +33,8 @@ var chColumnByteSize = map[string]int{
 	"UUID":       16,
 	"IPv4":       4,
 	"IPv6":       16,
+	"BFloat16":   2,
+	"Time":       4,
 }
 
 var goTypeToChType = map[string]string{
@@ -56,6 +60,8 @@ var goTypeToChType = map[string]string{
 	"types.UUID":       "UUID",
 	"types.IPv4":       "IPv4",
 	"types.IPv6":       "IPv6",
+	"types.BFloat16":   "BFloat16",
+	"types.ChTime":     "Time",
 }
 
 var byteChstructType = map[int]string{
@@ -111,6 +117,9 @@ func (c *Base[T]) SetColumnHeader(ch ColumnHeader) error {
 
 	if ok, err := c.checkDateTime64(chType); ok {
 		return err
+	}
+	if helper.IsTime64(chType) && (!c.strict && c.size == Int64Size || c.rtype == reflect.TypeFor[types.ChTime64]()) {
+		return nil
 	}
 	if ok, err := c.checkFixedString(chType); ok {
 		return err

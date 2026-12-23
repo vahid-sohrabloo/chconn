@@ -474,6 +474,13 @@ func (c *Base[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 	case reflect.Uint8:
 		return strconv.AppendUint(b, uint64(*(*uint8)(unsafe.Pointer(&val))), 10)
 	case reflect.Uint16:
+		if val, ok := any(val).(types.BFloat16); ok {
+			v := float64(val.Float32())
+			if math.IsInf(v, 0) || math.IsNaN(v) {
+				return append(b, "null"...)
+			}
+			return strconv.AppendFloat(b, v, 'f', -1, 32)
+		}
 		return strconv.AppendUint(b, uint64(*(*uint16)(unsafe.Pointer(&val))), 10)
 	case reflect.Uint32:
 		return strconv.AppendUint(b, uint64(*(*uint32)(unsafe.Pointer(&val))), 10)
