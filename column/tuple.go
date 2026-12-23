@@ -127,12 +127,6 @@ func (c *Tuple) Row(row int) any {
 	if c.isEmpty {
 		return nil
 	}
-	if c.isNamed {
-		ret := make(map[string]any, len(c.columns))
-		for _, col := range c.columns {
-			ret[string(col.Name())] = col.RowAny(row)
-		}
-	}
 	ret := make([]any, len(c.columns))
 	for i, col := range c.columns {
 		ret[i] = col.RowAny(row)
