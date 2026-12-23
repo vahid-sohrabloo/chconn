@@ -2,6 +2,7 @@ package column
 
 import (
 	"database/sql"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -284,5 +285,31 @@ func TestScanNullOtherTypes(t *testing.T) {
 				require.Equal(t, before, reflect.ValueOf(dest).Elem().Interface())
 			}
 		})
+	}
+}
+
+// noNullScanner is a sql.Scanner that refuses a NULL.
+type noNullScanner struct{ value any }
+
+func (s *noNullScanner) Scan(v any) error {
+	if v == nil {
+		return errors.New("no NULL")
+	}
+	s.value = v
+	return nil
+}
+
+// A NULL sets a pointer to a sql.Scanner to nil and does not call the scanner.
+func TestScanNullPointerToScanner(t *testing.T) {
+	for _, chType := range []string{
+		"Nullable(FixedString(3))", "LowCardinality(Nullable(FixedString(3)))", "LowCardinality(Nullable(String))",
+	} {
+		col := scanNullColumn(t, scanNullCase{chType: chType, value: "abc"})
+		var dest *noNullScanner
+		require.NoError(t, col.Scan(0, &dest), chType)
+		require.Equal(t, &noNullScanner{value: "abc"}, dest, chType)
+		require.NoError(t, col.Scan(1, &dest), chType)
+		require.Nil(t, dest, chType)
+		require.Error(t, col.Scan(1, &noNullScanner{}), chType)
 	}
 }

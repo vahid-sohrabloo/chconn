@@ -980,8 +980,11 @@ func scanIntoPointer(dest any, isNil bool, scan func(dest any) error) (bool, err
 	}
 	p := reflect.New(rv.Elem().Type().Elem())
 	if isNil {
-		if err := scanNullAs(p.Interface(), scan); err != nil {
-			return true, err
+		// A type that cannot take a value is refused. A sql.Scanner is not called.
+		if _, ok := reflect.TypeAssert[sql.Scanner](p); !ok {
+			if err := scan(p.Interface()); err != nil {
+				return true, err
+			}
 		}
 		rv.Elem().SetZero()
 		return true, nil
