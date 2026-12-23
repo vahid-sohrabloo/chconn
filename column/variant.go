@@ -482,6 +482,13 @@ func (c *Variant) fixedStringFor(value any) (best ColumnCore, size int) {
 // fixedStringSize says if the column can append value with its strings in
 // FixedStrings, and returns the size of the longest of these.
 func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
+	// First, as canAppend of a Map does not look into a map of its own type.
+	if c, ok := col.(interface {
+		keyAndValue() (key, value ColumnCore)
+	}); ok {
+		key, val := c.keyAndValue()
+		return fixedStringMapSize(key, val, value)
+	}
 	if col.canAppend(value) {
 		return 0, true
 	}
@@ -489,6 +496,11 @@ func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
 	case *Variant:
 		best, size := c.fixedStringFor(value)
 		return size, best != nil
+	case *Dynamic:
+		if c.withDynamicColumn {
+			return 0, false
+		}
+		return fixedStringSize(c.variant, value)
 	case interface{ fixedSize() int }:
 		switch value.(type) {
 		case *string, *[]byte:
@@ -530,6 +542,27 @@ func fixedStringSizes(value any, length int, column func(i int) ColumnCore) (siz
 			return 0, false
 		}
 		size = max(size, n)
+	}
+	return size, true
+}
+
+// fixedStringMapSize is fixedStringSize of the keys and values of a map.
+func fixedStringMapSize(keys, values ColumnCore, value any) (size int, ok bool) {
+	m := reflect.ValueOf(value)
+	if m.Kind() != reflect.Map {
+		return 0, false
+	}
+	if m.Len() == 0 {
+		return 0, takesElement(keys, reflect.Zero(m.Type().Key()).Interface()) &&
+			takesElement(values, reflect.Zero(m.Type().Elem()).Interface())
+	}
+	for k, v := range m.Seq2() {
+		keySize, keyOk := fixedStringSize(keys, k.Interface())
+		valueSize, valueOk := fixedStringSize(values, v.Interface())
+		if !keyOk || !valueOk {
+			return 0, false
+		}
+		size = max(size, keySize, valueSize)
 	}
 	return size, true
 }

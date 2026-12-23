@@ -366,6 +366,29 @@ func (c *Tuple) chconnType() string {
 	return result[:len(result)-2] + ")"
 }
 
+// hasNames reports whether the elements have names, by which Scan finds the
+// fields of a struct.
+func (c *Tuple) hasNames() bool {
+	return slices.ContainsFunc(c.columns, func(col ColumnCore) bool { return len(col.Name()) != 0 })
+}
+
+// scanElement scans the element of a typed tuple into its field. One that can
+// hold an any goes by Scan, which converts the values and has their errors.
+func scanElement[T any](col Column[T], row int, dest *T) error {
+	if t := reflect.TypeFor[T](); t.Kind() == reflect.Struct || holdsInterface(t) {
+		return col.Scan(row, dest)
+	}
+	*dest = col.Row(row)
+	return nil
+}
+
+// takesElement reports whether the column of a typed tuple takes the value of its
+// field: a Dynamic or FixedString can refuse one.
+func takesElement(col ColumnCore, value any) bool {
+	_, ok := fixedStringSize(col, value)
+	return ok
+}
+
 func (c *Tuple) canAppend(value any) bool {
 	sliceVal := reflect.ValueOf(value)
 	if sliceVal.Kind() != reflect.Slice {

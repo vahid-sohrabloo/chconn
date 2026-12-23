@@ -106,23 +106,34 @@ func (c *Tuple2[T, T1, T2]) Append(v T) {
 
 // Scan scans the row into dest: a *T, or what [Tuple.Scan] takes.
 func (c *Tuple2[T, T1, T2]) Scan(row int, dest any) error {
-	if d, ok := dest.(*T); ok && d != nil {
-		*d = c.Row(row)
-		return nil
+	d, ok := dest.(*T)
+	if !ok || d == nil || c.hasNames() || row >= c.NumRow() {
+		return c.Tuple.Scan(row, dest)
 	}
-	return c.Tuple.Scan(row, dest)
+	var t tuple2Value[T1, T2]
+	if err := scanElement(c.col1, row, &t.Col1); err != nil {
+		return fmt.Errorf("tuple: scan 0: %w", err)
+	}
+	if err := scanElement(c.col2, row, &t.Col2); err != nil {
+		return fmt.Errorf("tuple: scan 1: %w", err)
+	}
+	*d = T(t)
+	return nil
 }
 
-// appendsExactly reports a T: other columns, such as JSON, take any struct.
+// appendsExactly reports a T that the columns take: other columns, such as JSON,
+// take any struct.
 func (c *Tuple2[T, T1, T2]) appendsExactly(value any) bool {
 	_, ok := value.(T)
-	return ok
+	return ok && c.canAppend(value)
 }
 
 func (c *Tuple2[T, T1, T2]) canAppend(value any) bool {
 	switch v := value.(type) {
 	case T:
-		return true
+		t := tuple2Value[T1, T2](v)
+		return takesElement(c.col1, t.Col1) &&
+			takesElement(c.col2, t.Col2)
 	case []any:
 		if len(v) != 2 {
 			return false

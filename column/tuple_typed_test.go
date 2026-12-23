@@ -97,3 +97,160 @@ func TestTypedTupleStruct(t *testing.T) {
 	testTypedTuple(t, func() Column[typedTuple5] { return newTypedTuple5() },
 		typedTuple5{Col1: 1, Col2: "a", Col3: 2, Col4: 1.5, Col5: 3})
 }
+
+// A typed tuple takes its struct only if its columns take every field; another
+// member of the Variant gets the others.
+func TestTypedTupleRefusedStruct(t *testing.T) {
+	type (
+		withAny  = types.Tuple2[int64, any]
+		withText = types.Tuple2[string, int64]
+		nested   = types.Tuple3[withText, int8, int8]
+	)
+	newAny := func() ColumnCore { return NewTuple2[withAny](New[int64](), NewDynamic(NewString())) }
+	newAuto := func() ColumnCore { return NewTuple2[withAny](New[int64](), NewDynamic()) }
+	newVariant := func() ColumnCore { return NewTuple2[withAny](New[int64](), NewVariant(NewFixedString(2), New[int8]())) }
+	newText := func() *Tuple2[withText, string, int64] { return NewTuple2[withText](NewFixedString(2), New[int64]()) }
+	for name, tc := range map[string]struct {
+		col   ColumnCore
+		value any
+		takes bool
+	}{
+		"Dynamic/other type":    {newAny(), withAny{Col1: 1, Col2: int64(9)}, false},
+		"Dynamic/its type":      {newAny(), withAny{Col1: 1, Col2: "a"}, true},
+		"Dynamic/nil":           {newAny(), withAny{Col1: 1, Col2: nil}, true},
+		"Dynamic/any type":      {newAuto(), withAny{Col1: 1, Col2: int64(9)}, true},
+		"Variant/too long":      {newVariant(), withAny{Col1: 1, Col2: "abc"}, false},
+		"Variant/fits":          {newVariant(), withAny{Col1: 1, Col2: "ab"}, true},
+		"FixedString/too long":  {newText(), withText{Col1: "abcd", Col2: 1}, false},
+		"FixedString/fits":      {newText(), withText{Col1: "ab", Col2: 1}, true},
+		"FixedString/short":     {newText(), withText{Col1: "", Col2: 1}, true},
+		"FixedString/in a list": {newText().Array(), []withText{{Col1: "ab", Col2: 1}, {Col1: "abcd", Col2: 2}}, false},
+		"FixedString/list fits": {newText().Array(), []withText{{Col1: "ab", Col2: 1}, {Col1: "cd", Col2: 2}}, true},
+		"FixedString/nested": {
+			NewTuple3[nested](newText(), New[int8](), New[int8]()), nested{Col1: withText{Col1: "abcd", Col2: 1}, Col2: 2, Col3: 3}, false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var json ColumnCore = NewJSON()
+			if _, ok := tc.col.(*Array[withText]); ok {
+				json = NewJSON().Array()
+			}
+			c := NewVariant(json, tc.col)
+			require.NoError(t, c.AppendAny(tc.value))
+			require.NoError(t, c.ValidateInsert())
+			require.Equal(t, 1, c.NumRow())
+			want := json
+			if tc.takes {
+				want = tc.col
+			}
+			require.Equal(t, 1, want.NumRow())
+			var got any
+			require.NoError(t, c.Scan(0, &got))
+		})
+	}
+}
+
+func TestTypedTupleRefusedMap(t *testing.T) {
+	type pair = types.Tuple2[int64, map[string]string]
+	newTuple := func(size int) *Tuple2[pair, int64, map[string]string] {
+		return NewTuple2[pair](New[int64](), NewMap[string, string](NewFixedString(1), NewFixedString(size)))
+	}
+	short, long := newTuple(2), newTuple(3)
+	c := NewVariant(short, long)
+	rows := []pair{
+		{Col1: 1, Col2: map[string]string{"a": "abc"}},
+		{Col1: 2, Col2: map[string]string{"a": "ab"}},
+		{Col1: 3, Col2: map[string]string{}},
+	}
+	for _, v := range rows {
+		require.NoError(t, c.AppendAny(v))
+	}
+	require.NoError(t, c.ValidateInsert())
+	require.Equal(t, 2, short.NumRow())
+	require.Equal(t, 1, long.NumRow())
+	require.Error(t, c.AppendAny(pair{Col2: map[string]string{"ab": "a"}}))
+	require.Equal(t, 3, c.NumRow())
+}
+
+// No column can hold the struct in the Dynamic.
+func TestTypedTupleUnsupportedStruct(t *testing.T) {
+	type pair = types.Tuple2[int64, any]
+	col := NewTuple2[pair](New[int64](), NewDynamic())
+	c := NewVariant(New[int64](), col)
+	require.Error(t, c.AppendAny(pair{Col1: 1, Col2: struct{ A int }{1}}))
+	require.Zero(t, c.NumRow())
+	require.Zero(t, col.NumRow())
+	require.NoError(t, c.AppendAny(pair{Col1: 1, Col2: "a"}))
+	require.NoError(t, c.ValidateInsert())
+	require.Equal(t, pair{Col1: 1, Col2: "a"}, c.Row(0))
+}
+
+// A Dynamic of given columns does not take a list for a Tuple in a Variant when
+// it has no column for the value.
+func TestTypedTupleListWithDynamic(t *testing.T) {
+	type triple = types.Tuple3[any, string, int8]
+	member := NewTuple3[triple](NewDynamic(NewString()), NewString(), New[int8]())
+	other := NewTuple(New[int64](), NewString(), New[int8]())
+	c := NewVariant(other, member)
+	list := []any{int64(1), "a", int8(2)}
+	require.NoError(t, c.AppendAny(list))
+	require.Equal(t, 1, other.NumRow())
+	require.Zero(t, member.NumRow())
+	require.Equal(t, list, c.Row(0))
+
+	require.NoError(t, c.AppendAny([]any{"b", "a", int8(2)}))
+	require.Equal(t, 1, member.NumRow())
+	require.Equal(t, triple{Col1: "b", Col2: "a", Col3: 2}, c.Row(1))
+}
+
+// Scan into the struct of a typed tuple goes by the names, if there are any.
+func TestTypedTupleScanNames(t *testing.T) {
+	type pair = types.Tuple2[int64, int64]
+	for chType, want := range map[string]pair{
+		"Tuple(Int64, Int64)":            {Col1: 10, Col2: 20},
+		"Tuple(Col1 Int64, Col2 Int64)":  {Col1: 10, Col2: 20},
+		"Tuple(Col2 Int64, Col1 Int64)":  {Col1: 20, Col2: 10},
+		"Tuple(Col1 Int64, other Int64)": {Col1: 10, Col2: 99},
+	} {
+		t.Run(chType, func(t *testing.T) {
+			c := NewTuple2[pair](New[int64](), New[int64]())
+			require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}))
+			c.Append(pair{Col1: 10, Col2: 20})
+			got := pair{Col1: 99, Col2: 99}
+			require.NoError(t, c.Scan(0, &got))
+			require.Equal(t, want, got)
+		})
+	}
+}
+
+// A field of type any gets what Scan of its column gives, or its error.
+func TestTypedTupleScanAny(t *testing.T) {
+	type pair = types.Tuple2[any, int64]
+	for _, names := range [][2]string{{"", ""}, {"Col1 ", "Col2 "}} {
+		c := NewTuple2[pair](NewVariant(New[types.Decimal64]()), New[int64]())
+		require.NoError(t, c.SetColumnHeader(ColumnHeader{
+			ChType: []byte("Tuple(" + names[0] + "Variant(Decimal(18, 2)), " + names[1] + "Int64)"),
+		}))
+		c.Append(pair{Col1: types.Decimal64(123), Col2: 42})
+		var got pair
+		require.NoError(t, c.Scan(0, &got))
+		require.Equal(t, pair{Col1: 1.23, Col2: 42}, got)
+
+		shared := NewSharedVariant()
+		number := New[int64]()
+		c = NewTuple2[pair](NewDynamic(shared), number)
+		require.NoError(t, c.SetColumnHeader(ColumnHeader{
+			ChType: []byte("Tuple(" + names[0] + "Dynamic, " + names[1] + "Int64)"),
+		}))
+		shared.Append("\xff")
+		number.Append(42)
+		require.NoError(t, c.ValidateInsert())
+		require.ErrorContains(t, c.Scan(0, &got), "tuple: scan ")
+	}
+}
+
+func TestTypedTupleScanNoRows(t *testing.T) {
+	got := typedTuple2{Col1: 7}
+	require.NoError(t, newTypedTuple2().Scan(0, &got))
+	require.Equal(t, typedTuple2{Col1: 7}, got)
+}
