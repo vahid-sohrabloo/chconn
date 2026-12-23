@@ -170,6 +170,10 @@ func (c *LowCardinality[T]) timeRank(times valueTimes, side string) timeScore {
 	return timeRankOf(c.dictColumn, times, side)
 }
 
+func (c *LowCardinality[T]) timeSides(side string, sides map[string]bool) {
+	addTimeSides(c.dictColumn, side, sides)
+}
+
 func (c *LowCardinality[T]) AppendAny(value any) error {
 	if v, ok := value.(T); ok {
 		c.Append(v)

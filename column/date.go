@@ -180,7 +180,7 @@ func (c *Date[T]) timeRank(times valueTimes, side string) timeScore {
 		return timeScore{precision: 1}
 	}
 	if len(times[side]) == 0 {
-		return timeScore{}
+		return timeScore{misplaced: 1}
 	}
 	var zero T
 	score, cut := timeScore{precision: 1}, time.Duration(0) // a date, compared as one
@@ -206,6 +206,10 @@ func (c *Date[T]) timeRank(times valueTimes, side string) timeScore {
 		}
 	}
 	return score
+}
+
+func (c *Date[T]) timeSides(side string, sides map[string]bool) {
+	sides[side] = true
 }
 
 func sameDate(a, b time.Time) bool {

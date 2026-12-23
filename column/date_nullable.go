@@ -154,6 +154,10 @@ func (c *DateNullable[T]) timeRank(times valueTimes, side string) timeScore {
 	return timeRankOf(c.dataColumn, times, side)
 }
 
+func (c *DateNullable[T]) timeSides(side string, sides map[string]bool) {
+	sides[side] = true
+}
+
 func (c *DateNullable[T]) canAppend(value any) bool {
 	switch value.(type) {
 	case nil:

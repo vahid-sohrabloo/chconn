@@ -27,8 +27,11 @@ type Variant struct {
 	// batchSubRow[i] is the row of parent row i inside its member column, during a batch delete.
 	batchSubRow []int
 	// times is reused for a value that is a time.Time or a slice of them.
-	times   valueTimes
-	oneTime [1]time.Time
+	times valueTimes
+	// timeSides are the sides of the columns, when there were timeSidesOf.
+	timeSides   map[string]bool
+	timeSidesOf int
+	oneTime     [1]time.Time
 }
 
 // NewVariant create a new Variant of Variant(T1,T2,.....,Tn) ClickHouse data type
@@ -260,7 +263,7 @@ func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) boo
 		times = c.timesOf(v)
 		defer c.timesOf(nil) // v is the caller's
 	default:
-		walk := timeWalk{times: make(valueTimes), seen: make(map[timesAt]bool)}
+		walk := timeWalk{times: make(valueTimes), sides: c.sidesOfTimes(), seen: make(map[timesAt]bool)}
 		if !walk.add("", reflect.ValueOf(value)) || walk.endless {
 			return best
 		}
@@ -275,6 +278,16 @@ func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) boo
 	return best
 }
 
+func (c *Variant) sidesOfTimes() map[string]bool {
+	if c.timeSides == nil || c.timeSidesOf != len(c.columns) {
+		c.timeSides, c.timeSidesOf = map[string]bool{"": true}, len(c.columns)
+		for _, col := range c.columns {
+			addTimeSides(col, "", c.timeSides)
+		}
+	}
+	return c.timeSides
+}
+
 func (c *Variant) timesOf(v []time.Time) valueTimes {
 	if c.times == nil {
 		c.times = make(valueTimes, 1)
@@ -286,24 +299,38 @@ func (c *Variant) timesOf(v []time.Time) valueTimes {
 // timeRanker is a column of dates or times, or one that holds such columns.
 type timeRanker interface {
 	// timeRank tells how much the column keeps of the times at side of a value;
-	// zero is no time column, or no times. For nil times it only tells whether
-	// there is a time column.
+	// zero is no time column. For nil times it only tells whether there is one.
 	timeRank(times valueTimes, side string) timeScore
+	// timeSides adds the sides that the column has times at, and those on the
+	// way to them.
+	timeSides(side string, sides map[string]bool)
+}
+
+func addTimeSides(col ColumnCore, side string, sides map[string]bool) {
+	if r, ok := col.(timeRanker); ok {
+		r.timeSides(side, sides)
+	}
 }
 
 // timeScore is how much a column keeps of some times, the most important first.
 type timeScore struct {
+	misplaced int // columns of times where the value has none: an int64 is no date
 	inRange   int // how many are in the range of the column
 	exact     int // how many it keeps as they are
 	precision int // of the column
 }
 
 func (s timeScore) plus(o timeScore) timeScore {
-	return timeScore{s.inRange + o.inRange, s.exact + o.exact, s.precision + o.precision}
+	return timeScore{s.misplaced + o.misplaced, s.inRange + o.inRange, s.exact + o.exact, s.precision + o.precision}
 }
 
 func (s timeScore) better(o timeScore) bool {
-	return cmp.Or(cmp.Compare(s.inRange, o.inRange), cmp.Compare(s.exact, o.exact), cmp.Compare(s.precision, o.precision)) > 0
+	return cmp.Or(
+		cmp.Compare(o.misplaced, s.misplaced),
+		cmp.Compare(s.inRange, o.inRange),
+		cmp.Compare(s.exact, o.exact),
+		cmp.Compare(s.precision, o.precision),
+	) > 0
 }
 
 func timeRankOf(col ColumnCore, times valueTimes, side string) timeScore {
@@ -328,6 +355,8 @@ type timesAt struct {
 // and pointers of them.
 type timeWalk struct {
 	times valueTimes
+	// sides are those where a column can take times: others are not walked.
+	sides map[string]bool
 	// seen is true for what the walk is inside of, and false for a part without
 	// times, which is walked only once unless it is small.
 	seen map[timesAt]bool
@@ -339,7 +368,7 @@ type timeWalk struct {
 
 // add adds the times in v and reports whether there are any.
 func (w *timeWalk) add(side string, v reflect.Value) (found bool) {
-	if w.endless {
+	if w.endless || !w.sides[side] {
 		return false
 	}
 	switch v.Kind() {

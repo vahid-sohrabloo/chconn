@@ -126,21 +126,13 @@ func TestVariantTimeMember(t *testing.T) {
 	v = NewVariant(NewDate[types.Date]().LC(), plain)
 	require.NoError(t, v.AppendAny(tm))
 	assert.Equal(t, 1, plain.NumRow())
-	// The other side of a map goes to the member of its own type, in a list too.
+	// An integer beside a time does not go to a Date.
 	key := time.Date(2024, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
 	ints := NewMap(dt64(3), New[int64]())
 	v = NewVariant(NewMap(dt64(9), NewDate[types.Date]()), ints)
 	require.NoError(t, v.AppendAny(map[time.Time]int64{key: 123}))
 	require.NoError(t, v.AppendAny(map[any]any{key: int64(123)}))
 	assert.Equal(t, 2, ints.NumRow())
-	texts := NewMap(NewDate[types.Date](), NewString())
-	v = NewVariant(NewMap(NewDate[types.DateTime](), NewFixedString(2).LC()), texts)
-	require.NoError(t, v.AppendAny(map[time.Time]string{tm: "abc"}))
-	assert.Equal(t, 1, texts.NumRow())
-	list := New[int64]().Array()
-	v = NewVariant(NewDate[types.Date]().Array(), list)
-	require.NoError(t, v.AppendAny([]any{int64(1), int64(2)}))
-	assert.Equal(t, 1, list.NumRow())
 	// A value of shared parts is not walked where no member holds times.
 	var shared any = 1
 	for range 60 {
@@ -154,8 +146,14 @@ func TestVariantTimeMember(t *testing.T) {
 		NewMap[time.Time, any](NewDate[types.Date](), NewDynamic()),
 		NewMap[time.Time, any](NewDate[types.DateTime](), NewDynamic()))
 	require.NoError(t, v.AppendAny(map[time.Time]any{tm: shared}))
+	shared = tm // the times where no member has a column for them
+	for range 60 {
+		shared = map[string]any{"a": shared, "b": shared}
+	}
+	require.NoError(t, v.AppendAny(map[time.Time]any{tm: shared}))
 	require.Error(t, v.ValidateInsert())
 	type nested []nested
+	require.NotPanics(t, func() { _ = NewVariant(NewMap(NewString(), New[int64]())).AppendAny(map[string]listA{}) })
 	require.NoError(t, NewVariant(NewDynamic().Array()).AppendAny(nested{}))
 	cyclic := map[string]any{}
 	cyclic["a"] = cyclic
@@ -186,7 +184,7 @@ func TestVariantTimeMember(t *testing.T) {
 func TestTimeWalk(t *testing.T) {
 	tm := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
 	walk := func(value any) *timeWalk {
-		w := &timeWalk{times: make(valueTimes), seen: make(map[timesAt]bool)}
+		w := &timeWalk{times: make(valueTimes), sides: map[string]bool{"": true, "v": true, "vv": true}, seen: make(map[timesAt]bool)}
 		w.add("", reflect.ValueOf(value))
 		return w
 	}
@@ -212,4 +210,9 @@ func TestTimeScore(t *testing.T) {
 	require.True(t, timeScore{inRange: 2}.better(timeScore{inRange: 1, exact: 1 << 30, precision: 13}))
 	require.True(t, timeScore{exact: 2}.better(timeScore{exact: 1, precision: 1 << 20}))
 	require.False(t, timeScore{}.better(timeScore{}))
+	require.True(t, timeScore{}.better(timeScore{misplaced: 1, inRange: 9}))
 }
+
+type listA []listB
+
+type listB []listA

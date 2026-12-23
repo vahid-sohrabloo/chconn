@@ -83,29 +83,12 @@ func (c *ArrayBase) AppendAny(value any) error {
 	return nil
 }
 
-// appendsExactly reports a slice whose elements the column keeps.
-func (c *ArrayBase) appendsExactly(value any) bool {
-	s := reflect.ValueOf(value)
-	if s.Kind() != reflect.Slice {
-		return false
-	}
-	n := s.Len()
-	if n == 0 {
-		return c.canAppend(value)
-	}
-	if !holdsInterface(s.Type().Elem()) {
-		n = 1 // the elements are alike
-	}
-	for i := range n {
-		if !keepsPart(c.dataColumn, s.Index(i).Interface()) {
-			return false
-		}
-	}
-	return true
-}
-
 func (c *ArrayBase) timeRank(times valueTimes, side string) timeScore {
 	return timeRankOf(c.dataColumn, times, side)
+}
+
+func (c *ArrayBase) timeSides(side string, sides map[string]bool) {
+	addTimeSides(c.dataColumn, side, sides)
 }
 
 // Remove inserted value from index

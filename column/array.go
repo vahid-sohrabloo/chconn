@@ -152,10 +152,8 @@ func holdsInterface(t reflect.Type) bool {
 }
 
 func (c *Array[T]) appendsExactly(value any) bool {
-	if _, ok := value.([]T); ok && !holdsInterface(c.rtype) {
-		return c.canAppend(value)
-	}
-	return c.ArrayBase.appendsExactly(value)
+	_, ok := value.([]T)
+	return ok && c.canAppend(value)
 }
 
 func (c *Array[T]) AppendAny(value any) error {

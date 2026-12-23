@@ -107,14 +107,6 @@ func (c *Map[K, V]) canAppend(value any) bool {
 	}
 }
 
-func (c *Map[K, V]) appendsExactly(value any) bool {
-	k, v := reflect.TypeFor[K](), reflect.TypeFor[V]()
-	if _, ok := value.(map[K]V); ok && !holdsInterface(k) && !holdsInterface(v) {
-		return canAppendZero(c.keyColumn, k) && canAppendZero(c.valueColumn, v)
-	}
-	return c.MapBase.appendsExactly(value)
-}
-
 func (c *Map[K, V]) AppendAny(value any) error {
 	if v, ok := value.(map[K]V); ok {
 		c.Append(v)
