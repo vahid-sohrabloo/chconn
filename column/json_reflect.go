@@ -106,6 +106,17 @@ func isObjectType(t reflect.Type) bool {
 		!reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
 }
 
+// isWideInt reports whether t is a struct that is one number, which it is at a typed
+// path.
+func isWideInt(t reflect.Type) bool {
+	switch t {
+	case reflect.TypeFor[types.Int128](), reflect.TypeFor[types.Uint128](),
+		reflect.TypeFor[types.Int256](), reflect.TypeFor[types.Uint256]():
+		return true
+	}
+	return false
+}
+
 func (c *JSON) structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
@@ -321,7 +332,7 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 // addressed returns the value of fv for path. A struct at a typed path is a pointer
 // to it, as Value can be a method of a field's pointer.
 func (c *JSON) addressed(fv reflect.Value, path string) any {
-	if _, typed := c.typedPathIndex[path]; typed && fv.CanAddr() && isObjectType(fv.Type()) {
+	if _, typed := c.typedPathIndex[path]; typed && fv.CanAddr() && isObjectType(fv.Type()) && !isWideInt(fv.Type()) {
 		return fv.Addr().Interface()
 	}
 	return fv.Interface()
@@ -693,6 +704,13 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 		if !ok {
 			continue
 		}
+		if field := dest.FieldByIndex(idx); isWideInt(field.Type()) && !c.typedBelow(path) {
+			if err := scanField(c.typedColumns[i], row, field); err != nil {
+				return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
+			}
+			objects, whole = append(objects, idx), append(whole, idx)
+			continue
+		}
 		col, colRow, err := objectColumn(c.typedColumns[i], row)
 		if err != nil {
 			return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
@@ -731,7 +749,10 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 		if idx, ok := info.fields[key]; ok {
 			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
-		} else if idx, ok := info.objects[key]; ok {
+		} else if idx, ok := info.objects[key]; ok && isWideInt(dest.FieldByIndex(idx).Type()) {
+			filled = append(filled, key)
+			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
+		} else if ok {
 			var object ColumnCore
 			var objectRow int
 			if object, objectRow, err = objectColumn(c.valueColumn, i); object != nil {
@@ -958,6 +979,9 @@ func assignSharedObject(dest reflect.Value, obj map[string]any) error {
 			}
 		}
 		if !found {
+			if err := scanNoValue(dest.FieldByIndex(idx)); err != nil {
+				return fmt.Errorf("field %q: %w", path, err)
+			}
 			continue
 		}
 		if err := assignShared(dest.FieldByIndex(idx), v); err != nil {
