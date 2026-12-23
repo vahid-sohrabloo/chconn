@@ -135,3 +135,14 @@ func TestJSONInArraysType(t *testing.T) {
 		require.ErrorContains(t, col.ValidateInsert(), "set it with SetColumnHeader", chType)
 	}
 }
+
+// A refused version is not the version of the rows appended after it.
+func TestJSONAppendAfterRefusedVersion(t *testing.T) {
+	col, dst := typedJSON(t, "JSON"), typedJSON(t, "JSON")
+	version4 := binary.LittleEndian.AppendUint64(nil, 4)
+	require.Error(t, col.ReadHeader(readerwriter.NewReader(bytes.NewReader(version4)), &shared.ServerInfo{}))
+	col.Reset()
+	require.NoError(t, col.AppendAny(map[string]any{"a": int64(7)}))
+	roundTripDynamicJSON(t, col, dst)
+	require.Equal(t, map[string]any{"a": int64(7)}, dst.RowAny(0))
+}

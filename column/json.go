@@ -246,12 +246,13 @@ func (c *JSON) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo)
 	if err != nil {
 		return fmt.Errorf("json: read serialization version: %w", err)
 	}
-	c.serializationVersion = version
 
 	switch version {
 	case jsonStringSerializationVersion:
+		c.serializationVersion = version
 		return c.jsonStrings.ReadHeader(r, serverInfo)
 	case jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion:
+		c.serializationVersion = version
 		return c.decodeObjectHeader(r, serverInfo)
 	default:
 		return fmt.Errorf("json: unsupported serialization version %d", version)
