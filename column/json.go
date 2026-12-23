@@ -1324,6 +1324,9 @@ func (c *JSON) Array() *Array[any] {
 }
 
 func (c *JSON) Elem(arrayLevel int, nullable bool) ColumnCore {
+	if arrayLevel > 0 {
+		return elemOfArray(c.Array(), arrayLevel-1)
+	}
 	return c
 }
 

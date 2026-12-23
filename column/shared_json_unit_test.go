@@ -273,7 +273,7 @@ func TestJSONRefusedTypeKeepsDeferred(t *testing.T) {
 	require.NoError(t, j.AppendAny(map[string]any{"a": int64(1)}))
 	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(a Int64)")}))
 	require.Error(t, j.ValidateInsert())
-	require.Error(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(b Array(JSON))")}))
+	require.Error(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(b Nullable(JSON))")}))
 	require.Error(t, j.ValidateInsert())
 }
 

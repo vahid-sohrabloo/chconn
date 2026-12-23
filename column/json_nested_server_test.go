@@ -73,3 +73,51 @@ func TestJSONObjectAtTypedPathOnServer(t *testing.T) {
 	require.NoError(t, stmt.Err())
 	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS "+table))
 }
+
+// ColumnByType makes the column of JSON in any number of arrays, which is read,
+// inserted again and appended to.
+func TestJSONInArrays(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	conn, o := jsonTestConn(t)
+	skipIfCHBelow(t, conn.ServerInfo(), 25, 3, "JSON object insert")
+	const table = "test_json_in_arrays"
+	for _, tc := range []struct{ typ, text string }{
+		{"Array(JSON)", `[{"a":"x","b":{"c":"y"}},{}]`},
+		{"Array(JSON(a String, max_dynamic_paths=0))", `[{"a":"x","b":{"c":"y"}},{"a":""}]`},
+		{"Array(Array(JSON))", `[[{"a":"x"}],[],[{"b":"y"},{"a":"z"}]]`},
+		{"Array(Array(Array(JSON)))", `[[[{"a":"x"}],[]],[],[[{"b":"y"},{"a":"z"}]]]`},
+		{"Map(String, Array(JSON))", `{"k":[{"a":"x"}]}`},
+		{"Tuple(j Array(JSON), n String)", `{"j":[{"a":"x"}],"n":"y"}`},
+		{"JSON(j Array(JSON))", `{"j":[{"a":"x"},{"b":"y"}]}`},
+	} {
+		value := "JSONExtract('" + tc.text + "', '" + tc.typ + "')"
+		if tc.typ[:4] == "JSON" {
+			value = "'" + tc.text + "'::" + tc.typ
+		}
+		stmt, err := conn.SelectWithOption(ctx, "SELECT "+value+" AS d", o)
+		require.NoError(t, err, tc.typ)
+		require.True(t, stmt.Next(), "%s %v", tc.typ, stmt.Err())
+		col := stmt.Columns()[0]
+		require.Equal(t, 1, col.NumRow(), tc.typ)
+		assert.JSONEq(t, tc.text, string(col.ToJSON(0, false, nil)), tc.typ)
+		row := col.RowAny(0)
+		require.False(t, stmt.Next())
+		require.NoError(t, stmt.Err(), tc.typ)
+
+		require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS "+table))
+		require.NoError(t, conn.ExecWithOption(ctx, "CREATE TABLE "+table+" (d "+tc.typ+") ENGINE=Memory", o))
+		appended, err := column.ColumnByType([]byte(tc.typ), 0, false, false, "UTC")
+		require.NoError(t, err)
+		require.NoError(t, appended.SetColumnHeader(column.ColumnHeader{ChType: []byte(tc.typ)}), tc.typ)
+		require.NoError(t, appended.AppendAny(row), tc.typ)
+		for _, c := range []column.ColumnCore{col, appended} {
+			require.Equal(t, 1, c.NumRow(), tc.typ)
+			require.NoError(t, conn.InsertWithOption(ctx, "INSERT INTO "+table+" VALUES", o, c), tc.typ)
+		}
+		for _, got := range selectStrings(t, conn, o, "SELECT toJSONString(d) FROM "+table) {
+			assert.JSONEq(t, tc.text, got, tc.typ)
+		}
+	}
+	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS "+table))
+}
