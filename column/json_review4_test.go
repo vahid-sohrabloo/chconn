@@ -2,9 +2,12 @@ package column
 
 import (
 	"database/sql"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // Value of a field's pointer is found below a pointer to a struct, too.
@@ -118,4 +121,70 @@ func TestJSONScanMapIntoScannerWithoutNull(t *testing.T) {
 	}
 	require.NoError(t, col.Scan(0, &deep))
 	require.Equal(t, "x", deep.J.K.A.value)
+}
+
+// The structs of the wide numbers are values at a typed path, not objects.
+func TestJSONWideIntInStruct(t *testing.T) {
+	type nested struct {
+		C types.Uint128 `json:"c"`
+		D types.Int256  `json:"d"`
+	}
+	type value struct {
+		A types.Int128  `json:"a"`
+		B types.Uint256 `json:"b"`
+		N nested        `json:"n"`
+	}
+	type pointer struct {
+		A *types.Int128  `json:"a"`
+		B *types.Uint256 `json:"b"`
+		N nested         `json:"n"`
+	}
+	want := value{A: types.Int128{Lo: 7, Hi: -1}, B: types.Uint256{Lo: types.Uint128{Lo: 8}}}
+	want.N.C.Lo, want.N.D.Lo.Lo = 9, 10
+	for _, chType := range []string{
+		"JSON(a Int128, b UInt256, n.c UInt128, n.d Int256)",
+		"JSON(a Nullable(Int128), b Nullable(UInt256), n.c Nullable(UInt128), n.d Nullable(Int256))",
+		"JSON(a Variant(Int128, String), b Variant(String, UInt256), n.c Variant(String, UInt128), n.d Variant(Int256, String))",
+	} {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		require.NoError(t, src.AppendAny(want), chType)
+		require.NoError(t, src.AppendAny(pointer{&want.A, &want.B, want.N}), chType)
+		roundTripDynamicJSON(t, src, dst)
+		a := reflect.ValueOf(dst.RowAny(0).(map[string]any)["a"])
+		require.Equal(t, want.A, reflect.Indirect(a).Interface(), chType)
+		var got value
+		require.NoError(t, dst.Scan(0, &got), chType)
+		require.Equal(t, want, got, chType)
+		for row := range 2 {
+			var p pointer
+			require.NoError(t, dst.Scan(row, &p), chType)
+			require.Equal(t, pointer{&want.A, &want.B, want.N}, p, chType)
+		}
+	}
+
+	col := typedJSON(t, "JSON(a Nullable(Int128))")
+	require.NoError(t, col.AppendAny(map[string]any{}))
+	got := value{A: types.Int128{Lo: 7}}
+	require.NoError(t, col.Scan(0, &got))
+	require.Zero(t, got.A)
+}
+
+// A Scanner and a JSONValue are told of a path that a shared object does not have.
+func TestSharedObjectWithoutPath(t *testing.T) {
+	col := NewSharedVariant()
+	require.NoError(t, col.AppendAny(string(sharedJSONValue)))
+	got := struct {
+		T uint8         `json:"t"`
+		N sql.NullInt64 `json:"missing"`
+		V JSONValue     `json:"none"`
+		K int64         `json:"kept"`
+	}{N: sql.NullInt64{Int64: 1, Valid: true}, V: JSONValue{map[string]any{"a": 1}}, K: 3}
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, uint8(5), got.T)
+	require.Zero(t, got.N)
+	require.Empty(t, got.V.ValuesByPath())
+	require.Equal(t, int64(3), got.K)
+	require.ErrorContains(t, col.Scan(0, &struct {
+		N noNullScanner `json:"missing"`
+	}{}), "no NULL")
 }
