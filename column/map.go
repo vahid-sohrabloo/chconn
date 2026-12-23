@@ -89,20 +89,46 @@ func (c *Map[K, V]) RowAny(row int) any {
 	return c.Row(row)
 }
 
-// hashable is mapKey when K is any.
+// hashable is mapKey when K is any or a struct with an any.
 func hashable[K any](k K) K {
 	if v, ok := any(&k).(*any); ok {
 		*v = mapKey(*v)
+	} else if reflect.TypeFor[K]().Kind() == reflect.Struct {
+		return changeAnyFields(k, mapKey)
 	}
 	return k
 }
 
-// unhashed is fromMapKey when K is any.
+// unhashed is fromMapKey when K is any or a struct with an any.
 func unhashed[K any](col ColumnCore, k K) K {
 	if v, ok := any(&k).(*any); ok {
 		*v = fromMapKey(col, *v)
+	} else if reflect.TypeFor[K]().Kind() == reflect.Struct {
+		return changeAnyFields(k, fromKey)
 	}
 	return k
+}
+
+// changeAnyFields is a function of its own as k is on the heap here.
+func changeAnyFields[K any](k K, change func(any) any) K {
+	changeAny(reflect.ValueOf(&k).Elem(), change)
+	return k
+}
+
+func changeAny(val reflect.Value, change func(any) any) {
+	switch {
+	case !val.CanSet():
+	case val.Kind() == reflect.Struct:
+		for _, field := range val.Fields() {
+			changeAny(field, change)
+		}
+	case val.Kind() == reflect.Interface && val.NumMethod() == 0 && !val.IsNil():
+		if v := change(val.Interface()); v != nil {
+			val.Set(reflect.ValueOf(v))
+		} else {
+			val.SetZero()
+		}
+	}
 }
 
 // Append value for insert

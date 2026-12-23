@@ -445,3 +445,28 @@ func TestMapKeysOfBytes(t *testing.T) {
 	col.Append(map[any]int64{[16]byte(id): 1})
 	assert.Equal(t, map[any]int64{id: 1}, col.Row(0))
 }
+
+// The key of a Map can be a struct with an any that holds a list.
+func TestMapKeysOfStructWithAny(t *testing.T) {
+	type pair struct {
+		Col1 any
+		Col2 int64
+	}
+	newColumn := func() *column.Map[pair, int64] {
+		list := column.NewDynamic(column.New[int64](), column.NewString().Array())
+		return column.NewMap[pair, int64](column.NewTuple2[pair, any, int64](list, column.New[int64]()), column.New[int64]())
+	}
+	want := map[pair]int64{{Col1: [1]string{"a"}, Col2: 1}: 5, {Col1: int64(7), Col2: 2}: 6, {Col2: 3}: 8}
+	c := newColumn()
+	c.Append(map[pair]int64{{Col1: int64(7), Col2: 2}: 6, {Col2: 3}: 8})
+	c.Append(want)
+	assert.Equal(t, want, c.Row(1))
+	assert.Equal(t, want, c.Data()[1])
+	var got map[pair]int64
+	require.NoError(t, c.Scan(1, &got))
+	assert.Equal(t, want, got)
+
+	again := newColumn()
+	require.NoError(t, again.AppendAny(c.RowAny(1)))
+	assert.Equal(t, want, again.Row(0))
+}
