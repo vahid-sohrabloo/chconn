@@ -38,11 +38,25 @@ type rowRefuser interface {
 	keepAppendErr(err error)
 }
 
+// rowRefuserOf returns col if it is a TupleOf that can refuse a row, or the one in
+// a typed array.
 func rowRefuserOf(col ColumnCore) rowRefuser {
-	if c, ok := col.(rowRefuser); ok && c.refusesRows() && !isCustomColumn(col) {
-		return c
+	if isCustomColumn(col) {
+		return nil
+	}
+	switch c := col.(type) {
+	case rowRefuser:
+		if c.refusesRows() {
+			return c
+		}
+	case interface{ itemRefuser() rowRefuser }:
+		return c.itemRefuser()
 	}
 	return nil
+}
+
+func (c *ArrayBase) itemRefuser() rowRefuser {
+	return c.refuser
 }
 
 // appendItemsChecked appends a row of items, or nothing if one is refused.
