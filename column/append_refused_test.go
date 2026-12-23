@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // A value that a column inside refuses is an error of AppendAny, and the column
@@ -14,6 +15,7 @@ func TestAppendAnyRefusedInside(t *testing.T) {
 	good, bad := object{"a": int64(7)}, object{"a": "bad"}
 	json := func() *JSON { return typedJSON(t, "JSON(a Int64)") }
 	variant := func() *Variant { return NewVariant(New[int64](), NewString()) }
+	type pair = types.Tuple2[int64, any]
 
 	mapOf := func() *Map[string, any] { return NewMap(NewString(), NewDynamic()) }
 
@@ -30,6 +32,11 @@ func TestAppendAnyRefusedInside(t *testing.T) {
 		"Map(JSON)":              {NewMap(NewString(), json()), object{"a": good}, object{"a": good, "b": bad}},
 		"Map(Array(Variant))":    {NewMap(NewString(), variant().Array()), map[string][]any{"a": {"x"}}, map[string][]any{"a": {"x", refused{}}}},
 		"Variant(Array(JSON))":   {NewVariant(json().Array(), New[int64]()), []any{good}, []any{good, bad}},
+		"Tuple2":                 {NewTuple2[pair](New[int64](), NewDynamic()), pair{Col1: 1, Col2: "x"}, pair{Col1: 1, Col2: refused{}}},
+		"Tuple2 of a slice":      {NewTuple2[pair](New[int64](), NewDynamic()), []any{int64(1), "x"}, []any{int64(1), refused{}}},
+		"Array(Tuple2)":          {NewTuple2[pair](New[int64](), NewDynamic()).Array(), []pair{{Col1: 1}}, []pair{{Col1: 1}, {Col2: refused{}}}},
+		"Tuple1":                 {NewTuple1(NewDynamic().Array()), []any{"x"}, []any{"x", refused{}}},
+		"Tuple":                  {NewTuple(New[int64](), json()), []any{int64(1), good}, []any{int64(1), bad}},
 		"JSON of an Array(JSON)": {typedJSON(t, "JSON(j Array(JSON(a Int64)))"), object{"j": []any{good}}, object{"j": []any{good, bad}}},
 	} {
 		t.Run(name, func(t *testing.T) {

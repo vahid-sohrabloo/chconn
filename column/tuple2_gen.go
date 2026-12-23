@@ -126,9 +126,26 @@ func (c *Tuple2[T, T1, T2]) canAppend(value any) bool {
 	}
 }
 
+func (c *Tuple2[T, T1, T2]) tryAppend(v T) error {
+	t := tuple2Value[T1, T2](v)
+	start := c.NumRow()
+	if err := tryAppend(c.col1, t.Col1); err != nil {
+		c.Remove(start)
+		return fmt.Errorf("could not append col1: %w", err)
+	}
+	if err := tryAppend(c.col2, t.Col2); err != nil {
+		c.Remove(start)
+		return fmt.Errorf("could not append col2: %w", err)
+	}
+	return nil
+}
+
 func (c *Tuple2[T, T1, T2]) AppendAny(value any) error {
 	switch v := value.(type) {
 	case T:
+		if c.canRefuse() {
+			return c.tryAppend(v)
+		}
 		c.Append(v)
 
 		return nil
