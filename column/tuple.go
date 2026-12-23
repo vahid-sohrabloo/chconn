@@ -373,6 +373,9 @@ func scanElement[T any](col Column[T], row int, dest *T) error {
 		return scanElement(t1.col1, row, dest) // its values are those of its column
 	}
 	if t := reflect.TypeFor[T](); (t.Kind() == reflect.Struct || holdsInterface(t)) && !isCustomColumn(col) {
+		if t.Kind() != reflect.Struct {
+			*dest = *new(T) // Scan of a NULL does not change it
+		}
 		return col.Scan(row, dest)
 	}
 	*dest = col.Row(row)
@@ -382,13 +385,17 @@ func scanElement[T any](col Column[T], row int, dest *T) error {
 // isCustomColumn reports whether the type of col is not one of this package. Its
 // values can have another type than those of the column that it embeds.
 func isCustomColumn(col ColumnCore) bool {
+	return isCustomType(unwrapTuple1(col))
+}
+
+func isCustomType(col ColumnCore) bool {
 	t := reflect.TypeOf(col)
 	return t.Kind() != reflect.Pointer || t.Elem().PkgPath() != reflect.TypeFor[Tuple]().PkgPath()
 }
 
 // holdsCustomColumn reports whether there is one in an Array or Map.
 func holdsCustomColumn(col ColumnCore) bool {
-	switch c := col.(type) {
+	switch c := unwrapTuple1(col).(type) {
 	case interface{ Column() ColumnCore }: // an Array
 		return isCustomColumn(c.Column()) || holdsCustomColumn(c.Column())
 	case interface {

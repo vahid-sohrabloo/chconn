@@ -508,7 +508,7 @@ type rowSizer interface {
 // them. For their own Go types only fixedStringSize looks at the strings inside.
 func holdsSizes(col ColumnCore) bool {
 	for {
-		switch c := col.(type) {
+		switch c := unwrapTuple1(col).(type) {
 		case rowSizer, interface {
 			keyAndValue() (key, value ColumnCore)
 		}:
@@ -535,6 +535,7 @@ func (c *Variant) fixedStringFor(value any) (best ColumnCore, size int) {
 // fixedStringSize says if the column can append value with its strings in
 // FixedStrings, and returns the size of the longest of these.
 func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
+	col = unwrapTuple1(col)
 	if size, ok, known := sizeInside(col, value); known {
 		return size, ok
 	}
