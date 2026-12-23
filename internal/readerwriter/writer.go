@@ -5,11 +5,16 @@ import (
 	"encoding/binary"
 	"io"
 	"unsafe"
+
+	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/vahid-sohrabloo/chconn/v3/shared"
 )
 
 // Writer is a helper to write data into bytes.Buffer
 type Writer struct {
-	output  *bytes.Buffer
+	output *bytes.Buffer
+	// Server is the server written to; nil for a file.
+	Server  *shared.ServerInfo
 	scratch [binary.MaxVarintLen64]byte
 }
 
@@ -34,6 +39,12 @@ func NewWriter() *Writer {
 	return &Writer{
 		output: &bytes.Buffer{},
 	}
+}
+
+// OldDynamic reports whether the server written to, such as 24.8, knows only the
+// first version of the serialization of Dynamic and JSON.
+func (w *Writer) OldDynamic() bool {
+	return w.Server != nil && w.Server.Revision < helper.DbmsMinRevisionWithV2DynamicAndJSONSerialization
 }
 
 // Uvarint write a variable uint64 value into writer

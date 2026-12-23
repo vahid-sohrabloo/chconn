@@ -250,6 +250,7 @@ func (b *block) writeHeader(numRows int) error {
 
 func (b *block) writeColumnsBuffer(columns ...column.ColumnCore) error {
 	numRows := columns[0].NumRow()
+	b.headerWriter.Server = b.c.serverInfo
 	for i, column := range b.ColumnsHeader {
 		if numRows != columns[i].NumRow() {
 			return &NumberWriteError{

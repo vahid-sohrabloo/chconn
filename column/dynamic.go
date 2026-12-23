@@ -547,9 +547,15 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 		c.sent = append(c.sent, c.variant.columns...)
 	}
 
-	w.Uint64(2)
 	// -1 because of shared variant
-	w.Uvarint(uint64(len(c.variant.columns)) - 1)
+	total := uint64(len(c.variant.columns)) - 1
+	if w.OldDynamic() {
+		w.Uint64(1)
+		w.Uvarint(total) // max_types: as the server does, the number of types
+	} else {
+		w.Uint64(2)
+	}
+	w.Uvarint(total)
 
 	for i, col := range c.variant.columns {
 		if _, ok := col.(*SharedVariant); ok {

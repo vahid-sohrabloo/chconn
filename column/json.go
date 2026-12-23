@@ -1043,16 +1043,20 @@ func (c *JSON) WriteTo(w io.Writer) (int64, error) {
 
 func (c *JSON) HeaderWriter(w *readerwriter.Writer) {
 	if c.isObjectSerialization() {
-		w.Uint64(c.serializationVersion)
-		if c.serializationVersion == jsonObjectV1SerializationVersion {
-			w.Uvarint(c.maxDynamicPaths)
+		_ = c.chooseWrite() // WriteTo returns the error
+		c.sent = c.sent[:0]
+		version, maxPaths := c.serializationVersion, c.maxDynamicPaths
+		if w.OldDynamic() { // it refuses more paths than the maximum
+			version, maxPaths = jsonObjectV1SerializationVersion, uint64(len(c.write.dynamic))
 		}
-		if c.serializationVersion == jsonObjectV3SerializationVersion {
+		w.Uint64(version)
+		if version == jsonObjectV1SerializationVersion {
+			w.Uvarint(maxPaths)
+		}
+		if version == jsonObjectV3SerializationVersion {
 			w.Uint64(0)
 			w.Uint8(0)
 		}
-		_ = c.chooseWrite() // WriteTo returns the error
-		c.sent = c.sent[:0]
 		w.Uvarint(uint64(len(c.write.dynamic)))
 		for _, i := range c.write.dynamic {
 			w.String(c.dynamicPaths[i])
