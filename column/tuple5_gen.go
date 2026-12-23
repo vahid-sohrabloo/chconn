@@ -149,12 +149,58 @@ func (c *Tuple5[T, T1, T2, T3, T4, T5]) Append(v T) {
 	c.col5.Append(t.Col5)
 }
 
+// Scan scans the row into dest: a *T, or what [Tuple.Scan] takes.
+func (c *Tuple5[T, T1, T2, T3, T4, T5]) Scan(row int, dest any) error {
+	d, ok := dest.(*T)
+	if !ok || d == nil || c.hasNames() || row >= c.NumRow() {
+		return c.Tuple.Scan(row, dest)
+	}
+	var t tuple5Value[T1, T2, T3, T4, T5]
+	if err := scanElement(c.col1, row, &t.Col1); err != nil {
+		return fmt.Errorf("tuple: scan 0: %w", err)
+	}
+	if err := scanElement(c.col2, row, &t.Col2); err != nil {
+		return fmt.Errorf("tuple: scan 1: %w", err)
+	}
+	if err := scanElement(c.col3, row, &t.Col3); err != nil {
+		return fmt.Errorf("tuple: scan 2: %w", err)
+	}
+	if err := scanElement(c.col4, row, &t.Col4); err != nil {
+		return fmt.Errorf("tuple: scan 3: %w", err)
+	}
+	if err := scanElement(c.col5, row, &t.Col5); err != nil {
+		return fmt.Errorf("tuple: scan 4: %w", err)
+	}
+	*d = T(t)
+	return nil
+}
+
+// appendsExactly reports a T that the columns take: other columns, such as JSON,
+// take any struct.
+func (c *Tuple5[T, T1, T2, T3, T4, T5]) appendsExactly(value any) bool {
+	_, ok := value.(T)
+	return ok && c.canAppend(value)
+}
+
+// fixedStringSize is the function fixedStringSize for a T, and has isRow false
+// for another value.
+func (c *Tuple5[T, T1, T2, T3, T4, T5]) fixedStringSize(value any) (size int, ok, isRow bool) {
+	v, isRow := value.(T)
+	if !isRow {
+		return 0, false, false
+	}
+	t := tuple5Value[T1, T2, T3, T4, T5](v)
+	size, ok = elementSizes(c.columns, t.Col1, t.Col2, t.Col3, t.Col4, t.Col5)
+	return size, ok, true
+}
+
 func (c *Tuple5[T, T1, T2, T3, T4, T5]) canAppend(value any) bool {
 	switch v := value.(type) {
 	case T:
-		return true
+		_, ok, _ := c.fixedStringSize(value)
+		return ok
 	case []any:
-		if len(v) != 2 {
+		if len(v) != 5 {
 			return false
 		}
 

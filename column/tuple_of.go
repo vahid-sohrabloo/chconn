@@ -188,12 +188,6 @@ func NewNestedOf[T any](columns ...ColumnCore) *Array[T] {
 	return NewTupleOf[T](columns...).Array()
 }
 
-// isCustomColumn reports whether the type of col is not one of this package.
-func isCustomColumn(col ColumnCore) bool {
-	t := reflect.TypeOf(col)
-	return t.Kind() != reflect.Pointer || t.Elem().PkgPath() != reflect.TypeFor[Tuple]().PkgPath()
-}
-
 // setChecks finds out how the column can refuse a value of the field.
 func (f *tupleField) setChecks() {
 	if nested, ok := f.col.(interface{ refusesValues() bool }); ok && nested.refusesValues() {

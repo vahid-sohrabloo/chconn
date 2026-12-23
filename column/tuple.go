@@ -366,6 +366,45 @@ func (c *Tuple) chconnType() string {
 	return result[:len(result)-2] + ")"
 }
 
+// hasNames reports whether the elements have names, by which Scan finds the
+// fields of a struct.
+func (c *Tuple) hasNames() bool {
+	return slices.ContainsFunc(c.columns, func(col ColumnCore) bool { return len(col.Name()) != 0 })
+}
+
+// scanElement scans the element of a typed tuple into its field. One that can
+// hold an any goes by Scan, which converts the values and has their errors.
+func scanElement[T any](col Column[T], row int, dest *T) error {
+	if t := reflect.TypeFor[T](); (t.Kind() == reflect.Struct || holdsInterface(t)) && !isCustomColumn(col) {
+		return col.Scan(row, dest)
+	}
+	*dest = col.Row(row)
+	return nil
+}
+
+// isCustomColumn reports whether the type of col is not one of this package. Its
+// values can have another type than those of the column that it embeds.
+func isCustomColumn(col ColumnCore) bool {
+	t := reflect.TypeOf(col)
+	return t.Kind() != reflect.Pointer || t.Elem().PkgPath() != reflect.TypeFor[Tuple]().PkgPath()
+}
+
+// elementSizes is fixedStringSize of the elements of a typed tuple: a Dynamic or
+// FixedString can refuse the value of its field.
+func elementSizes(columns []ColumnCore, values ...any) (size int, ok bool) {
+	for i, col := range columns {
+		if isCustomColumn(col) {
+			continue
+		}
+		n, ok := fixedStringSize(col, values[i])
+		if !ok {
+			return 0, false
+		}
+		size = max(size, n)
+	}
+	return size, true
+}
+
 func (c *Tuple) canAppend(value any) bool {
 	sliceVal := reflect.ValueOf(value)
 	if sliceVal.Kind() != reflect.Slice {

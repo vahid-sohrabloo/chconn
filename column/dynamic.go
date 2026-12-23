@@ -267,7 +267,21 @@ func (c *Dynamic) Append(v any) {
 }
 
 func (c *Dynamic) canAppend(value any) bool {
-	return true
+	if !c.withDynamicColumn {
+		return c.variant.canAppend(value)
+	}
+	if value == nil {
+		return true
+	}
+	rtype := reflect.TypeOf(value)
+	if rtype.Kind() == reflect.Pointer {
+		rtype = rtype.Elem()
+	}
+	if _, ok := c.columnsAppend[rtype]; ok {
+		return true
+	}
+	_, err := type2Column(rtype, 0, false)
+	return err == nil
 }
 
 func (c *Dynamic) AppendAny(value any) error {
