@@ -9,6 +9,7 @@ import (
 // A Variant takes an empty list of pointers where it takes one with values, and
 // refuses it where it refuses that.
 func TestVariantEmptyPointerList(t *testing.T) {
+	type named *string
 	s, i := "a", int64(1)
 	for _, tc := range []struct {
 		name    string
@@ -20,6 +21,9 @@ func TestVariantEmptyPointerList(t *testing.T) {
 		{"FixedString", func() []ColumnCore {
 			return []ColumnCore{NewFixedString(2).Array(), New[int64]().Array()}
 		}, []*string{&s}, []any{[]*string{}, []*string(nil)}, false},
+		{"FixedString of a named pointer", func() []ColumnCore {
+			return []ColumnCore{NewFixedString(2).Array(), New[int64]().Array()}
+		}, []named{&s}, []any{[]named{}}, true},
 		{"levels of FixedString", func() []ColumnCore {
 			return []ColumnCore{NewFixedString(2).Array().Array(), New[int64]().Array()}
 		}, [][]*string{{&s}}, []any{[][]*string{}, [][]*string{{}}, [][]*string{nil}}, false},
