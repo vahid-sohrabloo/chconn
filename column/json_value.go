@@ -218,6 +218,17 @@ func (c *JSON) typedBelow(path string) bool {
 	return found
 }
 
+// typedWith returns the range of the typed paths that start with prefix.
+func (c *JSON) typedWith(prefix string) (start, end int) {
+	if prefix == "" {
+		return 0, len(c.typedPaths)
+	}
+	start, _ = slices.BinarySearch(c.typedPaths, prefix)
+	for end = start; end < len(c.typedPaths) && strings.HasPrefix(c.typedPaths[end], prefix); end++ {
+	}
+	return start, end
+}
+
 // objectAt returns what the typed path gets for an object, a map or a struct,
 // there: nil when path is not typed. With whole false the keys of the object are
 // paths of their own: when some of them are typed, as in ClickHouse 26.3 (26.2

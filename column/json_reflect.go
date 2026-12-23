@@ -218,12 +218,12 @@ func prefixed(prefix, name string) string {
 func (c *JSON) flattenTypedObjects(
 	rv reflect.Value, info *structFieldInfo, out map[string]any, prefix string,
 ) (whole [][]int, err error) {
-	for _, path := range c.typedPaths {
-		name, ok := strings.CutPrefix(path, prefix)
-		if !ok {
-			continue
-		}
-		idx, ok := info.objects[name]
+	if len(info.objects) == 0 {
+		return nil, nil
+	}
+	start, end := c.typedWith(prefix)
+	for _, path := range c.typedPaths[start:end] {
+		idx, ok := info.objects[path[len(prefix):]]
 		if !ok {
 			continue
 		}
@@ -523,12 +523,13 @@ func isPointerCycle(t reflect.Type) bool {
 // scanTypedObjects reads the structs that have an object at a typed path, j
 // before j.k, and returns their index chains.
 func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Value, prefix string) (objects [][]int, err error) {
-	for i, path := range c.typedPaths {
-		name, ok := strings.CutPrefix(path, prefix)
-		if !ok {
-			continue
-		}
-		idx, ok := info.objects[name]
+	if len(info.objects) == 0 {
+		return nil, nil
+	}
+	start, end := c.typedWith(prefix)
+	for i := start; i < end; i++ {
+		path := c.typedPaths[i]
+		idx, ok := info.objects[path[len(prefix):]]
 		if !ok {
 			continue
 		}

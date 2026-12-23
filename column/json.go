@@ -668,10 +668,10 @@ func (c *JSON) rowObjectBelow(row int, prefix string) (map[string]any, error) {
 	n := c.sharedPathCount(row)
 	pooled := jsonLeaves.Get().(*[]jsonLeaf)
 	leaves := (*pooled)[:0]
-	for i, path := range c.typedPaths {
-		if path, ok := strings.CutPrefix(path, prefix); ok {
-			leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.typedColumns[i].RowAny(row)})
-		}
+	start, end := c.typedWith(prefix)
+	for i := start; i < end; i++ {
+		path := c.typedPaths[i][len(prefix):]
+		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.typedColumns[i].RowAny(row)})
 	}
 	for i, path := range c.dynamicPaths {
 		path, ok := strings.CutPrefix(path, prefix)
