@@ -41,7 +41,7 @@ func TestEnumNamesInJSON(t *testing.T) {
 func TestEnumNamesOfType(t *testing.T) {
 	c := column.New[int8]()
 	for _, typ := range []string{
-		"Enum8('a')", "Enum8('a' = x)", "Enum8('a = 1)", "Enum8(a = 1)", "Enum8('a' = 1, )", `Enum8('a\`, "Enum8('a' = 99999)",
+		"Enum8('a')", "Enum8('a' -1)", "Enum8('a' = x)", "Enum8('a = 1)", "Enum8(a = 1)", "Enum8('a' = 1, )", `Enum8('a\`, "Enum8('a' = 99999)",
 	} {
 		require.Error(t, c.SetColumnHeader(column.ColumnHeader{ChType: []byte(typ)}), typ)
 	}

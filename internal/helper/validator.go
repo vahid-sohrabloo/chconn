@@ -24,7 +24,11 @@ func ExtractEnum(data []byte) (map[int16]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		number, next, more := bytes.Cut(bytes.TrimLeft(rest, " ="), []byte(","))
+		rest, ok := bytes.CutPrefix(bytes.TrimLeft(rest, " "), []byte("="))
+		if !ok {
+			return nil, fmt.Errorf("invalid enum: no = after %q", name)
+		}
+		number, next, more := bytes.Cut(rest, []byte(","))
 		id, err := strconv.ParseInt(string(bytes.TrimSpace(number)), 10, 16)
 		if err != nil {
 			return nil, fmt.Errorf("invalid enum id of %q: %s", name, number)
