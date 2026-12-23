@@ -152,3 +152,43 @@ func TestTupleAppendAnyRefused(t *testing.T) {
 		assert.Equal(t, want, tc.column.RowAny(1), name)
 	}
 }
+
+func columnOf(t *testing.T, chType string) ColumnCore {
+	t.Helper()
+	c, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+	require.NoError(t, err)
+	return c
+}
+
+func TestVariantFixedStringInside(t *testing.T) {
+	for _, tc := range []struct {
+		chType string
+		value  any
+		member string
+		want   any
+	}{
+		// A member that keeps the value as it is comes first.
+		{"Variant(Array(Variant(FixedString(3), UInt8)), Array(Variant(String, UInt8)))",
+			[]any{"ab"}, "Array(Variant(String, UInt8))", []any{"ab"}},
+		{"Variant(Tuple(Variant(FixedString(3), UInt8)), Tuple(Variant(String, UInt8)))",
+			[]any{"ab"}, "Tuple(Variant(String, UInt8))", []any{"ab"}},
+		{"Variant(Array(Variant(FixedString(3), UInt8)), UInt8)",
+			[]any{"ab", uint8(1)}, "Array(Variant(FixedString(3), UInt8))", []any{"ab\x00", uint8(1)}},
+		{"Variant(Array(FixedString(9)), Array(FixedString(3)), Array(FixedString(1)))",
+			[]string{"a", "ab"}, "Array(FixedString(3))", []string{"a\x00\x00", "ab\x00"}},
+		{"Variant(Array(Array(FixedString(2))), UInt8)",
+			[][]string{{"a"}, {"ab"}}, "Array(Array(FixedString(2)))", [][]string{{"a\x00"}, {"ab"}}},
+		{"Variant(Array(FixedString(9)), UInt8)", []string{}, "Array(FixedString(9))", []string(nil)},
+		{"Variant(Array(FixedString(3)), Array(String))", []string{"ab"}, "Array(String)", []string{"ab"}},
+	} {
+		v := columnOf(t, tc.chType).(*Variant)
+		require.NoError(t, v.AppendAny(tc.value), tc.chType)
+		require.NoError(t, v.ValidateInsert(), tc.chType)
+		i, _ := v.RowPos(0)
+		assert.Equal(t, tc.member, v.Columns()[i].FullType())
+		assert.Equal(t, tc.want, v.Row(0))
+	}
+	v := columnOf(t, "Variant(Array(FixedString(3)), UInt8)").(*Variant)
+	require.Error(t, v.AppendAny([]string{"ab", "abcd"}))
+	assert.Zero(t, v.NumRow())
+}

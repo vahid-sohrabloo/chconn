@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -249,10 +250,6 @@ func (c *Variant) canAppend(value any) bool {
 			return true
 		}
 	}
-	if n, ok := stringLen(value); ok {
-		col, _ := c.fixedStringFor(n)
-		return col != nil
-	}
 	return false
 }
 
@@ -354,12 +351,11 @@ func (c *Variant) AppendAny(value any) error {
 		}
 	}
 
+	if col, _ := c.fixedStringFor(value); col != nil {
+		return c.appendTo(col, value)
+	}
 	if n, ok := stringLen(value); ok {
-		if col, longest := c.fixedStringFor(n); col != nil {
-			return c.appendTo(col, value)
-		} else if longest > 0 {
-			return fmt.Errorf("cannot append a string of %d bytes to Variant column: its longest FixedString has %d", n, longest)
-		}
+		return fmt.Errorf("cannot append a string of %d bytes to Variant column: it has no String, and no FixedString of that size", n)
 	}
 
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
@@ -397,22 +393,56 @@ func stringLen(value any) (n int, ok bool) {
 	return 0, false
 }
 
-// fixedStringFor returns the shortest FixedString member that holds n bytes,
-// or nil, and the size of the longest.
-func (c *Variant) fixedStringFor(n int) (col ColumnCore, longest int) {
-	best := 0
-	for _, member := range c.columns {
-		f, ok := member.(interface{ fixedSize() int })
-		if !ok {
-			continue
-		}
-		size := f.fixedSize()
-		longest = max(longest, size)
-		if size >= n && size > 0 && (col == nil || size < best) {
-			col, best = member, size
+// fixedStringFor returns the member with the shortest FixedString that holds
+// the strings of value, or nil: no member takes such a value by canAppend.
+func (c *Variant) fixedStringFor(value any) (best ColumnCore, size int) {
+	for _, col := range c.columns {
+		if n, ok := fixedStringSize(col, value); ok && (best == nil || n < size) {
+			best, size = col, n
 		}
 	}
-	return col, longest
+	return best, size
+}
+
+// fixedStringSize says if the column can append value with its strings in
+// FixedStrings, and returns the size of the longest of these.
+func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
+	if col.canAppend(value) {
+		return 0, true
+	}
+	switch c := col.(type) {
+	case *Variant:
+		best, size := c.fixedStringFor(value)
+		return size, best != nil
+	case interface{ fixedSize() int }:
+		n, ok := stringLen(value)
+		return c.fixedSize(), ok && n <= c.fixedSize() && c.fixedSize() > 0
+	case interface{ Column() ColumnCore }: // an Array
+		return fixedStringSizes(value, -1, func(int) ColumnCore { return c.Column() })
+	case *Tuple:
+		return fixedStringSizes(value, len(c.columns), func(i int) ColumnCore { return c.columns[i] })
+	}
+	return 0, false
+}
+
+// fixedStringSizes is fixedStringSize of the items of a slice; it must have
+// length items, unless that is -1.
+func fixedStringSizes(value any, length int, column func(i int) ColumnCore) (size int, ok bool) {
+	items := reflect.ValueOf(value)
+	if items.Kind() != reflect.Slice || length >= 0 && items.Len() != length {
+		return 0, false
+	}
+	if items.Len() == 0 {
+		return fixedStringSize(column(0), reflect.Zero(items.Type().Elem()).Interface())
+	}
+	for i := range items.Len() {
+		n, ok := fixedStringSize(column(i), items.Index(i).Interface())
+		if !ok {
+			return 0, false
+		}
+		size = max(size, n)
+	}
+	return size, true
 }
 
 // AppendMulti append multiple value to the column
