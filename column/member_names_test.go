@@ -13,6 +13,7 @@ import (
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 func byType(t *testing.T, chType string, arrayLevel int, nullable, lc bool) ColumnCore {
@@ -304,5 +305,56 @@ func TestDynamicReadToFile(t *testing.T) {
 	for row, want := range []string{`{"a":11}`, `{"skip":22}`, `[[{"a":33}]]`} {
 		assert.Equal(t, want, string(d.ToJSON(row, false, nil)))
 		assert.Equal(t, want, string(again.ToJSON(row, false, nil)))
+	}
+}
+
+// The members of a Variant made by hand follow the order of the header, also when
+// one has no name yet, or another than the server's.
+func TestVariantFollowsHeader(t *testing.T) {
+	field := func(name string, value ColumnCore) ColumnCore {
+		value.SetName([]byte(name))
+		return NewTuple(value)
+	}
+	uint8s := func(name string) ColumnCore { return field(name, New[uint8]()) }
+	for _, tc := range []struct {
+		types   string // in the order of 25.8
+		columns []ColumnCore
+		want    []int // where each of columns goes
+	}{
+		{"Tuple(a UInt8), Tuple(select UInt8)", []ColumnCore{uint8s("a"), uint8s("select")}, []int{0, 1}},
+		{
+			"DateTime, Tuple(a UInt8), Tuple(select UInt8)",
+			[]ColumnCore{NewDate[types.DateTime](), uint8s("a"), uint8s("select")},
+			[]int{0, 1, 2},
+		},
+		{
+			"DateTime, Point, Tuple(a UInt8), Tuple(select UInt8)",
+			[]ColumnCore{NewPoint(), uint8s("select"), uint8s("a"), NewDate[types.DateTime]()},
+			[]int{1, 3, 2, 0},
+		},
+		// Two that no name fits.
+		{
+			"Tuple(a Enum8('x' = 1)), Tuple(select Enum8('x' = 1))",
+			[]ColumnCore{field("select", New[int8]()), field("a", New[int8]())},
+			[]int{1, 0},
+		},
+		// One name for two: they are as given.
+		{
+			"Enum8('x' = 1), Int8, Tuple(a UInt8), Tuple(select UInt8)",
+			[]ColumnCore{New[int8](), New[int8](), uint8s("select"), uint8s("a")},
+			[]int{0, 1, 3, 2},
+		},
+	} {
+		v := NewVariant(tc.columns...)
+		row := make(map[ColumnCore]int)
+		for i := range tc.columns { // a row for each member
+			row[v.columns[i]] = i
+			v.AppendDiscriminators(uint8(i))
+		}
+		require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: []byte("Variant(" + tc.types + ")")}), tc.types)
+		for i, want := range tc.want {
+			assert.Equal(t, want, slices.Index(v.columns, tc.columns[i]), "%s: column %d", tc.types, i)
+			assert.Equal(t, uint8(want), v.discriminators.Row(row[tc.columns[i]]), "%s: column %d", tc.types, i)
+		}
 	}
 }

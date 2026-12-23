@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -666,17 +667,32 @@ func (c *Variant) followHeader(header []helper.ColumnData) {
 		}
 		return string(helper.ServerType(chType))
 	}
-	at := make(map[string]int, len(c.columns))
+	byName := make(map[string][]int, len(c.columns))
 	for i := range c.columns {
-		at[oneName([]byte(c.memberName(i)))] = i
+		name := oneName([]byte(c.memberName(i)))
+		byName[name] = append(byName[name], i)
 	}
+	// What a column makes of its type can be another name: that of an Enum, or
+	// none before it has a header. Those left go by name too, and SetColumnHeader
+	// checks their types.
 	order := make([]int, len(header))
+	var left []int
+	names := make([]string, len(header))
 	for i, t := range header {
-		from, ok := at[oneName(t.ChType)]
-		if !ok || len(at) != len(header) {
-			return
+		names[i] = oneName(t.ChType)
+		if at := byName[names[i]]; len(at) == 1 {
+			order[i] = at[0]
+			delete(byName, names[i])
+		} else {
+			left = append(left, i)
 		}
-		order[i] = from
+	}
+	slices.SortStableFunc(left, func(a, b int) int { return strings.Compare(names[a], names[b]) })
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		for _, from := range byName[name] {
+			order[left[0]] = from
+			left = left[1:]
+		}
 	}
 	if !slices.IsSorted(order) {
 		oldColumns := slices.Clone(c.columns)
