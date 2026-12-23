@@ -164,15 +164,11 @@ func (c *Array3[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 		lastOffset = c.offsetColumn.Row(row - 1)
 	}
 	offset := c.offsetColumn.Row(row)
-	first := true
 	for i := lastOffset; i < offset; i++ {
-		b = c.dataColumn.ToJSON(int(i), ignoreDoubleQuotes, b)
-
-		if !first {
+		if i != lastOffset {
 			b = append(b, ',')
-		} else {
-			first = false
 		}
+		b = c.dataColumn.ToJSON(int(i), ignoreDoubleQuotes, b)
 	}
 	return append(b, ']')
 }
