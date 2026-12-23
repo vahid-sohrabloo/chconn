@@ -13,6 +13,8 @@ type tuple4Value[T1, T2, T3, T4 any] struct {
 }
 
 // Tuple4 is a column of Tuple(T1, T2, T3, T4) ClickHouse data type
+//
+// Deprecated: use [NewTupleOf], which takes a struct with your own field names.
 type Tuple4[T ~struct {
 	Col1 T1
 	Col2 T2
@@ -27,6 +29,8 @@ type Tuple4[T ~struct {
 }
 
 // NewTuple4 create a new tuple of Tuple(T1, T2, T3, T4) ClickHouse data type
+//
+// Deprecated: use [NewTupleOf], which takes a struct with your own field names.
 func NewTuple4[T ~struct {
 	Col1 T1
 	Col2 T2
@@ -57,6 +61,8 @@ func NewTuple4[T ~struct {
 // NewNested4 create a new nested of Nested(T1, T2, T3, T4) ClickHouse data type
 //
 // this is actually an alias for NewTuple4(T1, T2, T3, T4).Array()
+//
+// Deprecated: use [NewNestedOf], which takes a struct with your own field names.
 func NewNested4[T ~struct {
 	Col1 T1
 	Col2 T2
