@@ -691,6 +691,14 @@ func (c *TupleOf[T]) Array() *Array[T] {
 	return NewArray[T](c)
 }
 
+// Elem returns the column in arrayLevel arrays.
+func (c *TupleOf[T]) Elem(arrayLevel int) ColumnCore {
+	if arrayLevel > 0 {
+		return NewArrayBase(c).elem(arrayLevel - 1)
+	}
+	return c
+}
+
 // noescape hides p from escape analysis, so the value it points to can stay on
 // the stack. fieldAccess does not keep it.
 //
