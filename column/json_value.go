@@ -57,16 +57,17 @@ func splitJSONPath(path string) []string {
 }
 
 // jsonKeys splits paths of the shared data of one row, whose number nothing
-// else bounds. Only the keys of a path past the 32nd count: once those are used
+// else bounds: all of them have as many keys as the dynamic paths of a block may
+// have. Only the keys of a path past the 32nd count: once those are used
 // up, a path of more than 32 keys is one key.
 type jsonKeys struct {
 	left int
 }
 
-// newJSONKeys returns the 100,000 keys of a row, or a part of them for each of
+// newJSONKeys returns the keys of a row, or a part of them for each of
 // n values: a value is split the same however the row is read.
 func newJSONKeys(n int) *jsonKeys {
-	return &jsonKeys{left: 100_000 / max(n, 1)}
+	return &jsonKeys{left: maxJSONDynamicPaths * maxJSONPathDepth / max(n, 1)}
 }
 
 func (k *jsonKeys) split(path string) []string {

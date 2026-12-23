@@ -2,7 +2,9 @@ package column
 
 import (
 	"bytes"
+	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -109,6 +111,19 @@ func TestJSONSharedLongList(t *testing.T) {
 	out := jsonOfType(t, "JSON(max_dynamic_paths=0)")
 	roundTripDynamicJSON(t, j, out)
 	assert.Equal(t, string(j.ToJSON(0, false, nil)), string(out.ToJSON(0, false, nil)))
+}
+
+func TestJSONManyDeepSharedPaths(t *testing.T) {
+	row := make(map[string]any)
+	for i := range 1100 {
+		row[fmt.Sprintf("k%d.%sleaf", i, strings.Repeat("x.", 129))] = int64(i)
+	}
+	j := jsonOfType(t, "JSON(max_dynamic_paths=0)", row)
+	out := jsonOfType(t, "JSON(max_dynamic_paths=0)")
+	roundTripDynamicJSON(t, j, out)
+	for key := range out.Row(0).(map[string]any) {
+		require.NotContains(t, key, ".")
+	}
 }
 
 func TestJSONWriteAfterRowsChanged(t *testing.T) {
