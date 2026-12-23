@@ -353,7 +353,7 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 	if err != nil {
 		return fmt.Errorf("error reading dictionary size: %w", err)
 	}
-	err = readPrefixedStrings(c.r, func() error { return c.dictColumn.ReadRaw(int(dictionarySize)) })
+	err = readPrefixedStrings(c.r, func() error { return c.dictColumn.ReadRaw(readerwriter.Len(dictionarySize)) })
 	if err != nil {
 		return fmt.Errorf("error reading dictionary: %w", err)
 	}

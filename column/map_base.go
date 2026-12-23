@@ -371,7 +371,7 @@ func (c *MapBase) TotalRows() int {
 	if len(c.offsetColumn.values) == 0 {
 		return 0
 	}
-	return int(c.offsetColumn.values[len(c.offsetColumn.values)-1])
+	return readerwriter.Len(c.offsetColumn.values[len(c.offsetColumn.values)-1])
 }
 
 // SetWriteBufferSize set write buffer (number of rows)

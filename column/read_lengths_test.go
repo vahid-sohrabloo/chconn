@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -58,12 +59,20 @@ func (zeros) Read(b []byte) (int, error) { clear(b); return len(b), nil }
 
 // A number of rows no data has is an error, without a read or a panic.
 func TestReadImpossibleRows(t *testing.T) {
+	counts := []int{-1}
+	if strconv.IntSize == 64 {
+		// With 32 bits, a type of one byte can have as many rows as an int holds.
+		counts = append(counts, math.MaxInt/8+1, math.MaxInt)
+	}
 	for _, typ := range lengthTypes {
-		for _, n := range []int{-1, 1<<40 + 1, math.MaxInt} {
+		for _, n := range counts {
 			assert.ErrorIs(t, columnReading(t, typ, silent{t}).ReadRaw(n), io.ErrUnexpectedEOF, "%s of %d", typ, n)
 		}
 	}
 }
+
+// manyRows is possible for every type but far more than there is data for.
+const manyRows = min(math.MaxInt/64, 1<<35)
 
 // One that is possible allocates little more than the data that came.
 func TestReadShortRows(t *testing.T) {
@@ -74,7 +83,7 @@ func TestReadShortRows(t *testing.T) {
 		}
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		err := columnReading(t, typ, bytes.NewReader(make([]byte, 100))).ReadRaw(1 << 35)
+		err := columnReading(t, typ, bytes.NewReader(make([]byte, 100))).ReadRaw(manyRows)
 		runtime.ReadMemStats(&after)
 		require.Error(t, err, typ)
 		assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<23), typ)

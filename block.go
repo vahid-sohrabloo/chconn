@@ -195,7 +195,7 @@ func (b *block) readColumnsData(needValidateData bool, columns ...column.ColumnC
 		if b.NumRows == 0 {
 			continue
 		}
-		err = col.ReadRaw(int(b.NumRows))
+		err = col.ReadRaw(readerwriter.Len(b.NumRows))
 		if err != nil {
 			return fmt.Errorf("read data %q: %w", col.Name(), err)
 		}

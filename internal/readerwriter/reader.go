@@ -57,6 +57,15 @@ const maxLen = min(math.MaxInt, 1<<40)
 // maxStringChunk bounds how far a string grows ahead of the bytes read.
 const maxStringChunk = 1 << 20
 
+// Len converts a length or count that was read. One past maxLen becomes -1,
+// which CheckLen refuses: on a 32-bit platform int(n) could look valid.
+func Len(n uint64) int {
+	if n > maxLen {
+		return -1
+	}
+	return int(n)
+}
+
 // CheckLen returns an error wrapping io.ErrUnexpectedEOF when n items of size
 // bytes do not fit in the bytes left in the input, so a corrupt count fails
 // before it is allocated. A negative n, such as a count above math.MaxInt
@@ -170,10 +179,11 @@ func (r *Reader) ByteString() ([]byte, error) {
 	if strLen == 0 {
 		return []byte{}, nil
 	}
-	if err := r.CheckLen(int(strLen), 1); err != nil {
+	n := Len(strLen)
+	if err := r.CheckLen(n, 1); err != nil {
 		return nil, err
 	}
-	return r.readString(nil, int(strLen))
+	return r.readString(nil, n)
 }
 
 // readString reads n bytes into buf, or a new slice when they do not fit. One
@@ -211,10 +221,11 @@ func (r *Reader) ReadBytes(input []byte) ([]byte, error) {
 	if strLen == 0 {
 		return input, nil
 	}
-	if err := r.CheckLen(int(strLen), 1); err != nil {
+	n := Len(strLen)
+	if err := r.CheckLen(n, 1); err != nil {
 		return input, fmt.Errorf("read string: %w", err)
 	}
-	input, err = r.readString(input, int(strLen))
+	input, err = r.readString(input, n)
 	if err != nil {
 		return nil, fmt.Errorf("read string: %w", err)
 	}
