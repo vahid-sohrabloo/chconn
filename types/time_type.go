@@ -46,6 +46,11 @@ func (t ChTime) String() string {
 	return fmt.Sprintf("%s%d:%02d:%02d", sign, h, m, sec)
 }
 
+// GetCHType returns the ClickHouse type name.
+func (t ChTime) GetCHType() string {
+	return "Time"
+}
+
 // NewChTime creates a ChTime from hours, minutes, seconds.
 func NewChTime(hours, minutes, seconds int) ChTime {
 	total := hours*3600 + minutes*60 + seconds

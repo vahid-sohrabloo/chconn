@@ -105,6 +105,19 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 				rowMethod:    "RowP",
 			}, nil
 		}
+		// The same with more levels: ArrayNullable → Array2Nullable → Array3Nullable
+		if column, elemType, ok := strings.Cut(inner.fieldType, "Nullable["); ok && strings.HasPrefix(column, "*column.Array") {
+			outer, ok := map[string]string{"*column.Array": "*column.Array2", "*column.Array2": "*column.Array3"}[column]
+			if !ok {
+				return colInfo{}, fmt.Errorf("unsupported: %q has more than three levels of arrays", chType)
+			}
+			return colInfo{
+				fieldType:    outer + "Nullable[" + elemType,
+				constructor:  inner.constructor + ".Array()",
+				appendMethod: "AppendP",
+				rowMethod:    "RowP",
+			}, nil
+		}
 		// Array(Array(T)): inner is Array → Array2
 		if strings.HasPrefix(inner.fieldType, "*column.Array[") {
 			elemType := inner.fieldType[len("*column.Array[") : len(inner.fieldType)-1]
@@ -124,6 +137,9 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 				appendMethod: "Append",
 				rowMethod:    "Row",
 			}, nil
+		}
+		if strings.HasPrefix(inner.fieldType, "*column.Array3[") {
+			return colInfo{}, fmt.Errorf("unsupported: %q has more than three levels of arrays", chType)
 		}
 		return colInfo{
 			fieldType:    fmt.Sprintf("*column.Array[%s]", innerGoType),
@@ -160,7 +176,7 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 		}, nil
 	}
 
-	// Handle geo types: Point, Ring, Polygon, MultiPolygon.
+	// Handle geo types.
 	if goType == "types.Point" && chType == "Point" {
 		return colInfo{
 			fieldType:    "*column.Tuple2[types.Point, float64, float64]",
@@ -169,7 +185,7 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 			rowMethod:    "Row",
 		}, nil
 	}
-	if goType == "[]types.Point" && chType == "Ring" {
+	if goType == "[]types.Point" && (chType == "Ring" || chType == "LineString") {
 		return colInfo{
 			fieldType:    "*column.Array[types.Point]",
 			constructor:  "column.NewPoint().Array()",
@@ -177,7 +193,7 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 			rowMethod:    "Row",
 		}, nil
 	}
-	if goType == "[][]types.Point" && chType == "Polygon" {
+	if goType == "[][]types.Point" && (chType == "Polygon" || chType == "MultiLineString") {
 		return colInfo{
 			fieldType:    "*column.Array2[types.Point]",
 			constructor:  "column.NewPoint().Array().Array()",

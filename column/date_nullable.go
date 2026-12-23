@@ -200,7 +200,7 @@ func (c *DateNullable[T]) canAppend(value any) bool {
 func (c *DateNullable[T]) AppendAny(value any) error {
 	switch v := value.(type) {
 	case T:
-		c.Append(v.ToTime(c.dataColumn.loc, c.dataColumn.precision))
+		c.Append(v.ToTime(c.dataColumn.Location(), c.dataColumn.precision))
 
 		return nil
 	case *T:
@@ -209,7 +209,7 @@ func (c *DateNullable[T]) AppendAny(value any) error {
 
 			return nil
 		}
-		t := (*v).ToTime(c.dataColumn.loc, c.dataColumn.precision)
+		t := (*v).ToTime(c.dataColumn.Location(), c.dataColumn.precision)
 		c.AppendP(&t)
 	case nil:
 		c.AppendNil()

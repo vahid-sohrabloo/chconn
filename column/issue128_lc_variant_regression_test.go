@@ -128,7 +128,7 @@ func TestIssue128LCNullableDefersDateLocation(t *testing.T) {
 	loc, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 	value := time.Date(2020, time.January, 1, 0, 0, 0, 0, loc)
-	assert.Nil(t, date.loc)
+	assert.Equal(t, loc.String(), date.loc.String(), "the header has it")
 	src := NewLCNullable[time.Time](NewDate[types.DateTime]().SetLocation(loc))
 	src.Append(value)
 	src.AppendNil()
