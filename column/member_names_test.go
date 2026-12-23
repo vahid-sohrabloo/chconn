@@ -1,6 +1,7 @@
 package column
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"slices"
@@ -121,24 +122,28 @@ func TestMemberNamesOfVariantType(t *testing.T) {
 	}
 }
 
+// readDynamic returns a Dynamic read with members of these types, and no rows.
+func readDynamic(t *testing.T, names ...string) *Dynamic {
+	t.Helper()
+	w := readerwriter.NewWriter()
+	w.Uint64(2)
+	w.Uvarint(uint64(len(names)))
+	for _, name := range names {
+		w.String(name)
+	}
+	w.Write(make([]byte, 64)) // the header of the Variant, and of a JSON in it
+	d := NewDynamic()
+	require.NoError(t, d.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
+	require.NoError(t, d.ReadHeader(readerwriter.NewReader(w.Output()), &shared.ServerInfo{Timezone: "UTC"}))
+	require.NoError(t, d.ReadRaw(0))
+	return d
+}
+
 // A Dynamic that was read is written with the names it was read with, and a
 // value appended goes to the column of its own type first.
 func TestDynamicKeepsReadNames(t *testing.T) {
 	const aggregate = "SimpleAggregateFunction(anyLast, String)"
-	read := func(names ...string) *Dynamic {
-		w := readerwriter.NewWriter()
-		w.Uint64(2)
-		w.Uvarint(uint64(len(names)))
-		for _, name := range names {
-			w.String(name)
-		}
-		w.Uint64(0)
-		d := NewDynamic()
-		require.NoError(t, d.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
-		require.NoError(t, d.ReadHeader(readerwriter.NewReader(w.Output()), &shared.ServerInfo{Timezone: "UTC"}))
-		require.NoError(t, d.ReadRaw(0))
-		return d
-	}
+	read := func(names ...string) *Dynamic { return readDynamic(t, names...) }
 	names := []string{"Array(Point)", "Nested(a UInt8, b String)", "Point", "Ring", aggregate, "String"}
 	d := read(names...)
 	assert.Equal(t, names, dynamicNames(t, d))
@@ -207,4 +212,47 @@ func TestVariantNamesAreCopied(t *testing.T) {
 	require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: header}))
 	clear(header)
 	assert.Equal(t, "Variant(Tuple(Float64, Float64), String)", v.FullType())
+}
+
+// What was read goes back to a server of the same order as it is. For another,
+// members go as shared values, and a Variant in one is refused.
+func TestDynamicReadForServer(t *testing.T) {
+	servers := map[string]*shared.ServerInfo{
+		"24.8": {MajorVersion: 24, MinorVersion: 8}, "25.8": {MajorVersion: 25, MinorVersion: 8},
+		"26.3": {MajorVersion: 26, MinorVersion: 3}, "26.8": {MajorVersion: 26, MinorVersion: 8}, "file": nil,
+	}
+	const asIs, asShared, refused = "as is", "as shared", "refused"
+	for _, tc := range []struct {
+		names []string
+		want  map[string]string // others are as is
+	}{
+		{[]string{"Tuple(a UInt8)", "Tuple(from UInt8)"}, map[string]string{"26.8": asShared, "file": asShared}},
+		{[]string{"Tuple(`from` UInt8)", "Tuple(a UInt8)"}, map[string]string{
+			"24.8": asShared, "25.8": asShared, "26.3": asShared, "file": asShared,
+		}},
+		{[]string{"JSON(a UInt8)", "JSON(skip UInt8)"}, map[string]string{
+			"25.8": asShared, "26.3": asShared, "26.8": asShared, "file": asShared,
+		}},
+		{[]string{"Int8", "Tuple(from UInt8)"}, nil},
+		{[]string{"Array(Variant(Tuple(a UInt8), Tuple(from UInt8)))"}, map[string]string{"26.8": refused}},
+		{[]string{"Array(Variant(Tuple(`select` UInt8), Tuple(a UInt8)))"}, map[string]string{"24.8": refused, "25.8": refused}},
+	} {
+		for name, server := range servers {
+			d := readDynamic(t, tc.names...)
+			require.NoError(t, d.ValidateInsert())
+			w := readerwriter.NewWriter()
+			w.Server = server
+			d.HeaderWriter(w)
+			_, err := d.WriteTo(io.Discard)
+			got := asIs
+			if err != nil {
+				got = refused
+				require.ErrorContains(t, err, "server "+name+" orders")
+			} else if len(d.asShared) > 0 {
+				got = asShared
+			}
+			want := cmp.Or(tc.want[name], asIs)
+			assert.Equal(t, want, got, "%v for %s", tc.names, name)
+		}
+	}
 }

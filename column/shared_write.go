@@ -489,6 +489,8 @@ func (c *Dynamic) appendShared(b []byte, row int, types map[ColumnCore][]byte) (
 		return b, nil
 	}
 	if s, ok := col.(*SharedVariant); ok {
+		// Passed on unchecked: a Variant inside has the order of the server it is
+		// from, and another version may read its value as of another type.
 		return append(b, s.rowBytes(colRow)...), nil
 	}
 	t, ok := types[col]

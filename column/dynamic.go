@@ -1,6 +1,7 @@
 package column
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -39,6 +40,7 @@ type Dynamic struct {
 	// asShared has the members whose values WriteTo sends as shared ones; it is
 	// empty when there are none.
 	asShared         []bool
+	writeErr         error // found by HeaderWriter
 	bitmapDeleteKeep bitmap.Bitmap
 	// sent are the members of the last header written for the block read.
 	sent []ColumnCore
@@ -514,13 +516,6 @@ func (c *Dynamic) checkOrder() error {
 			return errVariantOrder(name)
 		}
 	}
-	for i, shared := range c.membersAsShared() {
-		if shared {
-			if _, err := binaryTypeOf(c.variant.columns[i]); err != nil {
-				return fmt.Errorf("dynamic: %w", err)
-			}
-		}
-	}
 	return nil
 }
 
@@ -535,39 +530,49 @@ func errVariantOrder(chType []byte) error {
 	return fmt.Errorf("%s has a Variant whose types the server versions order differently", chType)
 }
 
-// membersAsShared returns which members to send as shared values, which have no
-// order: those with a name that some server versions quote, if that makes the
-// order of the members depend on the version. It returns nil if there are none.
-func (c *Dynamic) membersAsShared() []bool {
-	var varying []bool
+// checkServerOrder sets which members to send as shared values, which have no
+// order: those with a name that some server versions quote, if that gives the
+// members another order. The version is that of server, or any if it is nil. A
+// Variant in a member that was read is an error if server orders it differently.
+func (c *Dynamic) checkServerOrder(server *shared.ServerInfo) error {
+	c.asShared = nil
+	from, to := helper.NameVersions(server)
 	members := c.variant.columns
 	names := make([][][]byte, len(members))
+	varying := make([]bool, len(members))
 	for i := range members {
 		name := []byte(c.variant.memberName(i))
-		if names[i] = helper.TypeNames(name); names[i] != nil {
-			if c.isRead(i) && helper.VariantOrderVaries(name) {
-				return nil // right only for the server it is from, as it is
-			}
-			if varying == nil {
-				varying = make([]bool, len(members))
-			}
-			varying[i] = true
+		names[i] = helper.TypeNames(name)
+		if names[i] == nil {
+			names[i] = [][]byte{name}
+			continue
 		}
+		varying[i] = true
+		if !c.isRead(i) || helper.VariantOrderIs(name, from, to) {
+			continue
+		}
+		if server == nil {
+			return nil // right only for the version it is from, as it is
+		}
+		//nolint:err113
+		return fmt.Errorf("dynamic: server %d.%d orders the types of the Variant in %s differently from the one it was read from",
+			server.MajorVersion, server.MinorVersion, name)
 	}
-	if varying == nil {
+	if !slices.Contains(varying, true) {
 		return nil
 	}
-	nameIn := func(i, version int) string {
-		if names[i] != nil {
-			return string(names[i][version])
-		}
-		return c.variant.memberName(i)
-	}
-	i := slices.Index(varying, true)
-	for version := range names[i] {
+	nameIn := func(i, version int) []byte { return names[i][min(version, len(names[i])-1)] }
+	for version := from; version <= to; version++ {
 		for i := range members[1:] {
-			if nameIn(i, version) > nameIn(i+1, version) {
-				return varying
+			if bytes.Compare(nameIn(i, version), nameIn(i+1, version)) > 0 {
+				c.asShared = varying
+			}
+		}
+	}
+	for i, shared := range c.asShared {
+		if shared {
+			if _, err := binaryTypeOf(members[i]); err != nil {
+				return fmt.Errorf("dynamic: %w", err)
 			}
 		}
 	}
@@ -592,6 +597,9 @@ func (c *Dynamic) WriteTo(w io.Writer) (int64, error) {
 	if appended && !c.headerHasRows() || c.readMode && len(c.sent) > 0 && !slices.Equal(c.sent, c.variant.columns) {
 		//nolint:err113
 		return 0, errors.New("dynamic: the rows changed after the header was written")
+	}
+	if c.writeErr != nil {
+		return 0, c.writeErr
 	}
 	if len(c.asShared) > 0 {
 		return c.writeAsShared(w)
@@ -683,9 +691,9 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 		c.sent = append(c.sent, c.variant.columns...)
 	}
 
-	c.asShared = nil
-	if !c.withDynamicColumn || c.readMode {
-		c.asShared = c.membersAsShared()
+	c.asShared, c.writeErr = nil, nil
+	if !c.withDynamicColumn || c.readMode { // the types of appended values are all plain
+		c.writeErr = c.checkServerOrder(w.Server)
 	}
 	skipped := func(i int) bool { return len(c.asShared) > 0 && c.asShared[i] }
 
