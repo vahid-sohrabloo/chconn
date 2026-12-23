@@ -185,8 +185,8 @@ func (c *LowCardinality[T]) dropRefused() {
 	fixed.tooLong = slices.DeleteFunc(fixed.tooLong, func(v tooLongValue) bool { return !used[v.row] })
 }
 
-// dropUnused drops the dictionary values that only removed rows had. It runs once
-// before a write, not for each removal: it goes through all the rows.
+// dropUnused drops the dictionary values that only removed or overwritten rows had.
+// It runs once before a write, not for each removal: it goes through all the rows.
 func (c *LowCardinality[T]) dropUnused() {
 	if !c.rowsRemoved {
 		return
@@ -250,6 +250,7 @@ func (c *LowCardinality[T]) SetAt(row int, v T) {
 
 	key := c.dictKey(v)
 	c.keys[row] = key
+	c.rowsRemoved = true
 }
 
 func (c *LowCardinality[T]) canAppend(value any) bool {

@@ -137,3 +137,17 @@ func TestLowCardinalityRemoveIndexType(t *testing.T) {
 	assert.Equal(t, uint64(200), lcDictSize(data))
 	assert.Equal(t, strings.Repeat("a", 199), c.Row(199))
 }
+
+// A dictionary value that SetAt overwrote is not sent.
+func TestLowCardinalitySetAtDictionary(t *testing.T) {
+	c := NewString().LowCardinality()
+	c.AppendMulti("old", "b", "b")
+	c.SetAt(0, "new")
+	c.SetAt(1, "new")
+	_, data := columnData(t, c)
+	assert.NotContains(t, string(data), "old")
+	assert.Equal(t, uint64(2), lcDictSize(data))
+	assert.Equal(t, []string{"new", "new", "b"}, []string{c.Row(0), c.Row(1), c.Row(2)})
+	c.Append("old")
+	assert.Equal(t, "old", c.Row(3))
+}
