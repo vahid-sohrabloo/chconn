@@ -2,6 +2,7 @@ package column
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -47,6 +48,45 @@ func TestVariantEmptyPointerList(t *testing.T) {
 			}
 			require.NoError(t, err, "%s %#v", tc.name, value)
 			require.Equal(t, 1, want.NumRow(), "%s %#v", tc.name, value)
+		}
+	}
+}
+
+// The canAppend of a column does not know a named pointer type, so an empty list or
+// map of one is refused like one with values. A LowCardinality takes both.
+func TestVariantEmptyNamedPointerList(t *testing.T) {
+	type (
+		str *string
+		num *int64
+		tim *time.Time
+	)
+	s, i, now := "ab", int64(1), time.Unix(5, 0)
+	for _, tc := range []struct {
+		chType      string
+		empty, full any
+		taken       bool
+	}{
+		{"Variant(Array(String), Array(FixedString(2)))", []str{}, []str{&s}, false},
+		{"Variant(Array(Nullable(String)), Array(Nullable(Int64)))", []str{}, []str{&s}, false},
+		{"Variant(Array(Nullable(String)), Array(Nullable(Int64)))", []num{}, []num{&i}, false},
+		{"Variant(Array(Nullable(DateTime)), Int64)", []tim{}, []tim{&now}, false},
+		{"Variant(Array(Array(Nullable(Int64))), Int64)", [][]num{}, [][]num{{&i}}, false},
+		{"Variant(Array(Array(Nullable(Int64))), Int64)", [][]num{{}}, [][]num{{&i}}, false},
+		{"Variant(Map(String, Nullable(Int64)), Int64)", map[string]num{}, map[string]num{"a": &i}, false},
+		{"Variant(Array(LowCardinality(Nullable(String))), Int64)", []str{}, []str{&s}, true},
+		{"Variant(Array(Nullable(Int64)), Int64)", []*int64{}, []*int64{&i}, true},
+		{"Variant(Map(String, Nullable(Int64)), Int64)", map[string]*int64{}, map[string]*int64{"a": &i}, true},
+	} {
+		for _, value := range []any{tc.empty, tc.full} {
+			col, err := ColumnByType([]byte(tc.chType), 0, false, false, "UTC")
+			require.NoError(t, err)
+			if err := col.AppendAny(value); tc.taken {
+				require.NoError(t, err, "%s %T", tc.chType, value)
+				require.Equal(t, 1, col.NumRow())
+			} else {
+				require.Error(t, err, "%s %T", tc.chType, value)
+				require.Zero(t, col.NumRow())
+			}
 		}
 	}
 }

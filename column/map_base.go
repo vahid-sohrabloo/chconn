@@ -119,8 +119,9 @@ func canAppendZero(c ColumnCore, t reflect.Type) bool {
 		return true
 	}
 	if t.Kind() == reflect.Pointer {
-		// A nil pointer reads as NULL, which non-nullable columns reject; probe with a value.
-		return c.canAppend(reflect.New(t.Elem()).Interface())
+		// A nil pointer reads as NULL, which non-nullable columns reject; probe with a value,
+		// of type t: columns refuse a named pointer type.
+		return c.canAppend(reflect.New(t.Elem()).Convert(t).Interface())
 	}
 	return c.canAppend(reflect.Zero(t).Interface())
 }
