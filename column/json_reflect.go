@@ -92,7 +92,11 @@ func (c *JSON) structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 		if !ok {
 			continue
 		}
-		own, isWhole := c.objectAt(path, rv.FieldByIndex(idx).Interface())
+		object := rv.FieldByIndex(idx)
+		if object.CanAddr() {
+			object = object.Addr() // Value can be a method of a field's pointer
+		}
+		own, isWhole := c.objectAt(path, object.Interface())
 		if own != nil {
 			jv.SetValueAtPath(path, own)
 		}

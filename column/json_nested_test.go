@@ -3,6 +3,7 @@ package column
 import (
 	"bytes"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/binary"
 	"testing"
 
@@ -221,5 +222,34 @@ func TestJSONTypedBelow(t *testing.T) {
 		"j": true, "j.b": true, "l": true, "j.a": false, "j-x": false, "k": false, "jj": false, "": false, "a": false, "z": false, "j.b.c": false,
 	} {
 		require.Equal(t, want, col.typedBelow(path), path)
+	}
+}
+
+// wrapped has its Value and Scan on the pointer.
+type wrapped struct{ s string }
+
+func (w *wrapped) Value() (driver.Value, error) { return w.s, nil }
+
+func (w *wrapped) Scan(v any) error {
+	w.s, _ = v.(string)
+	return nil
+}
+
+func TestJSONNestedPointerValuer(t *testing.T) {
+	type nested struct {
+		V wrapped `json:"v"`
+	}
+	type row struct {
+		J nested `json:"j"`
+	}
+	value := row{nested{wrapped{"x"}}}
+	for _, chType := range []string{"JSON", "JSON(j JSON)", "JSON(j JSON(v String))", "JSON(j Variant(Int64, JSON))"} {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		require.NoError(t, src.AppendAny(&value), chType)
+		roundTripDynamicJSON(t, src, dst)
+		require.Equal(t, map[string]any{"j": map[string]any{"v": "x"}}, dst.RowAny(0), chType)
+		var got row
+		require.NoError(t, dst.Scan(0, &got), chType)
+		require.Equal(t, value, got, chType)
 	}
 }
