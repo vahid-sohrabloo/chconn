@@ -163,7 +163,7 @@ func (c *StringBase[T]) ScanValue(row int, value reflect.Value) error {
 		return nil
 	case reflect.Slice:
 		if val.Type().Elem().Kind() == reflect.Uint8 {
-			val.SetBytes(c.RowBytes(row))
+			val.SetBytes(append([]byte{}, c.rowBytes(row)...)) // an empty one is not nil
 			return nil
 		}
 	case reflect.Interface:

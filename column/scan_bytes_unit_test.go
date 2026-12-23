@@ -63,3 +63,12 @@ func TestScanJSONBytesReused(t *testing.T) {
 	assert.JSONEq(t, `{"a":"x"}`, string(b))
 	assert.Equal(t, make([]byte, len(kept)), kept)
 }
+
+func TestScanValueEmptyBytes(t *testing.T) {
+	col := NewString()
+	col.Append("")
+	b := []byte("old")
+	require.NoError(t, col.ScanValue(0, reflect.ValueOf(&b)))
+	require.NotNil(t, b)
+	require.Empty(t, b)
+}
