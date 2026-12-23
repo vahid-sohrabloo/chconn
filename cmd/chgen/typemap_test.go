@@ -221,6 +221,8 @@ func TestChTypeToGo_Geo(t *testing.T) {
 		{"Ring", "[]types.Point"},
 		{"Polygon", "[][]types.Point"},
 		{"MultiPolygon", "[][][]types.Point"},
+		{"LineString", "[]types.Point"},
+		{"MultiLineString", "[][]types.Point"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.chType, func(t *testing.T) {

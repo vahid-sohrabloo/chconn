@@ -3,8 +3,10 @@ package column
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -44,7 +46,7 @@ func newVariant(columns []ColumnCore, names [][]byte) *Variant {
 		panic("Variant must have at least one column")
 	}
 	v := &Variant{
-		columns:        columns,
+		columns:        slices.Clone(columns), // reorderColumn must not change the caller's
 		names:          names,
 		discriminators: New[uint8](),
 	}
@@ -62,7 +64,7 @@ func (c *Variant) memberName(i int) string {
 	if i < len(c.names) && c.names[i] != nil {
 		return string(c.names[i])
 	}
-	return c.columns[i].FullType()
+	return string(helper.ServerType([]byte(c.columns[i].FullType())))
 }
 
 // reorderColumn puts the columns in the server's order: by name.
@@ -72,6 +74,11 @@ func (c *Variant) reorderColumn() {
 		byName[i], order[i] = c.memberName(i), i
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(byName[a], byName[b]) })
+	c.setOrder(order)
+}
+
+// setOrder puts the column order[i] at i.
+func (c *Variant) setOrder(order []int) {
 	columns, names, counts := slices.Clone(c.columns), slices.Clone(c.names), c.discriminatorCounts
 	for i, from := range order {
 		c.columns[i] = columns[from]
@@ -596,7 +603,11 @@ func fixedStringSizes(value any, length int, column func(i int) ColumnCore) (siz
 		return 0, false
 	}
 	if items.Len() == 0 {
-		return fixedStringSize(column(0), reflect.Zero(items.Type().Elem()).Interface())
+		item := reflect.Zero(items.Type().Elem())
+		if item.Kind() == reflect.Pointer {
+			item = reflect.New(item.Type().Elem()).Convert(item.Type()) // a nil one is a NULL
+		}
+		return fixedStringSize(column(0), item.Interface())
 	}
 	for i := range items.Len() {
 		n, ok := fixedStringSize(column(i), items.Index(i).Interface())
@@ -724,6 +735,7 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 		)
 	}
 
+	c.followHeader(columnsVariant)
 	for i, col := range c.columns {
 		if err := col.SetColumnHeader(ColumnHeader{
 			ChType: columnsVariant[i].ChType,
@@ -736,14 +748,75 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 		return nil
 	}
 	for i, t := range columnsVariant {
-		// Copies: the header's buffer is used again.
-		if len(t.Name) != 0 {
-			c.names[i] = bytes.Join([][]byte{t.Name, t.ChType}, []byte(" "))
-		} else if !bytes.Equal(c.names[i], t.ChType) {
-			c.names[i] = bytes.Clone(t.ChType)
+		if name := memberType(t); !bytes.Equal(c.names[i], name) {
+			c.names[i] = bytes.Clone(name) // the header's buffer is used again
 		}
 	}
 	return nil
+}
+
+// memberType is the type of a member in a header, after its name if it has one.
+func memberType(t helper.ColumnData) []byte {
+	if len(t.Name) == 0 {
+		return t.ChType
+	}
+	return []byte(helper.QuoteName(string(t.Name)) + " " + string(t.ChType))
+}
+
+// followHeader puts the columns in the order of the types of a header, when the
+// one of the names they have is of another server version.
+func (c *Variant) followHeader(header []helper.ColumnData) {
+	if !slices.ContainsFunc(header, func(t helper.ColumnData) bool { return helper.TypeNames(t.ChType) != nil }) {
+		return
+	}
+	oneName := func(chType []byte) string { // the same for all versions
+		if names := helper.TypeNames(chType); names != nil {
+			return string(names[0])
+		}
+		return string(helper.ServerType(chType))
+	}
+	byName := make(map[string][]int, len(c.columns))
+	for i := range c.columns {
+		name := oneName([]byte(c.memberName(i)))
+		byName[name] = append(byName[name], i)
+	}
+	// What a column makes of its type can be another name: that of an Enum, or
+	// none before it has a header. Those left go by name too, and SetColumnHeader
+	// checks their types.
+	order := make([]int, len(header))
+	left := make([]int, len(header))
+	names := make([]string, len(header))
+	for i, t := range header {
+		left[i], names[i] = i, oneName(memberType(t))
+	}
+	pair := func(i int) bool {
+		at := byName[names[i]]
+		if len(at) != 1 {
+			return false
+		}
+		order[i] = at[0]
+		delete(byName, names[i])
+		return true
+	}
+	left = slices.DeleteFunc(left, pair)
+	left = slices.DeleteFunc(left, func(i int) bool {
+		if len(byName[names[i]]) == 0 { // the column has no name
+			names[i] = oneName(header[i].ChType)
+		}
+		return pair(i)
+	})
+	slices.SortStableFunc(left, func(a, b int) int { return strings.Compare(names[a], names[b]) })
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		for _, from := range byName[name] {
+			order[left[0]] = from
+			left = left[1:]
+		}
+	}
+	if !slices.IsSorted(order) {
+		oldColumns := slices.Clone(c.columns)
+		c.setOrder(order)
+		c.moveDiscriminators(oldColumns)
+	}
 }
 
 // Validate is validate the column  for insert and select.
@@ -790,8 +863,14 @@ func variantMembersErr(columns []ColumnCore) error {
 	if len(columns) > maxVariantMembers {
 		return fmt.Errorf("a Variant or Dynamic of %d types: at most %d are allowed", len(columns), maxVariantMembers)
 	}
+	hasShared := false
 	for _, col := range columns {
 		switch col.(type) {
+		case *SharedVariant:
+			if hasShared {
+				return errors.New("a Dynamic has one SharedVariant")
+			}
+			hasShared = true
 		case *Variant, *Dynamic:
 			return fmt.Errorf("%s is not allowed in a Variant or Dynamic: add its types to it instead", col.chconnType())
 		}
@@ -845,9 +924,15 @@ func (c *Variant) WriteTo(w io.Writer) (int64, error) {
 // HeaderWriter writes header data to writer
 // it uses internally
 func (c *Variant) HeaderWriter(w *readerwriter.Writer) {
+	c.writeHeader(w, func(int) bool { return false })
+}
+
+func (c *Variant) writeHeader(w *readerwriter.Writer, skipped func(i int) bool) {
 	w.Uint64(0)
-	for _, col := range c.columns {
-		col.HeaderWriter(w)
+	for i, col := range c.columns {
+		if !skipped(i) {
+			col.HeaderWriter(w)
+		}
 	}
 }
 

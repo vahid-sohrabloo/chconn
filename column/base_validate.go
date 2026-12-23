@@ -3,9 +3,11 @@ package column
 import (
 	"bytes"
 	"fmt"
+	"reflect"
 	"strconv"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 var chColumnByteSize = map[string]int{
@@ -31,6 +33,8 @@ var chColumnByteSize = map[string]int{
 	"UUID":       16,
 	"IPv4":       4,
 	"IPv6":       16,
+	"BFloat16":   2,
+	"Time":       4,
 }
 
 var goTypeToChType = map[string]string{
@@ -56,6 +60,8 @@ var goTypeToChType = map[string]string{
 	"types.UUID":       "UUID",
 	"types.IPv4":       "IPv4",
 	"types.IPv6":       "IPv6",
+	"types.BFloat16":   "BFloat16",
+	"types.ChTime":     "Time",
 }
 
 var byteChstructType = map[int]string{
@@ -79,6 +85,8 @@ func (c *Base[T]) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 
+	c.isEnum8, c.isEnum16 = false, false
+	c.params, c.decimalType = nil, decimalTypeNone
 	if byteSize, ok := chColumnByteSize[string(chType)]; ok {
 		if c.strict {
 			if goTypeToChType[c.kind.String()] != string(chType) && goTypeToChType[c.rtype.String()] != string(chType) {
@@ -112,6 +120,9 @@ func (c *Base[T]) SetColumnHeader(ch ColumnHeader) error {
 	if ok, err := c.checkDateTime64(chType); ok {
 		return err
 	}
+	if helper.IsTime64(chType) && (!c.strict && c.size == Int64Size || c.rtype == reflect.TypeFor[types.ChTime64]()) {
+		return nil
+	}
 	if ok, err := c.checkFixedString(chType); ok {
 		return err
 	}
@@ -142,7 +153,7 @@ func (c *Base[T]) checkEnum8(chType []byte) (bool, error) {
 					chconnType: c.chconnType(),
 				}
 			}
-			return true, nil
+			return true, c.setEnumNames(chType[helper.Enum8StrLen : len(chType)-1])
 		}
 		if c.size != Int8Size {
 			return true, &ErrInvalidType{
@@ -151,9 +162,19 @@ func (c *Base[T]) checkEnum8(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
-		return true, nil
+		return true, c.setEnumNames(chType[helper.Enum8StrLen : len(chType)-1])
 	}
 	return false, nil
+}
+
+// setEnumNames sets the names of the values for ToJSON, once for each type.
+func (c *Base[T]) setEnumNames(values []byte) (err error) {
+	if c.enumStringMap != nil && bytes.Equal(c.enumOf, values) {
+		return nil
+	}
+	c.enumOf = bytes.Clone(values)
+	c.enumStringMap, err = helper.ExtractEnum(values)
+	return err
 }
 
 func (c *Base[T]) checkEnum16(chType []byte) (bool, error) {
@@ -167,7 +188,7 @@ func (c *Base[T]) checkEnum16(chType []byte) (bool, error) {
 					chconnType: c.chconnType(),
 				}
 			}
-			return true, nil
+			return true, c.setEnumNames(chType[helper.Enum16StrLen : len(chType)-1])
 		}
 		if c.size != Int16Size {
 			return true, &ErrInvalidType{
@@ -176,7 +197,7 @@ func (c *Base[T]) checkEnum16(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
-		return true, nil
+		return true, c.setEnumNames(chType[helper.Enum16StrLen : len(chType)-1])
 	}
 	return false, nil
 }
@@ -226,7 +247,7 @@ func (c *Base[T]) checkDateTime64(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
-		parts := bytes.Split(chType[helper.DecimalStrLen:len(chType)-1], []byte(", "))
+		parts := bytes.Split(chType[helper.DateTime64StrLen:len(chType)-1], []byte(", "))
 		c.params = []any{
 			parts[0],
 			[]byte{},

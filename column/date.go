@@ -1,11 +1,12 @@
 package column
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"math"
 	"reflect"
-	"strings"
+	"strconv"
 	"time"
 	"unsafe"
 
@@ -36,8 +37,15 @@ type DateType[T types.Date | types.Date32 | types.DateTime | types.DateTime64] i
 // `types.DateTime64` data types For `DateTime64`
 type Date[T DateType[T]] struct {
 	Base[T]
-	loc       *time.Location
+	loc *time.Location
+	// ownLoc says that loc is of SetLocation, not of the type.
+	ownLoc bool
+	// typeZone is the time zone in the type, and serverLoc the one of the server.
+	typeZone  string
+	serverLoc *time.Location
 	precision int
+	// ofType says that the precision is of the type, not of SetPrecision.
+	ofType bool
 }
 
 // NewDate create a new date column of ClickHouse date type (Date, Date32, DateTime, DateTime64).
@@ -69,31 +77,63 @@ func NewDate[T DateType[T]]() *Date[T] {
 
 // SetLocation set the location of the time.Time. Only use for `DateTime` and `DateTime64`
 func (c *Date[T]) SetLocation(loc *time.Location) *Date[T] {
-	c.loc = loc
+	c.loc, c.ownLoc = loc, loc != nil
+	if !c.ownLoc {
+		c.setTypeZone()
+	}
 	return c
+}
+
+// setTypeZone sets the location of typeZone, or for a type without one that of
+// the server.
+func (c *Date[T]) setTypeZone() {
+	c.loc = c.serverLoc
+	if c.typeZone == "" {
+		return
+	}
+	if loc, err := time.LoadLocation(c.typeZone); err == nil {
+		c.loc = loc
+	}
 }
 
 // Location get location
 //
 // ONLY ON SELECT: set automatically for `DateTime` and `DateTime64` if not set and present in clickhouse datatype)
 func (c *Date[T]) Location() *time.Location {
-	if c.loc == nil && len(c.params) >= 2 && len(c.params[1].([]byte)) > 0 {
-		loc, err := time.LoadLocation(strings.Trim(string(c.params[1].([]byte)), "'"))
-		if err == nil {
-			c.SetLocation(loc)
-		} else {
-			c.SetLocation(time.Local)
-		}
-	}
 	if c.loc == nil {
-		c.SetLocation(time.Local)
+		return time.Local
 	}
 	return c.loc
 }
 
+// SetColumnHeader sets the location of the type too, unless there is one.
+func (c *Date[T]) SetColumnHeader(ch ColumnHeader) error {
+	if err := c.Base.SetColumnHeader(ch); err != nil {
+		return err
+	}
+	if c.ofType && helper.IsDateTime64(helper.FilterSimpleAggregate(ch.ChType)) {
+		precision, err := strconv.Atoi(string(c.params[0].([]byte)))
+		if err != nil {
+			return fmt.Errorf("DateTime64 invalid precision (%s): %w", ch.ChType, err)
+		}
+		c.precision = precision
+	}
+	var zone []byte
+	if len(c.params) >= 2 {
+		zone, _ = c.params[1].([]byte) // a Decimal has a number there
+	}
+	if zone = bytes.Trim(zone, "'"); c.typeZone != string(zone) {
+		c.typeZone = string(zone)
+		if !c.ownLoc {
+			c.setTypeZone()
+		}
+	}
+	return nil
+}
+
 // SetPrecision set the precision of the time.Time. Only use for `DateTime64`
 func (c *Date[T]) SetPrecision(precision int) *Date[T] {
-	c.precision = precision
+	c.precision, c.ofType = precision, false
 	return c
 }
 

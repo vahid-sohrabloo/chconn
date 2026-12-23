@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,6 +45,7 @@ func TestEncodeSharedKnownBytes(t *testing.T) {
 		{"String", "hello", "150568656c6c6f"},
 		{"FixedString(3)", "ab", "1603616200"},
 		{"Enum8('b' = -2, 'a' = 1)", int8(-2), "17020162fe016101fe"},
+		{"Enum8('b' = 2, 'a' = 1)", int8(2), "1702016101016202" + "02"},
 		{"Enum16('z' = 300)", int16(300), "1801017a2c012c01"},
 		{"Decimal(9, 2)", types.Decimal32(150), "19090296000000"},
 		{"Decimal(18, 3)", types.Decimal64(-12345), "1a1203c7cfffffffffffff"},
@@ -138,6 +140,7 @@ func TestEncodeSharedMatchesServer(t *testing.T) {
 		"CAST([NULL, 1], 'Array(Nullable(Int32))')", "CAST([NULL, 'x'], 'Array(Nullable(String))')",
 		"CAST([NULL, 'ab'], 'Array(Nullable(FixedString(2)))')", "CAST([NULL, '2020-01-02'], 'Array(Nullable(Date))')",
 		"[NULL]", "CAST((1, 'x'), 'Tuple(UInt8, String)')", "CAST((1, 'x'), 'Tuple(a UInt8, `b c` String)')",
+		"CAST((1, 'x'), 'Tuple(`a\\\\n\\\\t\\\\\\\\\\\\`b` UInt8, c String)')",
 		"CAST(map('a', 1, 'b', 2), 'Map(String, UInt8)')", "CAST(map(1, 'x'), 'Map(UInt8, Nullable(String))')",
 		"CAST('a', 'LowCardinality(String)')", "CAST(['a', 'b', 'a'], 'Array(LowCardinality(String))')",
 		"CAST(['a', NULL], 'Array(LowCardinality(Nullable(String)))')",
@@ -170,6 +173,11 @@ func TestEncodeSharedMatchesServer(t *testing.T) {
 
 func readNativeColumn(t *testing.T, native []byte) ColumnCore {
 	t.Helper()
+	return readNativeColumnIn(t, native, "UTC")
+}
+
+func readNativeColumnIn(t *testing.T, native []byte, zone string) ColumnCore {
+	t.Helper()
 	const blockInfoLen = 8
 	r := readerwriter.NewReader(bytes.NewReader(native[blockInfoLen:]))
 	for range 2 {
@@ -181,10 +189,10 @@ func readNativeColumn(t *testing.T, native []byte) ColumnCore {
 	require.NoError(t, err)
 	chType, err := r.ByteString()
 	require.NoError(t, err)
-	col, err := ColumnByType(chType, 0, false, false, "UTC")
+	col, err := ColumnByType(chType, 0, false, false, zone)
 	require.NoError(t, err, string(chType))
 	require.NoError(t, col.SetColumnHeader(ColumnHeader{Name: name, ChType: chType}))
-	require.NoError(t, col.ReadHeader(r, &shared.ServerInfo{Timezone: "UTC"}))
+	require.NoError(t, col.ReadHeader(r, &shared.ServerInfo{Timezone: zone}))
 	require.NoError(t, col.ReadRaw(1), string(chType))
 	return col
 }
@@ -522,7 +530,7 @@ func TestEncodeSharedTypeDepth(t *testing.T) {
 				}
 				require.NoError(t, err, chType)
 				if !strings.HasPrefix(wrap, "Nested") { // not read from shared data
-					r := newSharedReader(b, newJSONKeys(1))
+					r := newSharedReader(b, newJSONKeys(1), nil)
 					_, err = r.readType(1)
 					require.NoError(t, err, chType)
 				}
@@ -562,6 +570,52 @@ func TestJSONWriteColumnTwice(t *testing.T) {
 
 // The geo types have their name in shared data, and are read as a column of
 // the type is.
+// A time whose type has no zone is in the zone of the server, in shared data too.
+func TestSharedServerZone(t *testing.T) {
+	known, err := sharedWriteHTTP(t, `SELECT name FROM system.settings WHERE name IN ('allow_experimental_json_type',
+		'allow_experimental_dynamic_type')`)
+	require.NoError(t, err)
+	settings := strings.Fields(string(known))
+	if len(settings) < 2 {
+		t.Skip("no Dynamic or JSON on this server")
+	}
+	const zone = "America/New_York"
+	loc, err := time.LoadLocation(zone)
+	require.NoError(t, err)
+	at := time.UnixMilli(1_700_000_000_000)
+	for _, tc := range []struct{ value, json string }{
+		{"toDateTime(1700000000)", `"2023-11-14 17:13:20"`},
+		{"toDateTime64(1700000000, 3)", `"2023-11-14 17:13:20.000000000"`},
+		{"toDateTime(1700000000, 'Asia/Tokyo')", `"2023-11-15 07:13:20"`},
+	} {
+		native, err := sharedWriteHTTP(t, "SELECT CAST("+tc.value+" AS Dynamic(max_types=0)) FORMAT Native", settings...)
+		require.NoError(t, err)
+		d := readNativeColumnIn(t, native, zone).(*Dynamic)
+		if _, ok := d.RowAny(0).(time.Time); !ok { // 24.8 makes it a number
+			t.Logf("not on this server: %s: %T", tc.value, d.RowAny(0))
+			continue
+		}
+		assert.Equal(t, tc.json, string(d.ToJSON(0, false, nil)), tc.value)
+		assert.True(t, at.Equal(d.RowAny(0).(time.Time)), tc.value)
+		if !strings.Contains(tc.value, "Tokyo") {
+			assert.Equal(t, loc, d.RowAny(0).(time.Time).Location(), tc.value)
+		}
+	}
+	// A path of a JSON: its shared data holds the type 0x11, a DateTime.
+	native, err := sharedWriteHTTP(t,
+		`SELECT * FROM format(RowBinary, 'j JSON(max_dynamic_paths=0)', '\x01\x01p\x11\x00\xf1\x53\x65') FORMAT Native`, settings...)
+	require.NoError(t, err)
+	j := readNativeColumnIn(t, native, zone).(*JSON)
+	require.Equal(t, 1, j.sharedPathCount(0))
+	assert.Equal(t, `{"p":"2023-11-14 17:13:20"}`, string(j.ToJSON(0, false, nil)))
+	assert.Equal(t, map[string]any{"p": at.In(loc)}, j.RowAny(0))
+	var dest struct {
+		P time.Time `json:"p"`
+	}
+	require.NoError(t, j.Scan(0, &dest))
+	assert.Equal(t, at.In(loc), dest.P)
+}
+
 func TestSharedGeoTypes(t *testing.T) {
 	known, err := sharedWriteHTTP(t, `SELECT name FROM system.settings WHERE name IN ('allow_experimental_json_type',
 		'allow_experimental_dynamic_type')`)
@@ -583,8 +637,8 @@ func TestSharedGeoTypes(t *testing.T) {
 		{"Point", "(1.5, 2.5)", a, "[1.5,2.5]", true},
 		{"Ring", "[(1.5, 2.5), (-3, 4)]", []types.Point{a, b}, "[[1.5,2.5],[-3,4]]", false},
 		{"Ring", "[]", []types.Point(nil), "[]", false},
-		{"LineString", "[(1.5, 2.5), (-3, 4)]", []types.Point{a, b}, "[[1.5,2.5],[-3,4]]", true},
-		{"MultiLineString", "[[(1.5, 2.5)], [(-3, 4)]]", [][]types.Point{{a}, {b}}, "[[[1.5,2.5]],[[-3,4]]]", true},
+		{"LineString", "[(1.5, 2.5), (-3, 4)]", []types.Point{a, b}, "[[1.5,2.5],[-3,4]]", false},
+		{"MultiLineString", "[[(1.5, 2.5)], [(-3, 4)]]", [][]types.Point{{a}, {b}}, "[[[1.5,2.5]],[[-3,4]]]", false},
 		{"Polygon", "[[(1.5, 2.5), (-3, 4)], []]", [][]types.Point{{a, b}, nil}, "[[[1.5,2.5],[-3,4]],[]]", false},
 		{"MultiPolygon", "[[[(1.5, 2.5)], [(-3, 4)]]]", [][][]types.Point{{{a}, {b}}}, "[[[[1.5,2.5]],[[-3,4]]]]", false},
 	} {
@@ -621,10 +675,10 @@ func TestSharedGeoTypes(t *testing.T) {
 		}
 	}
 
-	_, err = decodeSharedValue([]byte("\x2c\x03Foo\x00"))
+	_, err = decodeSharedValue([]byte("\x2c\x03Foo\x00"), nil)
 	require.EqualError(t, err, "shared variant: unsupported binary type 0x2c")
-	_, err = decodeSharedValue([]byte("\x2c\x05Poi"))
+	_, err = decodeSharedValue([]byte("\x2c\x05Poi"), nil)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-	_, err = decodeSharedValue([]byte("\x2c\x04Ring\x02\x00"))
+	_, err = decodeSharedValue([]byte("\x2c\x04Ring\x02\x00"), nil)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }

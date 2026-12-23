@@ -122,7 +122,7 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 		if !ok {
 			continue
 		}
-		if err := scanShared(dest.FieldByIndex(idx), data, newJSONKeys(n)); err != nil {
+		if err := scanShared(dest.FieldByIndex(idx), data, newJSONKeys(n), c.zone.loc); err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
 		scanned[path] = true
@@ -197,8 +197,8 @@ func (c *JSON) findColumnForPath(row int, path string) (ColumnCore, int, bool) {
 }
 
 // scanShared sets dest to an encoded shared value.
-func scanShared(dest reflect.Value, data []byte, keys *jsonKeys) error {
-	r := newSharedReader(data, keys)
+func scanShared(dest reflect.Value, data []byte, keys *jsonKeys, zone *time.Location) error {
+	r := newSharedReader(data, keys, zone)
 	r.ticks = true
 	v, err := r.decode()
 	if err != nil {
