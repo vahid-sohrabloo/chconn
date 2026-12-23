@@ -185,7 +185,7 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 		if err != nil {
 			return fmt.Errorf("dynamic: read variant type len: %w", err)
 		}
-		if err := r.CheckLen(int(strLen), 1); err != nil {
+		if err := r.CheckLen(int(min(strLen, maxDynamicTypeNameLen+1)), 1); err != nil {
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
 		}
 		if strLen > maxDynamicTypeNameLen {
