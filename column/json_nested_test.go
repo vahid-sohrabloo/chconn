@@ -114,3 +114,24 @@ func TestJSONObjectAtTypedPath(t *testing.T) {
 		require.Zero(t, col.typedColumns[0].NumRow(), chType)
 	}
 }
+
+// The JSON in an array has its type, with the typed paths, too.
+func TestJSONInArraysType(t *testing.T) {
+	for level, chType := range []string{"JSON(a Int64)", "Array(JSON(a Int64))", "Array(Array(JSON(a Int64)))", "Array(Array(Array(JSON(a Int64))))"} {
+		col, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+		require.NoError(t, err)
+		require.Equal(t, chType, col.FullType())
+		// Only SetColumnHeader takes the typed paths.
+		value := any(map[string]any{"a": int64(7)})
+		switch level {
+		case 1:
+			value = []any{value}
+		case 2:
+			value = [][]any{{value}}
+		case 3:
+			value = [][][]any{{{value}}}
+		}
+		require.NoError(t, col.AppendAny(value))
+		require.ErrorContains(t, col.ValidateInsert(), "set it with SetColumnHeader", chType)
+	}
+}

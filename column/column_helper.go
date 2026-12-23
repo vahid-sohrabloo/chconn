@@ -911,9 +911,9 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		if nullable {
 			return nil, fmt.Errorf("nullable JSON is not supported yet")
 		}
-		c := NewJSON().Elem(arrayLevel, false)
+		c := NewJSON()
 		c.SetType(chType)
-		return c, nil
+		return c.Elem(arrayLevel, false), nil
 	case helper.IsMap(chType):
 		columnsMap, err := helper.TypesInParentheses(chType[helper.LenMapStr : len(chType)-1])
 		if err != nil {
