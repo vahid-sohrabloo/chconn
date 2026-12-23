@@ -310,9 +310,27 @@ func (c *MapBase) scanMap(row int, val reflect.Value) error {
 		val.Elem().Set(reflect.MakeMap(val.Elem().Type()))
 	}
 	for i := lastOffset; i < endOffset; i++ {
-		val.Elem().SetMapIndex(reflect.ValueOf(c.keyColumn.RowAny(int(i))), reflect.ValueOf(c.valueColumn.RowAny(int(i))))
+		key, err := scanMapItem(c.keyColumn, int(i), val.Elem().Type().Key())
+		if err != nil {
+			return fmt.Errorf("scan key: %w", err)
+		}
+		value, err := scanMapItem(c.valueColumn, int(i), val.Elem().Type().Elem())
+		if err != nil {
+			return fmt.Errorf("scan value: %w", err)
+		}
+		val.Elem().SetMapIndex(key, value)
 	}
 	return nil
+}
+
+// scanMapItem returns the row of col as a value of type t.
+func scanMapItem(col ColumnCore, row int, t reflect.Type) (reflect.Value, error) {
+	if v := reflect.ValueOf(col.RowAny(row)); v.IsValid() && v.Type().AssignableTo(t) {
+		return v, nil
+	}
+	dest := reflect.New(t)
+	err := col.Scan(row, dest.Interface())
+	return dest.Elem(), err
 }
 
 func (c *MapBase) scanStruct(row int, dest reflect.Value) error {

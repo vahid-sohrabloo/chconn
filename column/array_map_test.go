@@ -2,6 +2,7 @@ package column_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,4 +75,26 @@ func TestArrayOfMapScan(t *testing.T) {
 		require.NoError(t, col.AppendAny(value), typ)
 		require.NoError(t, col.ValidateInsert(), typ)
 	}
+}
+
+// Scan into a Go map makes values of its own types, and keeps a NULL.
+func TestMapScanValues(t *testing.T) {
+	for typ, value := range map[string]any{
+		"Map(String, Array(Map(String, Int64)))": map[string][]map[string]int64{"k": {{"a": 1}}, "l": {}},
+		"Map(String, Map(String, Int64))":        map[string]map[string]int64{"k": {"a": 1}},
+		"Map(String, Array(Tuple(Int64)))":       map[string][][]any{"k": {{int64(1)}}},
+		"Map(String, Int64)":                     map[any]any{"k": int64(1)},
+		"Map(String, Dynamic)":                   map[string]any{"k": int64(1), "n": nil},
+	} {
+		col, err := column.ColumnByType([]byte(typ), 0, false, false, "UTC")
+		require.NoError(t, err)
+		require.NoError(t, col.AppendAny(value), typ)
+		got := reflect.New(reflect.TypeOf(value))
+		require.NoError(t, col.Scan(0, got.Interface()), typ)
+		assert.Equal(t, value, got.Elem().Interface(), typ)
+	}
+	col := column.NewMapBase(column.NewString(), column.New[int64]())
+	require.NoError(t, col.AppendAny(map[string]int64{"k": 1}))
+	var wrong map[string]string
+	require.ErrorContains(t, col.Scan(0, &wrong), "scan value")
 }
