@@ -192,7 +192,8 @@ func (c *Date[T]) timeScore(times []time.Time) timeScore {
 		// read: a DateTime64 of 1970-01-01 is read as no time.
 		held := zero.FromTime(t, c.precision).ToTime(time.UTC, c.precision)
 		lost := held.Sub(t).Abs()
-		if lost < cut || cut == 0 && sameDate(held, t) {
+		clamped := score.precision == 3 && held.After(t) // to 1970, by less than a second
+		if lost < cut && !clamped || cut == 0 && sameDate(held, t) {
 			score.inRange++
 		}
 		if lost == 0 {

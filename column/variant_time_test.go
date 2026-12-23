@@ -118,6 +118,11 @@ func TestVariantTimeMember(t *testing.T) {
 	require.NoError(t, d.AppendAny(int64(5)))
 	assert.Equal(t, []any{int64(5)}, []any{d.RowAny(0)})
 
+	// Half a second before 1970 is past a DateTime.
+	v = NewVariant(date32, dateTime)
+	require.NoError(t, v.AppendAny(time.Unix(0, -5e8)))
+	assert.Equal(t, 1, date32.NumRow())
+	v.Reset()
 	// Also past a member that takes any struct.
 	lcOnly := NewDate[types.DateTime]().LC()
 	v = NewVariant(NewJSON(), lcOnly)

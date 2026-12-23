@@ -228,40 +228,26 @@ func takesExactly(col ColumnCore, value any) bool {
 	return ok && e.appendsExactly(value)
 }
 
-// memberFor returns the first member that takes value, or nil. For a time, or a
-// slice of times, it is the member that keeps the most of them: the server
-// lists its members by name, a Date before a DateTime64.
-func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) bool) ColumnCore {
-	first := slices.IndexFunc(c.columns, func(col ColumnCore) bool { return takes(col, value) })
-	if first < 0 {
-		return nil
-	}
-	best := c.columns[first]
-	var times []time.Time
-	switch v := value.(type) {
-	case time.Time:
-		c.oneTime[0] = v
-		times = c.oneTime[:]
-	case []time.Time:
-		times = v
-	case []*time.Time:
-		times = make([]time.Time, 0, len(v))
-		for _, t := range v {
-			if t != nil {
-				times = append(times, *t)
+// memberForTimes returns the member that keeps the most of times, the times in
+// value, or nil if none takes it: the server lists its members by name, a Date
+// before a DateTime64.
+func (c *Variant) memberForTimes(value any, times []time.Time) ColumnCore {
+	for _, takes := range []func(ColumnCore, any) bool{takesExactly, ColumnCore.canAppend} {
+		var best ColumnCore
+		var bestScore timeScore
+		for _, col := range c.columns {
+			if !takes(col, value) {
+				continue
+			}
+			if s := timeScoreOf(col, times); best == nil || s.better(bestScore) {
+				best, bestScore = col, s
 			}
 		}
-	}
-	if len(times) == 0 {
-		return best
-	}
-	bestScore := timeScoreOf(best, times)
-	for _, col := range c.columns[first+1:] {
-		if s := timeScoreOf(col, times); s.better(bestScore) && takes(col, value) {
-			best, bestScore = col, s
+		if best != nil {
+			return best
 		}
 	}
-	return best
+	return nil
 }
 
 // timeScorer is a column of dates or times, or an array of them.
@@ -296,14 +282,37 @@ func (c *Variant) AppendAny(value any) error {
 		c.AppendNil()
 		return nil
 	}
+	var times []time.Time
+	switch v := value.(type) {
+	case time.Time:
+		c.oneTime[0] = v
+		times = c.oneTime[:]
+	case []time.Time:
+		times = v
+	case []*time.Time:
+		times = make([]time.Time, 0, len(v))
+		for _, t := range v {
+			if t != nil {
+				times = append(times, *t)
+			}
+		}
+	}
+	if len(times) > 0 {
+		if col := c.memberForTimes(value, times); col != nil {
+			return col.AppendAny(value)
+		}
+	}
 	// A member of the value's own Go type comes first: Date and Decimal members
 	// also accept an int64, which belongs in an Int64 member.
-	col := c.memberFor(value, takesExactly)
-	if col == nil {
-		col = c.memberFor(value, ColumnCore.canAppend)
+	for _, col := range c.columns {
+		if takesExactly(col, value) {
+			return col.AppendAny(value)
+		}
 	}
-	if col != nil {
-		return col.AppendAny(value)
+	for _, col := range c.columns {
+		if col.canAppend(value) {
+			return col.AppendAny(value)
+		}
 	}
 
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
