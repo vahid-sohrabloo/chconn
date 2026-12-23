@@ -145,30 +145,51 @@ func TestFileWriterMultiBlockCompressed(t *testing.T) {
 	}
 }
 
-// A block that is cut off leaves no rows of the block before it.
-func TestCompressedFileCutBlockInto(t *testing.T) {
+// A file that ends inside a block is an error at every byte, not the end of the
+// blocks, and leaves no rows of the block before it.
+func TestCompressedFileCutBlock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cut.native.zst")
 	f, err := os.Create(path)
 	require.NoError(t, err)
 	fw := NewFileWriter(f, WithZSTD())
 	require.NoError(t, fw.WriteBlock(floatCol("v", 1, 2)))
+	first, err := f.Seek(0, io.SeekCurrent)
+	require.NoError(t, err)
 	require.NoError(t, fw.WriteBlock(floatCol("v", 3, 4, 5)))
-	size, err := f.Seek(0, io.SeekCurrent)
-	require.NoError(t, err)
-	require.NoError(t, f.Truncate(size-3))
 	require.NoError(t, f.Close())
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
 
-	fr, err := OpenFile(path, WithZSTD())
-	require.NoError(t, err)
-	defer fr.Close()
-	col := column.New[float64]()
-	n, err := fr.ReadBlockInto(col)
-	require.NoError(t, err)
-	require.Equal(t, 2, n)
+	open := func(size int) *FileReader {
+		require.NoError(t, os.WriteFile(path, data[:size], 0o600))
+		fr, err := OpenFile(path, WithZSTD())
+		require.NoError(t, err)
+		t.Cleanup(func() { fr.Close() })
+		return fr
+	}
+	for size := int(first) + 1; size < len(data); size++ {
+		fr, col := open(size), column.New[float64]()
+		n, err := fr.ReadBlockInto(col)
+		require.NoError(t, err)
+		require.Equal(t, 2, n)
+		_, err = fr.ReadBlockInto(col)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF, "size %d", size)
+		require.Zero(t, col.NumRow())
+	}
+	header := len("magc") + 1 + len("zstd")
+	for size := 1; size < int(first); size++ {
+		if size == header {
+			continue // a file without blocks
+		}
+		_, _, err := open(size).ReadBlock()
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF, "size %d", size)
+	}
+	fr, col := open(int(first)), column.New[float64]()
 	_, err = fr.ReadBlockInto(col)
-	require.Error(t, err)
-	require.NotErrorIs(t, err, io.EOF)
-	require.Zero(t, col.NumRow())
+	require.NoError(t, err)
+	_, err = fr.ReadBlockInto(col)
+	require.Equal(t, io.EOF, err)
+	require.Equal(t, 2, col.NumRow())
 }
 
 func TestCodecNameMismatch(t *testing.T) {
