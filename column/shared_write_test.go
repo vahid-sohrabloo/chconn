@@ -95,7 +95,11 @@ func sharedWriteHTTP(t *testing.T, query string, settings ...string) ([]byte, er
 	for _, s := range settings {
 		q.Set(s, "1")
 	}
-	resp, err := http.Post(os.Getenv("CHX_TEST_HTTP_CONN_STRING")+"/?"+q.Encode(), "text/plain", strings.NewReader(query))
+	server := os.Getenv("CHX_TEST_HTTP_CONN_STRING")
+	if server == "" {
+		server = "http://localhost:8123"
+	}
+	resp, err := http.Post(server+"/?"+q.Encode(), "text/plain", strings.NewReader(query))
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
