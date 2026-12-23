@@ -313,3 +313,33 @@ func TestScanNullPointerToScanner(t *testing.T) {
 		require.Error(t, col.Scan(1, &noNullScanner{}), chType)
 	}
 }
+
+func TestScanNullNilPointerToDate(t *testing.T) {
+	for _, chType := range []string{"Date", "Date32", "DateTime('UTC')", "DateTime64(3, 'UTC')"} {
+		col := kindsColumn(t, kindsCase{chType: "Nullable(" + chType + ")"}, []any{nil})
+		require.Error(t, col.Scan(0, (**time.Time)(nil)), chType)
+	}
+	require.Error(t, kindsColumn(t, kindsCase{chType: "Nullable(DateTime)"}, []any{nil}).Scan(0, (**types.DateTime)(nil)))
+}
+
+// A slice that is given without & cannot be set.
+func TestScanArrayIntoSlice(t *testing.T) {
+	nothing := NewNothing().Nullable().Array()
+	nothing.AppendP([]*NothingData{nil})
+	require.Error(t, nothing.Scan(0, []int{23}))
+	for chType, value := range map[string]any{
+		"Array(String)":                          []string{"a"},
+		"Array(Nullable(String))":                []*string{nil},
+		"Array(LowCardinality(String))":          []string{"a"},
+		"Array(Array(String))":                   [][]string{{"a"}},
+		"Array(Array(Nullable(String)))":         [][]*string{{nil}},
+		"Array(Array(Array(String)))":            [][][]string{{{"a"}}},
+		"Array(Array(Array(Nullable(String))))":  [][][]*string{{{nil}}},
+		"Array(Tuple(String, Nullable(String)))": []any{[]any{"a", new("b")}},
+	} {
+		col := kindsColumn(t, kindsCase{chType: chType}, []any{value})
+		for _, dest := range []any{[]string{"old"}, []any{"old"}, [][]string{{"old"}}, value} {
+			require.Error(t, col.Scan(0, dest), "%s %T", chType, dest)
+		}
+	}
+}
