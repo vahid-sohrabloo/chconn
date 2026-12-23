@@ -265,10 +265,8 @@ func (c *Variant) tryAppend(v any) error {
 func (c *Variant) memberFor(value any) ColumnCore {
 	// A member of the value's own Go type comes first: Date and Decimal members
 	// also accept an int64, which belongs in an Int64 member.
-	for _, col := range c.columns {
-		if takesExactly(col, value) {
-			return col
-		}
+	if col := c.exactMember(value); col != nil {
+		return col
 	}
 	for _, col := range c.columns {
 		if col.canAppend(value) {
@@ -390,6 +388,31 @@ func (c *Variant) AppendAny(value any) error {
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
 }
 
+// exactMember returns the member of the value's own Go type, or nil. Of tuples of
+// the same struct it is the one with the shortest FixedStrings.
+func (c *Variant) exactMember(value any) (best ColumnCore) {
+	bestSize := 0
+	for _, col := range c.columns {
+		if !takesExactly(col, value) {
+			continue
+		}
+		size := 0
+		if holdsSizes(col) {
+			var ok bool
+			if size, ok = fixedStringSize(col, value); !ok {
+				continue
+			}
+		}
+		if size == 0 {
+			return col
+		}
+		if best == nil || size < bestSize {
+			best, bestSize = col, size
+		}
+	}
+	return best
+}
+
 // arrayLevels returns the levels of Array of the member that has most.
 func (c *Variant) arrayLevels() int {
 	levels := 0
@@ -489,6 +512,29 @@ func stringLen(value any) (n int, ok bool) {
 	return 0, false
 }
 
+// rowSizer is a typed tuple, which has a FixedString size for its struct.
+type rowSizer interface {
+	Columns() []ColumnCore
+	fixedStringSize(value any) (size int, ok, isRow bool)
+}
+
+// holdsSizes reports whether the column is a typed tuple or a Map, or an array of
+// them. For their own Go types only fixedStringSize looks at the strings inside.
+func holdsSizes(col ColumnCore) bool {
+	for {
+		switch c := unwrapTuple1(col).(type) {
+		case rowSizer, interface {
+			keyAndValue() (key, value ColumnCore)
+		}:
+			return true
+		case interface{ Column() ColumnCore }: // an Array
+			col = c.Column()
+		default:
+			return false
+		}
+	}
+}
+
 // fixedStringFor returns the member with the shortest FixedString that holds
 // the strings of value, or nil: no member takes such a value by canAppend.
 func (c *Variant) fixedStringFor(value any) (best ColumnCore, size int) {
@@ -503,6 +549,10 @@ func (c *Variant) fixedStringFor(value any) (best ColumnCore, size int) {
 // fixedStringSize says if the column can append value with its strings in
 // FixedStrings, and returns the size of the longest of these.
 func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
+	col = unwrapTuple1(col)
+	if size, ok, known := sizeInside(col, value); known {
+		return size, ok
+	}
 	if col.canAppend(value) {
 		return 0, true
 	}
@@ -510,6 +560,11 @@ func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
 	case *Variant:
 		best, size := c.fixedStringFor(value)
 		return size, best != nil
+	case *Dynamic:
+		if c.withDynamicColumn {
+			return 0, false
+		}
+		return fixedStringSize(c.variant, value)
 	case interface{ fixedSize() int }:
 		switch value.(type) {
 		case *string, *[]byte:
@@ -535,6 +590,29 @@ func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
 	return 0, false
 }
 
+// sizeInside is fixedStringSize for what holdsSizes reports, where canAppend is not
+// enough. known is false for another column, or a list for a typed tuple.
+func sizeInside(col ColumnCore, value any) (size int, ok, known bool) {
+	if !holdsSizes(col) {
+		return 0, false, false
+	}
+	switch c := col.(type) {
+	case rowSizer:
+		return c.fixedStringSize(value)
+	case interface {
+		keyAndValue() (key, value ColumnCore)
+	}:
+		key, val := c.keyAndValue()
+		size, ok = fixedStringMapSize(key, val, value)
+	case interface{ Column() ColumnCore }: // an Array
+		size, ok = fixedStringSizes(value, -1, func(int) ColumnCore { return c.Column() })
+		if items := reflect.ValueOf(value); !ok && items.Kind() == reflect.Slice && items.Len() == 0 {
+			ok = col.canAppend(value) // it has no struct that could be refused
+		}
+	}
+	return size, ok, true
+}
+
 // fixedStringSizes is fixedStringSize of the items of a slice; it must have
 // length items, unless that is -1.
 func fixedStringSizes(value any, length int, column func(i int) ColumnCore) (size int, ok bool) {
@@ -555,6 +633,30 @@ func fixedStringSizes(value any, length int, column func(i int) ColumnCore) (siz
 			return 0, false
 		}
 		size = max(size, n)
+	}
+	return size, true
+}
+
+// fixedStringMapSize is fixedStringSize of the keys and values of a map.
+func fixedStringMapSize(keys, values ColumnCore, value any) (size int, ok bool) {
+	m := reflect.ValueOf(value)
+	if m.Kind() != reflect.Map {
+		return 0, false
+	}
+	if m.Len() == 0 {
+		takes := func(c ColumnCore, t reflect.Type) bool {
+			_, ok := fixedStringSize(c, reflect.Zero(t).Interface())
+			return ok || canAppendZero(c, t)
+		}
+		return 0, (takes(keys, m.Type().Key()) || canAppendZeroKey(keys, m.Type().Key())) && takes(values, m.Type().Elem())
+	}
+	for k, v := range m.Seq2() {
+		keySize, keyOk := fixedStringSize(keys, fromMapKey(k.Interface()))
+		valueSize, valueOk := fixedStringSize(values, v.Interface())
+		if !keyOk || !valueOk {
+			return 0, false
+		}
+		size = max(size, keySize, valueSize)
 	}
 	return size, true
 }

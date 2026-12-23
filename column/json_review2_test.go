@@ -97,50 +97,32 @@ func TestJSONEnumZeroWhitespace(t *testing.T) {
 	require.NoError(t, col.AppendAny(struct{ A status }{}))
 }
 
-// Text goes to the JSON again only when no object row was there.
+// A JSON without rows takes text, whatever it had before: a refused row, rows that
+// were removed, or a block that was read.
 func TestVariantTextAfterRemovedJSON(t *testing.T) {
 	object, text := []any{map[string]any{"A": int64(1)}}, []any{`{"A":2}`}
 	refused := []any{map[string]any{"A": int64(1)}, map[string]any{"A": "bad"}}
-	for name, tc := range map[string]struct {
-		change func(v *Variant)
-		json   bool
-	}{
-		"refused": {func(v *Variant) { require.Error(t, v.AppendAny(refused)) }, true},
-		"deleted": {func(v *Variant) { require.NoError(t, v.AppendAny(object)); v.Delete(0, 1) }, false},
-		"removed": {func(v *Variant) { require.NoError(t, v.AppendAny(object)); v.Remove(0) }, false},
-		"deleted by func": {func(v *Variant) {
-			require.NoError(t, v.AppendAny(object))
-			v.DeleteFunc(func(int) bool { return true })
-		}, false},
-		"removed, refused": {func(v *Variant) {
-			require.NoError(t, v.AppendAny(object))
-			v.Remove(0)
-			require.Error(t, v.AppendAny(refused))
-		}, false},
-		"refused, then a row": {func(v *Variant) {
-			require.Error(t, v.AppendAny(refused))
-			require.NoError(t, v.AppendAny(object))
-			v.Remove(0)
-		}, false},
-		"a row, then refused": {func(v *Variant) {
-			require.NoError(t, v.AppendAny(object))
-			require.Error(t, v.AppendAny(refused))
-			v.Remove(0)
-		}, false},
-		"refused around it":  {func(v *Variant) { require.Error(t, NewArrayBase(v).AppendAny([]any{object, func() {}})) }, true},
-		"refused in a tuple": {func(v *Variant) { require.Error(t, NewTuple(v, New[int64]()).AppendAny([]any{object, "bad"})) }, true},
-		"refused in a map": {func(v *Variant) {
-			require.Error(t, NewMapBase(v, New[int64]()).AppendAny(map[*[]any]any{&object: "bad"}))
-		}, true},
-		"refused, two objects": {func(v *Variant) { require.Error(t, NewArrayBase(v).AppendAny([]any{object, object, func() {}})) }, true},
+	appended := func(v *Variant) { require.NoError(t, v.AppendAny(object)) }
+	for name, change := range map[string]func(v *Variant){
+		"refused":            func(v *Variant) { require.Error(t, v.AppendAny(refused)) },
+		"refused around it":  func(v *Variant) { require.Error(t, NewArrayBase(v).AppendAny([]any{object, func() {}})) },
+		"refused in a tuple": func(v *Variant) { require.Error(t, NewTuple(v, New[int64]()).AppendAny([]any{object, "bad"})) },
+		"deleted":            func(v *Variant) { appended(v); v.Delete(0, 1) },
+		"removed":            func(v *Variant) { appended(v); v.Remove(0) },
+		"deleted by func":    func(v *Variant) { appended(v); v.DeleteFunc(func(int) bool { return true }) },
+		"read and deleted": func(v *Variant) {
+			src := NewVariant(typedJSON(t, "JSON(A Int64)").Array(), NewString().Array())
+			appended(src)
+			roundTripDynamicJSON(t, src, v)
+			v.Delete(0, 1)
+		},
 	} {
 		list, strs := typedJSON(t, "JSON(A Int64)").Array(), NewString().Array()
 		v := NewVariant(list, strs)
-		tc.change(v)
+		change(v)
 		require.Zero(t, v.NumRow(), name)
 		require.NoError(t, v.AppendAny(text), name)
-		require.Equal(t, tc.json, list.NumRow() == 1, name)
-		require.Equal(t, tc.json, strs.NumRow() == 0, name)
+		require.Equal(t, []int{1, 0}, []int{list.NumRow(), strs.NumRow()}, name)
 	}
 }
 

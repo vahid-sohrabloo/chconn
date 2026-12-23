@@ -58,6 +58,21 @@ func (c *Tuple1[T]) Append(v T) {
 	c.col1.Append(v)
 }
 
+func (c *Tuple1[T]) onlyColumn() ColumnCore {
+	return c.col1
+}
+
+// unwrapTuple1 returns the column in a Tuple1, which has the same values, or col.
+func unwrapTuple1(col ColumnCore) ColumnCore {
+	for {
+		c, ok := col.(interface{ onlyColumn() ColumnCore })
+		if !ok || isCustomType(col) {
+			return col
+		}
+		col = c.onlyColumn()
+	}
+}
+
 func (c *Tuple1[T]) canAppend(value any) bool {
 	return c.col1.canAppend(value)
 }
