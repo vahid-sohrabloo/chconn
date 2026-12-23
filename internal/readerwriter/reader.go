@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
+	"slices"
 )
 
 // Reader is a helper to read data from reader
@@ -48,17 +50,36 @@ func (r *Reader) SetCompress(c bool) {
 	r.input = r.mainReader
 }
 
+// maxLen is the most bytes one read may claim, 1 TiB: a count past it is not
+// one of data, also when the input can't tell how much it holds.
+const maxLen = min(math.MaxInt, 1<<40)
+
+// maxStringChunk bounds how far a string grows ahead of the bytes read.
+const maxStringChunk = 1 << 20
+
+// Len converts a length or count that was read. One past maxLen becomes -1,
+// which CheckLen refuses: on a 32-bit platform int(n) could look valid.
+func Len(n uint64) int {
+	if n > maxLen {
+		return -1
+	}
+	return int(n)
+}
+
 // CheckLen returns an error wrapping io.ErrUnexpectedEOF when n items of size
 // bytes do not fit in the bytes left in the input, so a corrupt count fails
 // before it is allocated. A negative n, such as a count above math.MaxInt
 // converted to int, never fits. Only an uncompressed *bytes.Reader or
-// *bytes.Buffer input is checked against its bytes left; others allow any n >= 0.
+// *bytes.Buffer input is checked against its bytes left; others allow maxLen bytes.
 func (r *Reader) CheckLen(n, size int) error {
 	if n < 0 {
 		return fmt.Errorf("invalid length %d: %w", n, io.ErrUnexpectedEOF)
 	}
 	if n == 0 || size <= 0 {
 		return nil
+	}
+	if n > maxLen/size {
+		return fmt.Errorf("invalid length: %d items of %d bytes: %w", n, size, io.ErrUnexpectedEOF)
 	}
 	var left int
 	switch in := r.input.(type) {
@@ -158,14 +179,35 @@ func (r *Reader) ByteString() ([]byte, error) {
 	if strLen == 0 {
 		return []byte{}, nil
 	}
-	if err := r.CheckLen(int(strLen), 1); err != nil {
+	n := Len(strLen)
+	if err := r.CheckLen(n, 1); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, strLen)
+	return r.readString(nil, n)
+}
 
-	_, err = r.Read(buf)
-	if err != nil {
+// readString reads n bytes into buf, or a new slice when they do not fit. One
+// past maxStringChunk grows as its bytes arrive, so a corrupt length can't
+// allocate much more than the input holds.
+func (r *Reader) readString(buf []byte, n int) ([]byte, error) {
+	if cap(buf) < n {
+		buf = make([]byte, min(n, maxStringChunk))
+	} else {
+		buf = buf[:n]
+	}
+	if _, err := r.Read(buf); err != nil {
 		return nil, err
+	}
+	for len(buf) < n {
+		read := len(buf)
+		more := min(n-read, read)
+		buf = slices.Grow(buf, more)[:read+more]
+		if _, err := r.Read(buf[read:]); err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
 	}
 	return buf, nil
 }
@@ -179,16 +221,11 @@ func (r *Reader) ReadBytes(input []byte) ([]byte, error) {
 	if strLen == 0 {
 		return input, nil
 	}
-	if err := r.CheckLen(int(strLen), 1); err != nil {
+	n := Len(strLen)
+	if err := r.CheckLen(n, 1); err != nil {
 		return input, fmt.Errorf("read string: %w", err)
 	}
-	if cap(input) < int(strLen) {
-		input = make([]byte, strLen)
-	} else {
-		input = input[:strLen]
-	}
-
-	_, err = r.Read(input)
+	input, err = r.readString(input, n)
 	if err != nil {
 		return nil, fmt.Errorf("read string: %w", err)
 	}

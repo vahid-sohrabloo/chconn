@@ -292,7 +292,7 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 		return fmt.Errorf("json: read dynamic path count: %w", err)
 	}
 	// Each path takes at least a byte: more than are left is short data.
-	if err := r.CheckLen(int(totalDynamicPaths), 1); err != nil {
+	if err := r.CheckLen(int(min(totalDynamicPaths, maxJSONDynamicPaths+1)), 1); err != nil {
 		return fmt.Errorf("json: read dynamic paths: %w", err)
 	}
 	if totalDynamicPaths > maxJSONDynamicPaths {

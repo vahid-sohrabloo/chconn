@@ -222,7 +222,7 @@ func (n *NativeReader) ReadBlockColumns(
 			if err := col.ReadHeader(reader, serverInfo); err != nil {
 				return 0, nil, fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
 			}
-			if err := col.ReadRaw(int(numRows)); err != nil {
+			if err := col.ReadRaw(readerwriter.Len(numRows)); err != nil {
 				return 0, nil, fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
 			if got := col.NumRow(); got != int(numRows) {
@@ -304,7 +304,7 @@ func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo,
 			if err := col.ReadHeader(reader, serverInfo); err != nil {
 				return fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
 			}
-			if err := col.ReadRaw(int(numRows)); err != nil {
+			if err := col.ReadRaw(readerwriter.Len(numRows)); err != nil {
 				return fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
 			if got := col.NumRow(); got != int(numRows) {

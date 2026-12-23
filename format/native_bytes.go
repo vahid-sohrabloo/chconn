@@ -137,7 +137,7 @@ func readBlockFromBytes(plain []byte, into []column.ColumnCore) (numRows int, co
 			if err := col.ReadHeader(r, serverInfo); err != nil {
 				return 0, nil, 0, fmt.Errorf("native: read header for column %q: %w", string(nameCopy), err)
 			}
-			if err := col.ReadRaw(int(nRows)); err != nil {
+			if err := col.ReadRaw(readerwriter.Len(nRows)); err != nil {
 				return 0, nil, 0, fmt.Errorf("native: read data for column %q: %w", string(nameCopy), err)
 			}
 			br.off += len(remaining) - bytesRdr.Len()

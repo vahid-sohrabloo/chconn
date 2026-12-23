@@ -353,15 +353,17 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 	if err != nil {
 		return fmt.Errorf("error reading dictionary size: %w", err)
 	}
-	err = readPrefixedStrings(c.r, func() error { return c.dictColumn.ReadRaw(int(dictionarySize)) })
+	err = readPrefixedStrings(c.r, func() error { return c.dictColumn.ReadRaw(readerwriter.Len(dictionarySize)) })
 	if err != nil {
 		return fmt.Errorf("error reading dictionary: %w", err)
 	}
 
 	indicesSize, err := c.r.Uint64()
-	c.numRow = int(indicesSize)
 	if err != nil {
 		return fmt.Errorf("error reading indices size: %w", err)
+	}
+	if indicesSize != uint64(num) {
+		return fmt.Errorf("the indices column has %d rows, want %d: %w", indicesSize, num, io.ErrUnexpectedEOF)
 	}
 	if c.indices == nil || c.oldIndicesType != intType {
 		c.indices = getLCIndicate(intType, c.r)

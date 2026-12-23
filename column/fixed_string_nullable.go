@@ -326,11 +326,8 @@ func (c *FixedStringNullable) ReadRaw(num int) error {
 		return c.readKinds(c, num)
 	}
 	c.Reset()
-	if err := c.r.CheckLen(num, 1); err != nil {
-		return fmt.Errorf("read nullable data: %w", err)
-	}
-	c.values = helper.ResetSlice(c.values, num, false)
-	if _, err := c.r.Read(c.values); err != nil {
+	var err error
+	if c.values, err = readValues(c.r, c.values, num, 1, false); err != nil {
 		return fmt.Errorf("read nullable data: %w", err)
 	}
 	return c.dataColumn.ReadRaw(num)
