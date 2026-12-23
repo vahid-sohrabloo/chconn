@@ -149,6 +149,7 @@ func (c *Dynamic) ReadRaw(num int) error {
 func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
 	c.appendErr = nil
 	c.readMode = false
+	clear(c.sent) // the columns it names may be large
 	c.sent = c.sent[:0]
 	clear(c.columnsAppend)
 	c.discriminatorsAppend = c.discriminatorsAppend[:0]
@@ -541,6 +542,7 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 	}
 
 	if c.readMode {
+		clear(c.sent)
 		c.sent = append(c.sent[:0], c.variant.columns...)
 	}
 
