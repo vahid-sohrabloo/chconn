@@ -1,6 +1,9 @@
 package column
 
 import (
+	"bytes"
+	"encoding/binary"
+	"io"
 	"math"
 	"strings"
 	"testing"
@@ -162,4 +165,103 @@ func TestLowCardinalityNullableSetAt(t *testing.T) {
 	assert.NotContains(t, string(data), "old")
 	assert.Equal(t, uint64(3), lcDictSize(data))
 	requireRows(t, kindsColumn(t, kindsCase{chType: "LowCardinality(Nullable(String))"}, []any{"new", "b", "b"}), c)
+}
+
+// A NaN equals no other, so it is no key of the lookup map: none could be deleted.
+func TestLowCardinalityRemoveNaNLookup(t *testing.T) {
+	c := New[float64]().LowCardinality()
+	c.AppendMulti(1, 2)
+	for range 5 {
+		c.Append(math.NaN())
+		c.Remove(2)
+		_, data := columnData(t, c)
+		assert.Equal(t, uint64(2), lcDictSize(data))
+	}
+	assert.Len(t, c.dict, 2)
+}
+
+// A dictionary can have a value twice. A row that keeps one of them keeps the lookup.
+func TestLowCardinalityRemoveReadTwice(t *testing.T) {
+	for _, chType := range []string{"LowCardinality(String)", "LowCardinality(Nullable(String))"} {
+		for _, removed := range []int{0, 1} {
+			col := kindsColumn(t, kindsCase{chType: chType}, []any{"same", "sam2", "other"})
+			prefix, data := columnData(t, col)
+			data = bytes.Replace(data, []byte("sam2"), []byte("same"), 1)
+			read, err := readKindsColumn(chType, ColumnHeader{}, 3, append(prefix, data...))
+			require.NoError(t, err)
+			size := lcDictSize(data)
+
+			read.Delete(removed, removed+1)
+			_, data = columnData(t, read)
+			assert.Equal(t, size-1, lcDictSize(data))
+			require.NoError(t, read.AppendAny("same"))
+			require.NoError(t, read.AppendAny("other"))
+			requireRows(t, kindsColumn(t, kindsCase{chType: chType}, []any{"same", "other", "same", "other"}), read)
+			_, data = columnData(t, read)
+			assert.Equal(t, size-1, lcDictSize(data), "%s without row %d", chType, removed)
+		}
+	}
+}
+
+// Nor is a NaN that was read, which would hide that the dictionary has a value twice.
+func TestLowCardinalityRemoveReadNaNLookup(t *testing.T) {
+	for _, chType := range []string{"LowCardinality(Float64)", "LowCardinality(Nullable(Float64))"} {
+		col := kindsColumn(t, kindsCase{chType: chType}, []any{1.0, 2.0, math.NaN()})
+		prefix, data := columnData(t, col)
+		float := func(v float64) []byte { return binary.LittleEndian.AppendUint64(nil, math.Float64bits(v)) }
+		data = bytes.Replace(data, float(2), float(1), 1)
+		read, err := readKindsColumn(chType, ColumnHeader{}, 3, append(prefix, data...))
+		require.NoError(t, err)
+
+		read.Remove(2)
+		_, data = columnData(t, read)
+		size := lcDictSize(data)
+		read.Remove(1)
+		_, data = columnData(t, read)
+		assert.Equal(t, size-1, lcDictSize(data))
+		require.NoError(t, read.AppendAny(1.0))
+		requireRows(t, kindsColumn(t, kindsCase{chType: chType}, []any{1.0, 1.0}), read)
+		_, data = columnData(t, read)
+		assert.Equal(t, size-1, lcDictSize(data), chType)
+	}
+}
+
+// limitWriter takes left bytes and fails then.
+type limitWriter struct{ left, taken int }
+
+func (w *limitWriter) Write(b []byte) (int, error) {
+	n := min(len(b), w.left)
+	w.left -= n
+	w.taken += n
+	if n < len(b) {
+		return n, io.ErrShortWrite
+	}
+	return n, nil
+}
+
+func TestLowCardinalityWriteToCount(t *testing.T) {
+	c := NewString().LowCardinality()
+	c.AppendMulti("a", "b", "a")
+	size, err := c.WriteTo(io.Discard)
+	require.NoError(t, err)
+	for left := range int(size) {
+		w := limitWriter{left: left}
+		n, err := c.WriteTo(&w)
+		require.ErrorIs(t, err, io.ErrShortWrite)
+		assert.Equal(t, int64(w.taken), n, "failed after %d bytes", left)
+	}
+}
+
+// Row 0 of a nullable dictionary, for NULL, has the empty string too: no value gets its key.
+func TestLowCardinalityNullableRemoveReadTwiceEmpty(t *testing.T) {
+	const chType = "LowCardinality(Nullable(String))"
+	prefix, data := columnData(t, kindsColumn(t, kindsCase{chType: chType}, []any{"same", "sam2", ""}))
+	data = bytes.Replace(data, []byte("sam2"), []byte("same"), 1)
+	read, err := readKindsColumn(chType, ColumnHeader{}, 3, append(prefix, data...))
+	require.NoError(t, err)
+	read.Remove(2)
+	_, _ = columnData(t, read)
+	require.NoError(t, read.AppendAny(""))
+	require.NoError(t, read.AppendAny(nil))
+	requireRows(t, kindsColumn(t, kindsCase{chType: chType}, []any{"same", "same", "", nil}), read)
 }
