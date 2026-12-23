@@ -90,6 +90,9 @@ func TestReadFromBytesMemoryIsNotReused(t *testing.T) {
 	for name, use := range map[string]func(c *Base[uint64]){
 		"read":         func(c *Base[uint64]) { readBlock(t, c, 50, uint64Block(7, 50)) },
 		"append":       func(c *Base[uint64]) { c.Reset(); c.Append(7) },
+		"remove":       func(c *Base[uint64]) { c.Remove(1); c.Append(7) },
+		"delete":       func(c *Base[uint64]) { c.Delete(0, 1) },
+		"set":          func(c *Base[uint64]) { c.SetAt(0, 7) },
 		"gather twice": func(c *Base[uint64]) { c.gather([]int{1, 0}); c.gather([]int{1, 0}); c.gather([]int{0, 1}) },
 	} {
 		c := New[uint64]()
@@ -97,5 +100,41 @@ func TestReadFromBytesMemoryIsNotReused(t *testing.T) {
 		require.NoError(t, err)
 		use(c)
 		assert.Equal(t, before, data, name)
+	}
+
+	text := []byte("\x01a\x02bc\x01d")
+	beforeText := slices.Clone(text)
+	for name, use := range map[string]func(c *String){
+		"read":              func(c *String) { readBlock(t, c, 1, []byte("\x01z")) },
+		"append":            func(c *String) { c.Reset(); c.Append("z") },
+		"remove and append": func(c *String) { c.Remove(1); c.Append("z") },
+		"delete":            func(c *String) { c.Delete(0, 1) },
+		"delete func":       func(c *String) { c.DeleteFunc(func(row int) bool { return row == 0 }) },
+		"gather twice":      func(c *String) { c.gather([]int{2, 0}); c.gather([]int{1, 0}); c.gather([]int{0, 1}) },
+	} {
+		c := NewString()
+		_, err := c.ReadFromBytes(3, text)
+		require.NoError(t, err)
+		use(c)
+		assert.Equal(t, beforeText, text, name)
+	}
+}
+
+// A type name of a Dynamic is kept with its column in the pool, not in memory
+// that the next block is read into.
+func TestDynamicTypeNamesAreNotReused(t *testing.T) {
+	first, second, dst := NewDynamic(), NewDynamic(), NewDynamic()
+	first.AppendMulti("a", int64(1))
+	second.AppendMulti(uint8(1), float32(2))
+	roundTripDynamicJSON(t, first, dst)
+	held := slices.Clone(dst.variant.columns)
+	names := make([]string, len(held))
+	for i, col := range held {
+		names[i] = string(col.Type())
+	}
+	dst.Reset()
+	roundTripDynamicJSON(t, second, dst)
+	for i, col := range held {
+		assert.Equal(t, names[i], string(col.Type()))
 	}
 }

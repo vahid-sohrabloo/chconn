@@ -248,12 +248,16 @@ func (c *LowCardinality[T]) endBatchDelete() {
 
 // Dicts get dictionary data
 // each key is an index of the dictionary
+//
+// NOTE: the slice is only valid until the next block is read.
 func (c *LowCardinality[T]) Dicts() []T {
 	return c.readDict
 }
 
 // Keys get keys of data
 // each key is an index of the dictionary
+//
+// NOTE: the slice is only valid until the next block is read.
 func (c *LowCardinality[T]) Keys() []uint32 {
 	return c.keys
 }

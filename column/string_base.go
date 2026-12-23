@@ -26,8 +26,10 @@ type StringBase[T ~string] struct {
 	// in: bare, the values one after another as from revision 54492, or each
 	// with its length in front, as before.
 	vals []byte
-	pos  []stringPos
-	bare bool
+	// aliased is set while vals is memory of the caller of ReadFromBytes.
+	aliased bool
+	pos     []stringPos
+	bare    bool
 	// bareNext is the layout Reset sets, that of the last read or write.
 	bareNext             bool
 	gatherVals           []byte
@@ -169,7 +171,7 @@ func (c *StringBase[T]) ScanValue(row int, value reflect.Value) error {
 		return nil
 	case reflect.Slice:
 		if val.Type().Elem().Kind() == reflect.Uint8 {
-			val.SetBytes(c.rowBytes(row))
+			val.SetBytes(c.RowBytes(row))
 			return nil
 		}
 	case reflect.Interface:
@@ -199,6 +201,8 @@ func (c *StringBase[T]) rowBytes(row int) []byte {
 	return c.vals[pos.start:pos.end]
 }
 
+// Each calls f with every row until it returns false. The bytes are only valid
+// until f returns: they are the memory of the column.
 func (c *StringBase[T]) Each(f func(i int, b []byte) bool) {
 	for i, p := range c.pos {
 		if !f(i, c.vals[p.start:p.end]) {
@@ -272,6 +276,7 @@ func (c *StringBase[T]) AppendMulti(v ...T) {
 //
 // its equal to data = data[:n]
 func (c *StringBase[T]) Remove(n int) {
+	c.unalias()
 	if n < 0 {
 		n = 0 // Cannot keep negative elements
 	}
@@ -306,6 +311,7 @@ func (c *StringBase[T]) Remove(n int) {
 }
 
 func (c *StringBase[T]) Delete(start, end int) {
+	c.unalias()
 	if start >= c.NumRow() || start >= end {
 		return
 	}
@@ -339,6 +345,7 @@ func (c *StringBase[T]) Delete(start, end int) {
 }
 
 func (c *StringBase[T]) DeleteFunc(del func(row int) bool) {
+	c.unalias()
 	if c.NumRow() == 0 {
 		return
 	}
@@ -381,6 +388,7 @@ func (c *StringBase[T]) DeleteFunc(del func(row int) bool) {
 }
 
 func (c *StringBase[T]) startBatchDelete() {
+	c.unalias()
 	c.indexRemoveKeepIndex = 0
 }
 
@@ -481,12 +489,22 @@ func (c *StringBase[T]) LowCardinality[R interface{ *LowCardinality[T] }]() R {
 // However, writing data requires a reset after each write.
 func (c *StringBase[T]) Reset() {
 	c.numRow = 0
+	if c.aliased {
+		// Memory of the caller, which is not to be written to.
+		c.vals, c.aliased = nil, false
+	}
 	c.vals = c.vals[:0]
 	c.pos = c.pos[:0]
-	c.vals = c.vals[:0]
 	// The column is empty: lay the values appended next out as the last
 	// read or write, so writing them back needs no conversion.
 	c.bare = c.bareNext
+}
+
+// unalias copies vals before a change when it is the caller's ReadFromBytes buffer.
+func (c *StringBase[T]) unalias() {
+	if c.aliased {
+		c.vals, c.aliased = slices.Clone(c.vals), false
+	}
 }
 
 // SetWriteBufferSize set write buffer (number of bytes)
@@ -555,6 +573,7 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 // gather replaces the rows by the rows idx names, in order; -1 is the empty
 // string.
 func (c *StringBase[T]) gather(idx []int) {
+	c.unalias()
 	size := 0
 	for _, j := range idx {
 		if j >= 0 {
@@ -808,6 +827,7 @@ func (c *StringBase[T]) ReadFromBytes(num int, data []byte) (int, error) {
 		off = end
 	}
 	c.vals = data[:off:off] // cap==len so any later append reallocates (never writes into the alias)
+	c.aliased = true
 	c.numRow = num
 	return off, nil
 }

@@ -77,7 +77,7 @@ func (c *FixedString) RowBytes(row int) []byte {
 }
 
 func (c *FixedString) rowBytes(row int) []byte {
-	return c.vals[row*c.size : (row+1)*c.size]
+	return c.vals[row*c.size : (row+1)*c.size : len(c.vals)]
 }
 
 // RowAny returns the value of the given row as a string.

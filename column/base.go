@@ -109,6 +109,7 @@ func (c *Base[T]) Append(v T) {
 //
 // NOTE: Row number start from zero
 func (c *Base[T]) SetAt(row int, v T) {
+	c.unalias()
 	c.values[row] = v
 }
 
@@ -153,6 +154,7 @@ func (c *Base[T]) AppendMulti(v ...T) {
 //
 // its equal to data = data[:n]
 func (c *Base[T]) Remove(n int) {
+	c.unalias()
 	if c.NumRow() == 0 || c.NumRow() <= n {
 		return
 	}
@@ -162,6 +164,7 @@ func (c *Base[T]) Remove(n int) {
 
 // Delete removes rows in the range [start, end) from the column.
 func (c *Base[T]) Delete(start, end int) {
+	c.unalias()
 	if c.NumRow() == 0 || c.NumRow() <= start {
 		return
 	}
@@ -175,6 +178,7 @@ func (c *Base[T]) Delete(start, end int) {
 }
 
 func (c *Base[T]) startBatchDelete() {
+	c.unalias()
 	c.indexRemoveKeepIndex = 0
 }
 
@@ -193,6 +197,7 @@ func (c *Base[T]) endBatchDelete() {
 
 // Remove inserted values
 func (c *Base[T]) DeleteFunc(del func(row int) bool) {
+	c.unalias()
 	if c.NumRow() == 0 {
 		return
 	}
@@ -249,6 +254,13 @@ func (c *Base[T]) Reset() {
 	c.values = c.values[:0]
 }
 
+// unalias copies values before a change when it is the caller's ReadFromBytes buffer.
+func (c *Base[T]) unalias() {
+	if c.aliased {
+		c.values, c.aliased = slices.Clone(c.values), false
+	}
+}
+
 // SetWriteBufferSize set write buffer (number of rows)
 // this buffer only used for writing.
 // By setting this buffer, you will avoid allocating the memory several times.
@@ -275,6 +287,7 @@ func (c *Base[T]) ReadRaw(num int) error {
 // gather replaces the rows by the rows idx names, in order; -1 is the
 // default value.
 func (c *Base[T]) gather(idx []int) {
+	c.unalias()
 	out := helper.ResetSlice(c.gatherData, len(idx), false)
 	var zero T
 	for i, j := range idx {
@@ -283,9 +296,6 @@ func (c *Base[T]) gather(idx []int) {
 		} else {
 			out[i] = c.values[j]
 		}
-	}
-	if c.aliased {
-		c.values, c.aliased = nil, false
 	}
 	c.gatherData, c.values = c.values, out
 	c.numRow = len(idx)

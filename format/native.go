@@ -305,6 +305,7 @@ func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo,
 				return fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
 			}
 			if err := col.ReadRaw(int(numRows)); err != nil {
+				col.Reset() // part of this block over the last one
 				return fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
 			if got := col.NumRow(); got != int(numRows) {

@@ -138,6 +138,7 @@ func readBlockFromBytes(plain []byte, into []column.ColumnCore) (numRows int, co
 				return 0, nil, 0, fmt.Errorf("native: read header for column %q: %w", string(nameCopy), err)
 			}
 			if err := col.ReadRaw(int(nRows)); err != nil {
+				col.Reset() // part of this block over the last one
 				return 0, nil, 0, fmt.Errorf("native: read data for column %q: %w", string(nameCopy), err)
 			}
 			br.off += len(remaining) - bytesRdr.Len()

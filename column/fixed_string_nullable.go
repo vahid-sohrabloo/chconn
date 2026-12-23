@@ -124,6 +124,8 @@ func (c *FixedStringNullable) ReadNil(value []bool) []bool {
 }
 
 // DataNil returns the null flags of the current block.
+//
+// NOTE: the slice is only valid until the next block is read.
 func (c *FixedStringNullable) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }

@@ -182,6 +182,7 @@ func (b *block) readColumnsData(needValidateData bool, columns ...column.ColumnC
 		}
 		err = col.ReadRaw(int(b.NumRows))
 		if err != nil {
+			col.Reset() // part of this block over the last one
 			return fmt.Errorf("read data %q: %w", col.Name(), err)
 		}
 	}

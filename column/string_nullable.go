@@ -143,6 +143,8 @@ func (c *StringNullable[T]) ReadNil(value []bool) []bool {
 }
 
 // DataNil get all nil state in this block
+//
+// NOTE: the slice is only valid until the next block is read.
 func (c *StringNullable[T]) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }
