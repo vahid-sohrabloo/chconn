@@ -291,6 +291,10 @@ func (c *MapBase) RowAny(row int) any {
 }
 
 func (c *MapBase) Scan(row int, dest any) error {
+	if d, ok := dest.(*any); ok {
+		*d = c.RowAny(row)
+		return nil
+	}
 	val := reflect.ValueOf(dest)
 	return c.ScanValue(row, val)
 }
