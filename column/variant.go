@@ -251,8 +251,7 @@ func (c *Variant) memberFor(value any, takes func(ColumnCore) bool) ColumnCore {
 // timeRanker is a column of dates or times, or one that holds such columns.
 type timeRanker interface {
 	// timeRank orders columns by how much they keep of the times at side of a
-	// value. One whose range does not reach a time is below all that hold them;
-	// 0 is no time column.
+	// value; 0 is no time column, or no times. Ranks can be added.
 	timeRank(times valueTimes, side string) int
 }
 
@@ -293,10 +292,8 @@ func (t valueTimes) add(side string, v reflect.Value, open map[unsafe.Pointer]bo
 	if v.IsNil() || open[at] || v.Kind() == reflect.Slice && !mayHoldTimes(v.Type().Elem()) {
 		return
 	}
-	if v.Kind() != reflect.Slice || holdsInterface(v.Type()) {
-		open[at] = true
-		defer delete(open, at)
-	}
+	open[at] = true
+	defer delete(open, at)
 	switch v.Kind() {
 	case reflect.Pointer:
 		t.add(side, v.Elem(), open)

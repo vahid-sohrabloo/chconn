@@ -101,6 +101,14 @@ func TestVariantTimeMember(t *testing.T) {
 	v = NewVariant(dt64(9).Array(), allMilli)
 	require.NoError(t, v.AppendAny(many))
 	assert.Equal(t, 1, allMilli.NumRow())
+	// The member that keeps more of them, when none keeps all.
+	some := dt64(3).Array()
+	v = NewVariant(dt64(9).Array(), some)
+	far := time.Date(2280, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, v.AppendAny([]time.Time{time.Unix(0, 1), far, far}))
+	assert.Equal(t, 1, some.NumRow())
+	type nested []nested
+	require.NoError(t, NewVariant(NewDynamic().Array()).AppendAny(nested{}))
 	cyclic := map[string]any{}
 	cyclic["a"] = cyclic
 	require.Error(t, NewVariant(NewMapBase(NewString(), NewDynamic())).AppendAny(cyclic))

@@ -176,9 +176,9 @@ func (c *Date[T]) canAppend(value any) bool {
 }
 
 func (c *Date[T]) timeRank(times valueTimes, side string) int {
-	// Above all, a column that keeps every time as it is; then one whose range
-	// reaches them; then the one with the most precision.
-	const inRange, exact = 100, 10_000
+	// First how many times are in the range of the column, then how many it
+	// keeps as they are, then its precision.
+	const inRange, exact = 1 << 36, 1 << 8
 	if len(times[side]) == 0 {
 		return 0
 	}
@@ -193,20 +193,17 @@ func (c *Date[T]) timeRank(times valueTimes, side string) int {
 	case types.Date32:
 		rank = 2
 	}
-	allInRange, allExact := true, true
 	for _, t := range times[side] {
 		// Out of range, a value is the nearest one the type has. As it is
 		// read: a DateTime64 of 1970-01-01 is read as no time.
 		held := zero.FromTime(t, c.precision).ToTime(time.UTC, c.precision)
 		lost := held.Sub(t).Abs()
-		allInRange = allInRange && lost < cut
-		allExact = allExact && lost == 0
-	}
-	if allInRange {
-		rank += inRange
-	}
-	if allExact {
-		rank += exact
+		if lost < cut {
+			rank += inRange
+		}
+		if lost == 0 {
+			rank += exact
+		}
 	}
 	return rank
 }

@@ -74,7 +74,7 @@ func (c *ArrayBase) AppendAny(value any) error {
 		err := c.dataColumn.AppendAny(item)
 		if err != nil {
 			c.dataColumn.Remove(start)
-			return fmt.Errorf("cannot append array item %v: %w", item, err)
+			return fmt.Errorf("cannot append array item of type %T: %w", item, err)
 		}
 	}
 

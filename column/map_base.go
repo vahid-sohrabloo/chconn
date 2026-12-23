@@ -113,6 +113,9 @@ func (c *MapBase) canAppend(value any) bool {
 func canAppendZero(c ColumnCore, t reflect.Type) bool {
 	inner := t
 	for inner.Kind() == reflect.Slice {
+		if inner == inner.Elem() {
+			return true // type S []S has no innermost type
+		}
 		inner = inner.Elem()
 	}
 	if _, ok := c.(*Tuple); ok || inner.Kind() == reflect.Interface {

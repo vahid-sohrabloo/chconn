@@ -435,6 +435,7 @@ func TestJSONRowBeforeInsert(t *testing.T) {
 	assert.Equal(t, []any{
 		map[string]any{"a": int64(1)}, map[string]any{"a": "x", "b": int64(2)}, map[string]any{"a": int64(3)},
 	}, j.Data())
+	assert.JSONEq(t, `{"a":"x","b":"2"}`, string(j.ToJSON(1, false, nil)))
 	require.Error(t, j.AppendAny((*JSONValue)(nil)))
 	assert.Equal(t, 3, j.NumRow())
 }
