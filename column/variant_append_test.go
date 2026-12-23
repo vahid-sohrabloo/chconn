@@ -123,3 +123,32 @@ func TestVariantTimeJustBefore1970(t *testing.T) {
 		}
 	}
 }
+
+// A Tuple that is refused leaves nothing in its columns: the next row would get it.
+func TestTupleAppendAnyRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		column    ColumnCore
+		good, bad any
+	}{
+		"Tuple": {NewTuple(NewVariant(NewString(), New[uint8]()), NewDynamic()), []any{uint8(1), "a"}, []any{uint8(2), struct{}{}}},
+		"Array": {NewArrayBase(NewTuple(New[uint8](), NewDynamic())),
+			[]any{[]any{uint8(1), "a"}}, []any{[]any{uint8(2), "b"}, []any{uint8(3), struct{}{}}}},
+		"Map": {NewMapBase(NewString(), NewTuple(New[uint8](), NewDynamic())),
+			map[string]any{"k": []any{uint8(1), "a"}}, map[string]any{"k": []any{uint8(2), struct{}{}}}},
+		"Variant": {NewVariant(NewTuple(NewVariant(NewString(), New[uint8]()), NewDynamic())),
+			[]any{uint8(1), "a"}, []any{uint8(2), struct{}{}}},
+		"Tuple2": {NewTuple2[types.Tuple2[uint8, any]](New[uint8](), NewDynamic()),
+			[]any{uint8(1), "a"}, []any{uint8(2), struct{}{}}},
+		"Tuple3": {NewTuple3[types.Tuple3[uint8, uint8, any]](New[uint8](), New[uint8](), NewDynamic()),
+			[]any{uint8(1), uint8(1), "a"}, []any{uint8(2), uint8(2), struct{}{}}},
+	} {
+		require.NoError(t, tc.column.AppendAny(tc.good), name)
+		want := tc.column.RowAny(0)
+		require.Error(t, tc.column.AppendAny(tc.bad), name)
+		require.NoError(t, tc.column.AppendAny(tc.good), name)
+		require.NoError(t, tc.column.ValidateInsert(), name)
+		require.Equal(t, 2, tc.column.NumRow(), name)
+		assert.Equal(t, want, tc.column.RowAny(0), name)
+		assert.Equal(t, want, tc.column.RowAny(1), name)
+	}
+}

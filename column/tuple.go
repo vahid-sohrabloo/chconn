@@ -400,11 +400,20 @@ func (c *Tuple) AppendAny(value any) error {
 		item := sliceVal.Index(i).Interface()
 		err := c.columns[i].AppendAny(item)
 		if err != nil {
+			removeLast(c.columns[:i]...)
 			return fmt.Errorf("cannot append %dth item to tuple %v: %w", i, item, err)
 		}
 	}
 
 	return nil
+}
+
+// removeLast removes the last row of the columns: what a tuple that was refused
+// left in them.
+func removeLast(columns ...ColumnCore) {
+	for _, col := range columns {
+		col.Remove(col.NumRow() - 1)
+	}
 }
 
 // WriteTo write data to ClickHouse.
