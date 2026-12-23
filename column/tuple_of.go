@@ -128,12 +128,9 @@ func (c *TupleOf[T]) setFields() error {
 	var fields []reflect.StructField
 	var names, elements []string
 	for f := range t.Fields() {
-		element, _, _ := strings.Cut(f.Tag.Get("db"), ",")
-		if !f.IsExported() || element == "-" {
+		element, ok := elementName(&f)
+		if !ok {
 			continue
-		}
-		if element == "" {
-			element = f.Name
 		}
 		fields = append(fields, f)
 		names = append(names, f.Name)
@@ -185,6 +182,16 @@ func (c *TupleOf[T]) setFields() error {
 		return errors.New(strings.Join(wrong, "; "))
 	}
 	return nil
+}
+
+// elementName returns the name of the element of a field, or false for a field
+// without a column.
+func elementName(f *reflect.StructField) (string, bool) {
+	name, _, _ := strings.Cut(f.Tag.Get("db"), ",")
+	if name == "" {
+		name = f.Name
+	}
+	return name, f.IsExported() && name != "-"
 }
 
 // NewNestedOf create a new nested of Nested(T1,T2,.....,Tn) ClickHouse data type
@@ -504,7 +511,7 @@ func (c *TupleOf[T]) fixedStringSize(value any) (size int, ok, isRow bool) {
 			continue
 		}
 		n, ok := fixedStringSize(f.col, f.fieldValue(unsafe.Add(unsafe.Pointer(p), f.offset)))
-		if !ok {
+		if !ok && !holdsCustomColumn(f.col) {
 			return 0, false, true
 		}
 		size = max(size, n)

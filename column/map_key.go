@@ -42,18 +42,63 @@ func hashableKey(v any) any {
 	case reflect.Slice:
 		return listKey(val)
 	}
-	if val.Comparable() {
+	if val.Comparable() && (!canHoldPointer(val.Type()) || !hasPointer(val)) {
 		return v
 	}
 	if val.Kind() == reflect.Array {
 		return itemsKey(val.Len(), val.Index)
 	}
-	for _, field := range val.Fields() {
-		if !field.CanInterface() {
-			return &v
+	var fields []reflect.Value
+	for f, field := range val.Fields() {
+		if _, ok := elementName(&f); ok {
+			fields = append(fields, field)
 		}
 	}
-	return itemsKey(val.NumField(), val.Field)
+	if len(fields) == 0 {
+		return &v
+	}
+	return itemsKey(len(fields), func(i int) reflect.Value { return fields[i] })
+}
+
+// canHoldPointer reports whether hasPointer can be true for a value of type t.
+func canHoldPointer(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return true
+	case reflect.Array:
+		return canHoldPointer(t.Elem())
+	case reflect.Struct:
+		for f := range t.Fields() {
+			if f.IsExported() && canHoldPointer(f.Type) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasPointer reports whether a struct or array has a pointer among its elements:
+// another read of the same row has another pointer.
+func hasPointer(val reflect.Value) bool {
+	switch val.Kind() {
+	case reflect.Pointer:
+		return true
+	case reflect.Interface:
+		return !val.IsNil() && hasPointer(val.Elem())
+	case reflect.Array:
+		for i := range val.Len() {
+			if hasPointer(val.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for f, field := range val.Fields() {
+			if _, ok := elementName(&f); ok && hasPointer(field) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // listKey returns an array of the items of a list, or for items that cannot be in

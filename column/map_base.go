@@ -296,7 +296,8 @@ func (c *MapBase) endBatchDelete() {
 //   - [1][2]any{{"a", 1}} for a Map, its entries, and [0]struct{Map *map[K]V}{} for
 //     an empty one of a typed column
 //
-// A Nullable element of a Tuple in a key is the value or nil, not a pointer.
+// A Nullable element of a Tuple in a key is the value or nil, not a pointer: the
+// struct of a typed Tuple with a pointer, list or map is an array of its elements.
 func (c *MapBase) RowAny(row int) any {
 	var lastOffset uint64
 	if row != 0 {
