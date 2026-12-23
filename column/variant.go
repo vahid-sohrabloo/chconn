@@ -682,20 +682,27 @@ func (c *Variant) followHeader(header []helper.ColumnData) {
 	// none before it has a header. Those left go by name too, and SetColumnHeader
 	// checks their types.
 	order := make([]int, len(header))
-	var left []int
+	left := make([]int, len(header))
 	names := make([]string, len(header))
 	for i, t := range header {
-		names[i] = oneName(memberType(t))
-		if len(byName[names[i]]) == 0 { // the column has no name
-			names[i] = oneName(t.ChType)
-		}
-		if at := byName[names[i]]; len(at) == 1 {
-			order[i] = at[0]
-			delete(byName, names[i])
-		} else {
-			left = append(left, i)
-		}
+		left[i], names[i] = i, oneName(memberType(t))
 	}
+	pair := func(i int) bool {
+		at := byName[names[i]]
+		if len(at) != 1 {
+			return false
+		}
+		order[i] = at[0]
+		delete(byName, names[i])
+		return true
+	}
+	left = slices.DeleteFunc(left, pair)
+	left = slices.DeleteFunc(left, func(i int) bool {
+		if len(byName[names[i]]) == 0 { // the column has no name
+			names[i] = oneName(header[i].ChType)
+		}
+		return pair(i)
+	})
 	slices.SortStableFunc(left, func(a, b int) int { return strings.Compare(names[a], names[b]) })
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		for _, from := range byName[name] {

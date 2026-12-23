@@ -151,6 +151,21 @@ func TestVariantHeaderWithNames(t *testing.T) {
 	assert.Equal(t, "`b,c` Tuple(a UInt8)", string(memberType(helper.ColumnData{Name: []byte("b,c"), ChType: []byte("Tuple(a UInt8)")})))
 }
 
+// A member without a name does not take the place of one that has the name.
+func TestVariantHeaderWithSomeNames(t *testing.T) {
+	member := func() *Tuple {
+		col := NewTuple(New[uint8]())
+		setType(t, col, "Tuple(select UInt8)")
+		return col
+	}
+	unnamed, named := member(), member()
+	named.SetName([]byte("z"))
+	v := NewVariant(unnamed, named)
+	setType(t, v, "Variant(A Tuple(`select` UInt8), Tuple(`select` UInt8))")
+	assert.Same(t, named, v.Columns()[0])
+	assert.Same(t, unnamed, v.Columns()[1])
+}
+
 func TestDynamicReadHeaderWithoutServerInfo(t *testing.T) {
 	w := readerwriter.NewWriter()
 	w.Uint64(2)
