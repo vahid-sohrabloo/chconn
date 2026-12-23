@@ -104,13 +104,10 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		{"name_predeclared.go", "NamePredeclared: string is a predeclared identifier"},
 		{"name_self.go", "NameSelf: chgen:name cannot be the row struct's own name"},
 		{"name_dup.go", "NameDupB: columns struct SharedColumns is already generated for NameDupA"},
-		{"map_tuple_size.go", `MapTupleSize.V: map value: chconn's typed Tuple columns take 2 to 5 elements, not 1 in "Tuple(String)"`},
-		{"map_tuple_fields.go", `MapTupleFields.V: map value: incompatible: NamedScore for "Tuple(String, Float32)" ` +
-			`needs exactly the untagged fields Col1 to Col2`},
-		{"map_tuple_tag.go", `MapTupleTag.V: map value: incompatible: TaggedScore for "Tuple(String, Float32)" ` +
-			`needs exactly the untagged fields Col1 to Col2`},
+		{"map_tuple_size.go", `MapTupleSize.V: map value: incompatible: ThreeScore has 2 exported fields without db:"-", ` +
+			`"Tuple(String, Float32, Int8)" has 3 elements`},
+		{"map_tuple_scalar.go", `MapTupleScalar.V: map value: incompatible: string for "Tuple(String, Float32)" is not a struct`},
 		{"map_tuple_elem.go", `MapTupleElem.V: map value: IntScore.Col2: incompatible: Go type "int32" cannot map to chtype "Float32"`},
-		{"map_tuple_ptr.go", `MapTuplePtr.V: map value: PtrScore.Col2: *float32 on "Nullable(Float32)" cannot be a typed Tuple element`},
 		{"map_tuple_json.go", `MapTupleJSON.V: map value: JSONScore.Col1: json.RawMessage on "JSON" cannot be a typed Tuple element`},
 		{"map_tuple_json_array.go", `MapTupleJSONArray.V: map value: JSONArrayScore.Col1: []json.RawMessage on "Array(JSON)" ` +
 			`cannot be a typed Tuple element`},
