@@ -252,12 +252,21 @@ func (c *Date[T]) Row(row int) time.Time {
 	return c.values[row].ToTime(c.Location(), c.precision)
 }
 
+// addMade is for times about to be added. The first of a column starts anew: the
+// rows before it were removed.
+func (c *Date[T]) addMade() {
+	if c.numRow == 0 {
+		c.made = 0
+	}
+	c.made |= 1 << c.precision
+}
+
 // Append value for insert
 func (c *Date[T]) Append(v time.Time) {
 	c.preHookAppend()
 	var val T
 	c.values = append(c.values, val.FromTime(v, c.precision))
-	c.made |= 1 << c.precision
+	c.addMade()
 	c.numRow++
 }
 
@@ -332,12 +341,15 @@ func (c *Date[T]) AppendAny(value any) error {
 
 // AppendMulti value for insert
 func (c *Date[T]) AppendMulti(v ...time.Time) {
+	if len(v) == 0 {
+		return
+	}
 	c.preHookAppendMulti(len(v))
 	var val T
 	for _, v := range v {
 		c.values = append(c.values, val.FromTime(v, c.precision))
 	}
-	c.made |= 1 << c.precision
+	c.addMade()
 	c.numRow += len(v)
 }
 

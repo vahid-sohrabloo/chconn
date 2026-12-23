@@ -143,6 +143,36 @@ func TestDateOfTwoPrecisions(t *testing.T) {
 	require.ErrorContains(t, col.ValidateInsert(), "precision 0")
 }
 
+// Times that are no longer in the column, or were never, do not count.
+func TestDatePrecisionOfRemovedRows(t *testing.T) {
+	v := time.UnixMilli(1234).UTC()
+	for name, empty := range map[string]func(*Date[types.DateTime64]){
+		"Remove":      func(c *Date[types.DateTime64]) { c.Append(v); c.Remove(0) },
+		"Delete":      func(c *Date[types.DateTime64]) { c.Append(v); c.Delete(0, 1) },
+		"DeleteFunc":  func(c *Date[types.DateTime64]) { c.Append(v); c.DeleteFunc(func(int) bool { return true }) },
+		"gather":      func(c *Date[types.DateTime64]) { c.Append(v); c.gather(nil) },
+		"AppendMulti": func(c *Date[types.DateTime64]) { c.AppendMulti() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, multi := range []bool{false, true} {
+				c := date64()
+				empty(c)
+				c.SetPrecision(3)
+				if multi {
+					c.AppendMulti(v)
+				} else {
+					c.Append(v)
+				}
+				c.SetPrecision(6)
+				c.AppendMulti() // nor after a row
+				setType(t, c, "DateTime64(3)")
+				require.NoError(t, c.ValidateInsert())
+				assert.Equal(t, []time.Time{v}, c.Data())
+			}
+		})
+	}
+}
+
 // The type of a member of a Dynamic is of SetType too.
 func TestDynamicDatePrecision(t *testing.T) {
 	member := date64()
