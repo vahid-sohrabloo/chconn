@@ -326,13 +326,49 @@ type tryAppender[T any] interface {
 // tryAppend appends v by tryAppend of c, or by Append when c has none or is a column
 // of the user: that one has the tryAppend of the column that it embeds.
 func tryAppend[T any](c Column[T], v T) error {
-	if c.canRefuse() && !isCustomColumn(c) {
+	if c.canRefuse() {
+		if isCustomColumn(c) {
+			return tryCustom(c, 1, func() error {
+				c.Append(v)
+				return nil
+			})
+		}
 		if t, ok := c.(tryAppender[T]); ok {
 			return t.tryAppend(v)
 		}
 	}
 	c.Append(v)
 	return nil
+}
+
+// tryCustom calls add, which appends n values to a column of another package. If
+// that refuses one, the rows and the error it keeps are taken out again.
+func tryCustom(col ColumnCore, n int, add func() error) error {
+	c, _ := col.(interface {
+		AppendErr() error
+		clearAppendErr()
+	})
+	if c != nil {
+		if err := c.AppendErr(); err != nil { // not of these values
+			return err
+		}
+	}
+	rows := col.NumRow()
+	err := add()
+	if err == nil && c != nil {
+		err = c.AppendErr()
+	}
+	if added := col.NumRow() - rows; err == nil && added != n {
+		err = fmt.Errorf("the column added %d rows", added)
+	}
+	if err == nil {
+		return nil
+	}
+	col.Remove(rows)
+	if c != nil {
+		c.clearAppendErr()
+	}
+	return err
 }
 
 func (c *column) AppendErr() error {

@@ -52,8 +52,20 @@ func (c *ArrayBase) canRefuse() bool {
 
 // appendItems appends one row of the items v, or none when one is refused.
 func appendItems[T any](c *ArrayBase, v []T) error {
+	custom := isCustomColumn(c.dataColumn)
+	if custom && c.dataColumn.canRefuse() {
+		err := tryCustom(c.dataColumn, len(v), func() error {
+			c.dataColumn.(Column[T]).AppendMulti(v...)
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("cannot append array items: %w", err)
+		}
+		c.AppendLen(len(v))
+		return nil
+	}
 	dataColumn, ok := c.dataColumn.(tryAppender[T])
-	if !ok || isCustomColumn(c.dataColumn) {
+	if !ok || custom {
 		c.AppendLen(len(v))
 		c.dataColumn.(Column[T]).AppendMulti(v...)
 		return nil

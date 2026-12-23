@@ -405,7 +405,7 @@ func (c *TupleOf[T]) AppendMulti(v ...T) {
 func (f *tupleField) tryAppend(p unsafe.Pointer) error {
 	switch {
 	case f.custom:
-		return f.tryCustom(func() error {
+		return tryCustom(f.col, 1, func() error {
 			f.appendField(p)
 			return nil
 		})
@@ -419,39 +419,9 @@ func (f *tupleField) tryAppend(p unsafe.Pointer) error {
 // tryAppendAny is tryAppend for a value that AppendAny of the column converts.
 func (f *tupleField) tryAppendAny(v any) error {
 	if f.custom {
-		return f.tryCustom(func() error { return f.col.AppendAny(v) })
+		return tryCustom(f.col, 1, func() error { return f.col.AppendAny(v) })
 	}
 	return f.col.AppendAny(v)
-}
-
-// tryCustom calls add, which appends a value to a column of another package. If
-// that refuses the value, the row and the error it keeps are taken out again.
-func (f *tupleField) tryCustom(add func() error) error {
-	c, _ := f.col.(interface {
-		AppendErr() error
-		clearAppendErr()
-	})
-	if c != nil {
-		if err := c.AppendErr(); err != nil { // not of this row
-			return err
-		}
-	}
-	rows := f.col.NumRow()
-	err := add()
-	if err == nil && c != nil {
-		err = c.AppendErr()
-	}
-	if added := f.col.NumRow() - rows; err == nil && added != 1 {
-		err = fmt.Errorf("the column added %d rows", added)
-	}
-	if err == nil {
-		return nil
-	}
-	f.col.Remove(rows)
-	if c != nil {
-		c.clearAppendErr()
-	}
-	return err
 }
 
 func (c *TupleOf[T]) canAppend(value any) bool {

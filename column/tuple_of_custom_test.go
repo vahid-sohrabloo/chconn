@@ -284,3 +284,22 @@ func TestTupleOfCustomColumnScan(t *testing.T) {
 	assert.Equal(t, row{1.23, int64(200), []any{"a"}}, got)
 	assert.Equal(t, row{types.Decimal64(123), int64(2), []any{"a"}}, c.Row(0))
 }
+
+// A list or map of a custom column leaves out a refused row, also on its own.
+func TestCustomColumnRefusedInListAndMap(t *testing.T) {
+	list := column.NewArray[any](labels{column.NewVariant(column.NewString())})
+	require.NoError(t, list.AppendAny([]any{"a"}))
+	require.Error(t, list.AppendAny([]any{"a", 1.5, "b"}))
+	require.NoError(t, list.ValidateInsert())
+	list.Append([]any{1.5})
+	require.Error(t, list.ValidateInsert())
+	assert.Equal(t, [][]any{{"a"}}, list.Data())
+
+	m := column.NewMap[string, any](column.NewString(), labels{column.NewVariant(column.NewString())})
+	require.NoError(t, m.AppendAny(map[string]any{"k": "a"}))
+	require.Error(t, m.AppendAny(map[string]any{"k": 1.5, "l": "a"}))
+	require.NoError(t, m.ValidateInsert())
+	m.Append(map[string]any{"k": 1.5})
+	require.Error(t, m.ValidateInsert())
+	assert.Equal(t, []map[string]any{{"k": "label a"}}, m.Data())
+}
