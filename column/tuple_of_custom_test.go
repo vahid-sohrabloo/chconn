@@ -1,0 +1,177 @@
+package column_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/column"
+)
+
+// timesTen embeds a column and changes its Row and Append.
+type timesTen struct{ *column.Base[int64] }
+
+func (c timesTen) Append(v int64)    { c.Base.Append(v * 10) }
+func (c timesTen) Row(row int) int64 { return c.Base.Row(row) + 1 }
+
+// userID has another type than the column it embeds.
+type userID struct{ name string }
+
+type userIDColumn struct{ column.String }
+
+func (c *userIDColumn) Append(v userID)    { c.String.Append(v.name) }
+func (c *userIDColumn) Row(row int) userID { return userID{c.String.Row(row)} }
+
+// wrapped has only the interface of the column.
+type wrapped struct{ column.Column[string] }
+
+func (c wrapped) Row(row int) string { return "<" + c.Column.Row(row) + ">" }
+
+type nullIfZero struct{ *column.BaseNullable[int64] }
+
+func (c nullIfZero) AppendP(v *int64) {
+	if v != nil && *v == 0 {
+		v = nil
+	}
+	c.BaseNullable.AppendP(v)
+}
+
+// labels is a Variant that changes what it is given.
+type labels struct{ *column.Variant }
+
+func (c labels) Append(v any) {
+	if s, ok := v.(string); ok {
+		v = "label " + s
+	}
+	c.Variant.Append(v)
+}
+
+// positive has no row for some values.
+type positive struct{ *column.Base[int8] }
+
+func (c positive) Append(v int8) {
+	if v > 0 {
+		c.Base.Append(v)
+	}
+}
+
+func TestTupleOfCustomColumns(t *testing.T) {
+	type row struct {
+		Tens  int64
+		User  userID
+		Text  string
+		Null  *int64
+		Label any
+	}
+	c := column.NewTupleOf[row](
+		timesTen{column.New[int64]()},
+		&userIDColumn{},
+		wrapped{column.NewString()},
+		nullIfZero{column.New[int64]().Nullable()},
+		labels{column.NewVariant(column.New[int64](), column.NewString())},
+	)
+	zero, one := int64(0), int64(1)
+	c.Append(row{1, userID{"a"}, "x", &zero, "l"})
+	require.NoError(t, c.AppendAny(row{2, userID{"b"}, "y", &one, int64(5)}))
+	want := []row{{11, userID{"a"}, "<x>", nil, "label l"}, {21, userID{"b"}, "<y>", &one, int64(5)}}
+	assert.Equal(t, want, c.Data())
+	assert.Equal(t, want[1], c.Row(1))
+	a := c.Array()
+	a.AppendLen(2)
+	assert.Equal(t, [][]row{want}, a.Data())
+
+	require.Error(t, c.AppendAny(row{Label: errors.New("no")}))
+	assert.Equal(t, 2, c.NumRow())
+	assert.Equal(t, want, c.Data())
+}
+
+func TestTupleOfCustomColumnWithoutRow(t *testing.T) {
+	type row struct {
+		ID    int64
+		Count int8
+	}
+	id, count := column.New[int64](), positive{column.New[int8]()}
+	c := column.NewTupleOf[row](id, count)
+	c.Append(row{1, 1})
+	require.ErrorContains(t, c.AppendAny(row{2, -1}), "field Count")
+	require.NoError(t, c.ValidateInsert())
+	c.Append(row{3, -1})
+	require.ErrorContains(t, c.ValidateInsert(), "field Count")
+	assert.Equal(t, 1, id.NumRow())
+	assert.Equal(t, []row{{1, 1}}, c.Data())
+}
+
+func TestTupleOfCustomColumnOfOtherType(t *testing.T) {
+	type row struct{ User string }
+	c := column.NewTupleOf[row](&userIDColumn{})
+	require.EqualError(t, c.AppendErr(), "column.NewTupleOf[column_test.row]: field User is string, "+
+		"but its column *column_test.userIDColumn has values of type column_test.userID")
+}
+
+// deepStack needs more stack than a new goroutine has, so the stack is moved
+// during the call.
+type deepStack struct{ *column.Base[int64] }
+
+//go:noinline
+func (c deepStack) grow(n int) int {
+	var buf [4 << 10]byte
+	if n > 0 {
+		buf[n] = byte(c.grow(n - 1))
+	}
+	return int(buf[n])
+}
+
+func (c deepStack) Row(row int) int64 { return c.Base.Row(row + c.grow(8)) }
+func (c deepStack) Append(v int64)    { c.Base.Append(v + int64(c.grow(8))) }
+
+// The row a TupleOf reads or appends is on the stack, which moves when it grows.
+func TestTupleOfStackGrowth(t *testing.T) {
+	type row struct {
+		A int64
+		B *string
+		C int64
+		D string
+	}
+	newRow := func(deep bool) *column.TupleOf[row] {
+		a, c := column.ColumnCore(column.New[int64]()), column.ColumnCore(column.New[int64]())
+		if deep {
+			a, c = deepStack{column.New[int64]()}, deepStack{column.New[int64]()}
+		}
+		return column.NewTupleOf[row](a, column.NewString().Nullable(), c, column.NewString())
+	}
+	s := "b"
+	want := row{1, &s, 3, "d"}
+	src := newRow(true)
+	src.Append(want)
+	for range 100 {
+		got, dst := make(chan row), newRow(true)
+		go func() { got <- src.Row(0) }()
+		require.Equal(t, want, <-got)
+		go func() {
+			dst.Append(want)
+			got <- dst.Data()[0]
+		}()
+		require.Equal(t, want, <-got)
+	}
+	// Any depth of the stack, with the columns that have no checks.
+	var at func(depth int) row
+	at = func(depth int) row {
+		if depth > 0 {
+			var pad [40]byte
+			pad[depth%40] = 1
+			r := at(depth - 1)
+			r.A += int64(pad[(depth+1)%40])
+			return r
+		}
+		c := newRow(false)
+		c.Append(want)
+		return c.Row(0)
+	}
+	for depth := range 300 {
+		got := make(chan row)
+		go func() { got <- at(depth) }()
+		require.Equal(t, want, <-got, "depth %d", depth)
+	}
+}

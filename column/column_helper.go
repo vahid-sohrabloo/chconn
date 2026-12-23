@@ -53,6 +53,9 @@ type ColumnCore interface {
 	writeBinaryDataTo(w *readerwriter.Writer)
 	appendRowBinary(b []byte, row int) ([]byte, error)
 	gather(idx []int)
+	// fieldAccessFor returns how a TupleOf moves the values of self, which is the
+	// column or one that embeds it, to and from fields of type t; nil if it can't.
+	fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess
 }
 
 // Column is a generic interface for typed ClickHouse columns.
