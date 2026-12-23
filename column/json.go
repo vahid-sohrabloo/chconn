@@ -509,21 +509,9 @@ func (c *JSON) appendJSONValue(jv *JSONValue) error {
 	if c.rows == 0 {
 		c.takeTypedPaths()
 	}
-	rows, paths := c.rows, len(c.dynamicPaths)
 	c.rows++
 	if err := c.appendPaths(jv); err != nil {
-		c.rows = rows
-		for _, col := range c.typedColumns {
-			col.Remove(rows)
-		}
-		for _, path := range c.dynamicPaths[paths:] {
-			delete(c.dynamicPathIndex, path)
-		}
-		c.dynamicPaths = c.dynamicPaths[:paths]
-		c.dynamicColumns = c.dynamicColumns[:paths]
-		for _, col := range c.dynamicColumns {
-			col.Remove(rows)
-		}
+		c.Remove(c.rows - 1)
 		return err
 	}
 	c.preHookAppend()
@@ -589,6 +577,7 @@ func (c *JSON) appendToDynamic(path string, val any) error {
 	if !ok {
 		// Create new dynamic column for this path
 		dynamicCol := NewDynamic()
+		dynamicCol.pathRow = c.rows
 		idx = len(c.dynamicPaths)
 		c.dynamicPaths = append(c.dynamicPaths, path)
 		c.dynamicColumns = append(c.dynamicColumns, dynamicCol)
@@ -1077,6 +1066,13 @@ func (c *JSON) Remove(n int) {
 		c.jsonStrings.Remove(n)
 		return
 	}
+	// The paths that only rows removed have.
+	paths := len(c.dynamicPaths)
+	for paths > 0 && c.dynamicColumns[paths-1].pathRow > n {
+		paths--
+		delete(c.dynamicPathIndex, c.dynamicPaths[paths])
+	}
+	c.dynamicPaths, c.dynamicColumns = c.dynamicPaths[:paths], c.dynamicColumns[:paths]
 	for _, col := range c.typedColumns {
 		col.Remove(n)
 	}

@@ -146,3 +146,71 @@ func TestJSONAppendAfterRefusedVersion(t *testing.T) {
 	roundTripDynamicJSON(t, col, dst)
 	require.Equal(t, map[string]any{"a": int64(7)}, dst.RowAny(0))
 }
+
+// A refused row adds no path, and no type of a path, to a JSON at any depth.
+func TestJSONRefusedRowAddsNoPath(t *testing.T) {
+	type object = map[string]any
+	header := func(col ColumnCore) string {
+		require.NoError(t, col.ValidateInsert())
+		w := readerwriter.NewWriter()
+		w.Server = &shared.ServerInfo{}
+		col.HeaderWriter(w)
+		return w.Output().String()
+	}
+	for _, tc := range []struct {
+		chType    string
+		good, bad any // of j
+	}{
+		{"JSON", object{"a": int64(1)}, object{"b": "x", "a": "x"}},
+		{"JSON(k JSON)", object{"k": object{"a": int64(1)}}, object{"k": object{"b": "x", "a": "x"}}},
+		{"Array(JSON)", []any{object{"a": int64(1)}, object{}}, []any{object{"a": "x"}, object{"b": "x"}}},
+		{"Map(String, JSON)", object{"m": object{"a": int64(1)}}, object{"m": object{"a": "x", "b": "x"}}},
+		{"Variant(Int64, JSON)", object{"a": int64(1)}, object{"b": "x", "a": "x"}},
+		{"Dynamic", int64(1), "x"},
+	} {
+		col := typedJSON(t, "JSON(j "+tc.chType+", z Int64)")
+		good, bad := object{"j": tc.good, "z": int64(2), "p": int64(3)}, object{"j": tc.bad, "p": "x", "q": "x"}
+		require.NoError(t, col.AppendAny(good), tc.chType)
+		require.NoError(t, col.AppendAny(good), tc.chType)
+		want := header(col)
+		require.ErrorContains(t, col.AppendAny(bad), `append nil to typed path "z"`, tc.chType)
+		require.Equal(t, want, header(col), tc.chType)
+		require.NoError(t, col.AppendAny(good), tc.chType)
+		require.Equal(t, want, header(col), tc.chType)
+		require.Equal(t, 3, col.NumRow())
+		require.Equal(t, col.RowAny(0), col.RowAny(2), tc.chType)
+
+		// Paths that rows have stay, also when those rows moved.
+		moved := object{"j": tc.bad, "p": "x", "q": "x", "z": int64(4)}
+		require.NoError(t, col.AppendAny(moved), tc.chType)
+		row := col.RowAny(3)
+		col.Delete(0, 3)
+		require.Error(t, col.AppendAny(bad), tc.chType)
+		require.Equal(t, 1, col.NumRow())
+		require.Equal(t, row, col.RowAny(0), tc.chType)
+		col.Reset()
+		require.NoError(t, col.AppendAny(moved), tc.chType)
+		require.Error(t, col.AppendAny(bad), tc.chType)
+		require.Equal(t, row, col.RowAny(0), tc.chType)
+	}
+
+	// Nor do they to a block read.
+	src, read := typedJSON(t, "JSON(z Int64)"), typedJSON(t, "JSON(z Int64)")
+	good := object{"a": int64(1), "z": int64(2)}
+	require.NoError(t, src.AppendAny(good))
+	roundTripDynamicJSON(t, src, read)
+	want := header(read)
+	require.Error(t, read.AppendAny(object{"a": "x", "b": "x"}))
+	require.Equal(t, want, header(read))
+	require.NoError(t, read.AppendAny(object{"a": "x", "z": int64(3)}))
+	require.Error(t, read.AppendAny(object{"a": 1.5}))
+	require.Equal(t, any(good), read.RowAny(0))
+	require.Equal(t, any(object{"a": "x", "z": int64(3)}), read.RowAny(1))
+	require.NoError(t, read.ValidateInsert())
+
+	// A value that the column of its type refuses adds no type either.
+	d := NewDynamic()
+	want = header(d)
+	require.Error(t, d.AppendAny((*int64)(nil)))
+	require.Equal(t, want, header(d))
+}
