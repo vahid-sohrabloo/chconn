@@ -422,6 +422,7 @@ func (c *JSON) Reset() {
 	if c.sharedData != nil {
 		c.sharedData.Reset()
 	}
+	c.write = jsonWrite{dynamic: c.write.dynamic[:0]}
 	c.takeTypedPaths()
 }
 
@@ -966,10 +967,8 @@ func (c *JSON) WriteTo(w io.Writer) (int64, error) {
 	if c.serializationVersion == jsonStringSerializationVersion {
 		return c.jsonStrings.WriteTo(prefixedStringsWriter(w))
 	}
-	write := c.write
-	c.write = jsonWrite{dynamic: write.dynamic[:0]}
-	if write.err != nil {
-		return 0, write.err
+	if c.write.err != nil {
+		return 0, c.write.err
 	}
 	// Object mode: write typed columns then dynamic columns
 	var n int64
@@ -980,15 +979,15 @@ func (c *JSON) WriteTo(w io.Writer) (int64, error) {
 		}
 		n += nw
 	}
-	for _, i := range write.dynamic {
+	for _, i := range c.write.dynamic {
 		nw, err := c.dynamicColumns[i].WriteTo(w)
 		if err != nil {
 			return n, fmt.Errorf("json: write dynamic path %q: %w", c.dynamicPaths[i], err)
 		}
 		n += nw
 	}
-	if write.shared != nil {
-		nw, err := write.shared.WriteTo(prefixedStringsWriter(w))
+	if c.write.shared != nil {
+		nw, err := c.write.shared.WriteTo(prefixedStringsWriter(w))
 		n += nw
 		if err != nil {
 			return n, fmt.Errorf("json: write shared data: %w", err)

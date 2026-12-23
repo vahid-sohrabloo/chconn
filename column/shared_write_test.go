@@ -521,3 +521,31 @@ func TestEncodeSharedTypeDepth(t *testing.T) {
 		}
 	}
 }
+
+// Every WriteTo after a HeaderWriter writes the same bytes: a column may be in
+// a Tuple twice.
+func TestJSONWriteColumnTwice(t *testing.T) {
+	for _, typ := range []string{"JSON", "JSON(max_dynamic_paths=2)", "JSON(max_dynamic_paths=1)", "JSON(max_dynamic_paths=0)"} {
+		want := map[string]any{"a": int64(1), "b": "x", "c": true}
+		j := jsonOfType(t, typ, want)
+		tuple := NewTuple(j, j)
+		require.NoError(t, tuple.ValidateInsert(), typ)
+		var b bytes.Buffer
+		w := readerwriter.NewWriter()
+		tuple.HeaderWriter(w)
+		_, err := w.WriteTo(&b)
+		require.NoError(t, err)
+		_, err = tuple.WriteTo(&b)
+		require.NoError(t, err)
+
+		first, second := jsonOfType(t, typ), jsonOfType(t, typ)
+		out := NewTuple(first, second)
+		require.NoError(t, out.ReadHeader(readerwriter.NewReader(&b), &shared.ServerInfo{}))
+		require.NoError(t, out.ReadRaw(1), typ)
+		assert.Equal(t, []any{want}, first.Data(), typ)
+		assert.Equal(t, []any{want}, second.Data(), typ)
+
+		j.Reset()
+		assert.Nil(t, j.write.shared, typ)
+	}
+}
