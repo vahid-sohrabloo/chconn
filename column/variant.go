@@ -502,9 +502,10 @@ func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
 		return fixedStringSizes(value, -1, func(int) ColumnCore { return c.Column() })
 	case *Tuple:
 		return fixedStringSizes(value, len(c.columns), func(i int) ColumnCore { return c.columns[i] })
-	case interface{ Columns() []ColumnCore }: // Tuple1 to Tuple5
+	case interface{ Columns() []ColumnCore }: // Tuple1 to Tuple5, TupleOf
 		columns := c.Columns()
-		if len(columns) == 1 {
+		// A Tuple1 takes the value of its column, not a list of one.
+		if _, isTupleOf := col.(interface{ refusesValues() bool }); len(columns) == 1 && !isTupleOf {
 			return fixedStringSize(columns[0], value)
 		}
 		if _, ok := value.([]any); ok {
