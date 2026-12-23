@@ -508,7 +508,8 @@ func (r *sharedReader) readJSONType(t *sharedType, depth int) error {
 	}
 	if n > sharedMaxTypedPaths {
 		//nolint:err113
-		return fmt.Errorf("shared variant: JSON of %d typed paths, more than %d", n, sharedMaxTypedPaths)
+		r.limitErr = fmt.Errorf("shared variant: JSON of %d typed paths, more than %d", n, sharedMaxTypedPaths)
+		return r.limitErr
 	}
 	if t.elems, t.names, err = r.elems(depth, n, true); err != nil {
 		return err

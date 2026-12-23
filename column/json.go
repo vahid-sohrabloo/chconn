@@ -222,6 +222,7 @@ func (c *JSON) takeTypedPaths() {
 	if c.deferred == nil {
 		return
 	}
+	c.changed()
 	c.rows = 0
 	c.typedPaths, c.typedColumns = c.deferred.paths, c.deferred.columns
 	c.deferred = nil
@@ -436,6 +437,12 @@ func (c *JSON) Reset() {
 	}
 	c.changed()
 	c.takeTypedPaths()
+}
+
+// SetType set clickhouse type
+func (c *JSON) SetType(v []byte) {
+	c.changed()
+	c.column.SetType(v)
 }
 
 // changed is called for every change of the rows or the type.
@@ -1166,6 +1173,7 @@ func (c *JSON) batchDeleteKeep(start, end int) {
 }
 
 func (c *JSON) endBatchDelete() {
+	c.changed() // the function that chooses the rows may have validated them
 	if c.isStringSerialization() {
 		c.jsonStrings.endBatchDelete()
 		return

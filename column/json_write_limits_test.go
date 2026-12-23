@@ -181,3 +181,68 @@ func TestJSONAppendPathOfSharedData(t *testing.T) {
 	assert.Equal(t, []string{"a"}, out.dynamicPaths)
 	assert.Equal(t, j.Data(), out.Data())
 }
+
+func headerBytes(c ColumnCore) []byte {
+	w := readerwriter.NewWriter()
+	c.HeaderWriter(w)
+	return w.Output().Bytes()
+}
+
+// The choice of what to send is made again after every change.
+func TestJSONChoosesAgain(t *testing.T) {
+	const noPaths = "JSON(max_dynamic_paths=0)"
+	j := jsonOfType(t, "JSON(max_dynamic_paths=1)", map[string]any{"p": int64(7)})
+	require.NoError(t, j.ValidateInsert())
+	j.SetType([]byte(noPaths))
+	require.NoError(t, j.ValidateInsert())
+	assert.Empty(t, j.write.dynamic, "SetType")
+
+	j = jsonOfType(t, "JSON", map[string]any{"p": int64(7)})
+	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(p Int64)")}))
+	j.Remove(0)
+	headerBytes(j)
+	require.NoError(t, j.ValidateInsert())
+	assert.NotPanics(t, func() { headerBytes(j) }, "the typed paths of the new type")
+
+	j = jsonOfType(t, noPaths, map[string]any{"p": int64(7)}, map[string]any{"p": int64(8)})
+	j.DeleteFunc(func(row int) bool {
+		require.NoError(t, j.ValidateInsert())
+		return row == 0
+	})
+	require.NoError(t, j.ValidateInsert())
+	assert.Equal(t, 1, j.write.shared.NumRow(), "DeleteFunc")
+}
+
+// The rows of a Dynamic that was read must still be of the types in the header.
+func TestDynamicReadChangedAfterHeader(t *testing.T) {
+	read := func() *Dynamic {
+		src := NewDynamic()
+		src.AppendMulti(int64(7), int64(8))
+		data := bytes.NewBuffer(headerBytes(src))
+		_, err := src.WriteTo(data)
+		require.NoError(t, err)
+		d := NewDynamic()
+		require.NoError(t, d.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
+		require.NoError(t, d.ReadHeader(readerwriter.NewReader(data), &shared.ServerInfo{Timezone: "UTC"}))
+		require.NoError(t, d.ReadRaw(2))
+		return d
+	}
+	d := read()
+	headerBytes(d)
+	d.Remove(1)
+	_, err := d.WriteTo(io.Discard)
+	require.NoError(t, err)
+	d.Append(1.5)
+	_, err = d.WriteTo(io.Discard)
+	require.ErrorContains(t, err, "changed after the header")
+	headerBytes(d)
+	_, err = d.WriteTo(io.Discard)
+	require.NoError(t, err)
+
+	d = read()
+	headerBytes(d)
+	d.Reset()
+	n, err := d.WriteTo(io.Discard)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+}
