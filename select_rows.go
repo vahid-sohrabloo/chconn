@@ -96,6 +96,9 @@ type Rows interface {
 	// dest can include pointers to core types, values implementing the Scanner
 	// interface, and nil. nil will skip the value entirely. It is an error to
 	// call Scan without first calling Next() and checking that it returned true.
+	//
+	// A NULL sets a *any and a **T to nil, calls Scan(nil) of a sql.Scanner, and
+	// sets a plain *T to its zero value. A *[]byte gets a new slice for each row.
 	Scan(dest ...any) error
 
 	// Values returns the decoded row values. As with Scan(), it is an error to
@@ -182,6 +185,9 @@ func (r *baseRows) Scan(dest ...any) error {
 		return err
 	}
 	for i, dst := range dest {
+		if dst == nil {
+			continue
+		}
 		if err := columns[i].Scan(r.currentRow, dst); err != nil {
 			err := ScanArgError{ColumnIndex: i, Err: err}
 			r.fatal(err)

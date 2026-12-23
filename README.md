@@ -290,7 +290,7 @@ The pool implements the same `Select`, `Insert`, `Query`, `Exec` methods as a si
 | String | `column.NewString()` |
 | FixedString(N) | `column.New[[N]byte]()` |
 | Date, Date32 | `column.NewDate[types.Date]()`, `column.NewDate[types.Date32]()` |
-| DateTime, DateTime64 | `column.NewDate[types.DateTime]()`, `column.NewDate[types.DateTime64]()` |
+| DateTime, DateTime64 | `column.NewDate[types.DateTime]()`, `column.NewDate[types.DateTime64]().SetPrecision(3)` (for `DateTime64(3)`) |
 | Time, Time64 | `column.New[types.ChTime]()`, `column.New[types.ChTime64]()` |
 | UUID | `column.New[types.UUID]()` |
 | IPv4, IPv6 | `column.New[types.IPv4]()`, `column.New[types.IPv6]()` |

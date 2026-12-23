@@ -140,7 +140,25 @@ func TestColMapping_DateTime(t *testing.T) {
 		info, err := colMapping("time.Time", "DateTime64(3)")
 		require.NoError(t, err)
 		assert.Equal(t, "*column.Date[types.DateTime64]", info.fieldType)
-		assert.Equal(t, "column.NewDate[types.DateTime64]()", info.constructor)
+		assert.Equal(t, "column.NewDate[types.DateTime64]().SetPrecision(3)", info.constructor)
+	})
+
+	t.Run("time.Time/DateTime64(6, 'UTC')", func(t *testing.T) {
+		info, err := colMapping("time.Time", "DateTime64(6, 'UTC')")
+		require.NoError(t, err)
+		assert.Equal(t, "column.NewDate[types.DateTime64]().SetPrecision(6)", info.constructor)
+	})
+
+	t.Run("time.Time/DateTime64 written in other ways", func(t *testing.T) {
+		for chType, precision := range map[string]string{
+			"DateTime64(09)": "9", "DateTime64( 3 )": "3", "DateTime64(3 , 'UTC')": "3", "DateTime64(00)": "0",
+		} {
+			info, err := colMapping("time.Time", chType)
+			require.NoError(t, err)
+			assert.Equal(t, "column.NewDate[types.DateTime64]().SetPrecision("+precision+")", info.constructor)
+		}
+		_, err := colMapping("time.Time", "DateTime64('UTC')")
+		require.ErrorContains(t, err, "precision")
 	})
 
 	t.Run("uint32/DateTime", func(t *testing.T) {
@@ -449,7 +467,7 @@ func TestColMapping_NullableDateTime(t *testing.T) {
 		info, err := colMapping("*time.Time", "Nullable(DateTime64(3))")
 		require.NoError(t, err)
 		assert.Equal(t, "*column.DateNullable[types.DateTime64]", info.fieldType)
-		assert.Equal(t, "column.NewDate[types.DateTime64]().Nullable()", info.constructor)
+		assert.Equal(t, "column.NewDate[types.DateTime64]().SetPrecision(3).Nullable()", info.constructor)
 	})
 }
 

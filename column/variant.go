@@ -314,7 +314,6 @@ func timeScoreOf(col ColumnCore, times []time.Time) timeScore {
 type timeScore struct {
 	inRange   int // how many are in the range of the column
 	exact     int // how many it keeps as they are
-	zero      int // how many are read as no time
 	precision int // of the column
 }
 
@@ -322,7 +321,6 @@ func (s timeScore) better(o timeScore) bool {
 	return cmp.Or(
 		cmp.Compare(s.inRange, o.inRange),
 		cmp.Compare(s.exact, o.exact),
-		cmp.Compare(o.zero, s.zero),
 		cmp.Compare(s.precision, o.precision),
 	) > 0
 }
@@ -711,7 +709,7 @@ func (c *Variant) RowPos(row int) (columnIndex uint8, columnRow int) {
 func (c *Variant) Scan(row int, dest any) error {
 	columnIndex, columnRow := c.RowPos(row)
 	if columnRow == -1 {
-		return nil
+		return scanNull(dest)
 	}
 	return c.columns[columnIndex].Scan(columnRow, dest)
 }

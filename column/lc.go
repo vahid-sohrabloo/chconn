@@ -141,7 +141,7 @@ func (c *LowCardinality[T]) addLastDictRow() uint32 {
 		key--
 	}
 	c.readDict = append(c.readDict, stored)
-	if !refused {
+	if !refused && stored == stored { //nolint:gocritic // a NaN could not be deleted
 		c.dict[stored] = key
 	}
 	return key
@@ -204,6 +204,15 @@ func (c *LowCardinality[T]) dropUnused() {
 	}
 	if !slices.Contains(newKeys, unused) {
 		return
+	}
+	if fixed := c.fixedDict(); len(c.dict) < len(c.readDict)-mapOffset && (fixed == nil || len(fixed.tooLong) == 0) {
+		// A dictionary that was read can have a value twice. The map has the last
+		// one: change it to one that stays.
+		for i, stored := range c.readDict[mapOffset:] {
+			if key, ok := c.dict[stored]; ok && newKeys[i+mapOffset] != unused && newKeys[int(key)+mapOffset] == unused {
+				c.dict[stored] = uint32(i)
+			}
+		}
 	}
 
 	kept := 0
@@ -508,14 +517,12 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 		c.keys = c.keys[:0]
 	}
 	c.readDict = c.dictColumn.Read(c.readDict)
-	for i, value := range c.readDict {
-		if c.nullable {
-			// Key 0 is NULL; non-null map keys are offset by Append.
-			if i == 0 {
-				continue
-			}
-			c.dict[value] = uint32(i - 1)
-		} else {
+	mapOffset := 0
+	if c.nullable {
+		mapOffset = 1 // Key 0 is NULL; non-null map keys are offset by Append.
+	}
+	for i, value := range c.readDict[min(mapOffset, len(c.readDict)):] {
+		if value == value { //nolint:gocritic // a NaN could not be deleted
 			c.dict[value] = uint32(i)
 		}
 	}
@@ -667,7 +674,7 @@ func (c *LowCardinality[T]) WriteTo(w io.Writer) (int64, error) {
 	c.indices.setKeys(c.keys)
 	nwt, err := c.indices.WriteTo(w)
 	if err != nil {
-		return n, fmt.Errorf("error writing indices: %w", err)
+		return n + nwt, fmt.Errorf("error writing indices: %w", err)
 	}
 	return n + nwt, err
 }
