@@ -259,11 +259,11 @@ func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) boo
 		times = c.timesOf(v)
 		defer c.timesOf(nil) // v is the caller's
 	default:
-		times = make(valueTimes)
-		times.add("", reflect.ValueOf(value), make(map[timesAt]bool))
-		if len(times) == 0 {
+		walk := timeWalk{times: make(valueTimes), seen: make(map[timesAt]bool)}
+		if !walk.add("", reflect.ValueOf(value)) || walk.endless {
 			return best
 		}
+		times = walk.times
 	}
 	bestRank := timeRankOf(best, times, "")
 	for _, col := range c.columns[first+1:] {
@@ -308,63 +308,76 @@ type timesAt struct {
 	n int
 }
 
-func (t valueTimes) count() int {
-	n := 0
-	for _, times := range t {
-		n += len(times)
-	}
-	return n
+// timeWalk collects the times in a value: a time.Time, or slices, arrays, maps
+// and pointers of them.
+type timeWalk struct {
+	times valueTimes
+	// seen is true for what the walk is inside of, and false for a part without
+	// times, which is walked only once.
+	seen map[timesAt]bool
+	// endless is set for a value that contains itself: no column can hold it.
+	endless bool
 }
 
-// add adds the times in v: a time.Time, or slices, arrays, maps and pointers of
-// them. seen holds what v is inside of, so that a value that contains itself
-// has an end, and the parts without times, which are walked only once.
-func (t valueTimes) add(side string, v reflect.Value, seen map[timesAt]bool) {
+// add adds the times in v and reports whether there are any.
+func (w *timeWalk) add(side string, v reflect.Value) (found bool) {
+	if w.endless {
+		return false
+	}
 	switch v.Kind() {
 	case reflect.Struct:
-		if tm, ok := reflect.TypeAssert[time.Time](v); ok {
-			t[side] = append(t[side], tm)
+		tm, ok := reflect.TypeAssert[time.Time](v)
+		if ok {
+			w.times[side] = append(w.times[side], tm)
 		}
-		return
+		return ok
 	case reflect.Interface:
-		t.add(side, v.Elem(), seen)
-		return
+		return w.add(side, v.Elem())
 	case reflect.Array:
 		for i := range v.Len() {
-			t.add(side, v.Index(i), seen)
+			found = w.add(side, v.Index(i)) || found
 		}
-		return
+		return found
 	case reflect.Pointer, reflect.Map, reflect.Slice:
+		return !v.IsNil() && w.addShared(side, v)
 	default:
-		return
+		return false
+	}
+}
+
+// addShared is add for a pointer, a map or a slice, which can come up again.
+func (w *timeWalk) addShared(side string, v reflect.Value) (found bool) {
+	if v.Kind() == reflect.Slice && !mayHoldTimes(v.Type().Elem()) {
+		return false
 	}
 	at := timesAt{v.Type(), v.UnsafePointer(), 0}
 	if v.Kind() == reflect.Slice {
 		at.n = v.Len()
 	}
-	if v.IsNil() || seen[at] || v.Kind() == reflect.Slice && !mayHoldTimes(v.Type().Elem()) {
-		return
+	if inside, ok := w.seen[at]; ok {
+		w.endless = inside
+		return false
 	}
-	seen[at] = true
-	before := t.count()
-	defer func() {
-		if t.count() != before {
-			delete(seen, at)
-		}
-	}()
+	w.seen[at] = true
 	switch v.Kind() {
 	case reflect.Pointer:
-		t.add(side, v.Elem(), seen)
+		found = w.add(side, v.Elem())
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			t.add(side+"k", it.Key(), seen)
-			t.add(side+"v", it.Value(), seen)
+			found = w.add(side+"k", it.Key()) || found
+			found = w.add(side+"v", it.Value()) || found
 		}
 	case reflect.Slice:
 		for i := range v.Len() {
-			t.add(side, v.Index(i), seen)
+			found = w.add(side, v.Index(i)) || found
 		}
 	}
+	if found {
+		delete(w.seen, at)
+	} else {
+		w.seen[at] = false
+	}
+	return found
 }
 
 // mayHoldTimes is false for the types of plain values, so that a long slice of

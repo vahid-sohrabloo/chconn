@@ -1,6 +1,7 @@
 package column
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -152,4 +153,29 @@ func TestVariantTimeMember(t *testing.T) {
 	v = NewVariant(milli, n)
 	require.NoError(t, v.AppendAny(int64(5)))
 	assert.Equal(t, 1, n.NumRow())
+}
+
+func TestTimeWalk(t *testing.T) {
+	tm := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	walk := func(value any) *timeWalk {
+		w := &timeWalk{times: make(valueTimes), seen: make(map[timesAt]bool)}
+		w.add("", reflect.ValueOf(value))
+		return w
+	}
+
+	// The two slices start at the same place, and one has no times.
+	s := []any{int64(1), tm}
+	w := walk([]any{s[:1], s, s[:1], s})
+	require.False(t, w.endless)
+	require.Len(t, w.times[""], 2)
+
+	// A value that contains itself, also as another type.
+	inner := []any{nil, tm}
+	outer := map[string]any{"a": inner}
+	inner[0] = outer
+	require.True(t, walk([]any{inner, outer}).endless)
+	type named map[string]any
+	self := map[string]any{"t": tm}
+	self["self"] = named(self)
+	require.True(t, walk(self).endless)
 }
