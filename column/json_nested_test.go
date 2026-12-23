@@ -284,3 +284,46 @@ func TestJSONScanNestedPointer(t *testing.T) {
 	require.ErrorContains(t, src.Scan(0, &number), "unsupported scan destination")
 	require.Nil(t, number)
 }
+
+// A Dynamic can have the object at a typed path in its shared data.
+func TestJSONScanSharedDynamicObject(t *testing.T) {
+	const chType = "JSON(j Dynamic(max_types=0))"
+	type nested struct {
+		T uint8 `json:"t"`
+	}
+	read := func(data string) *JSON {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		shared := NewSharedVariant()
+		src.typedColumns[0] = NewDynamic(shared)
+		require.NoError(t, src.AppendAny(map[string]any{}))
+		src.typedColumns[0].Remove(0) // for the encoded value
+		require.NoError(t, shared.AppendAny(data))
+		roundTripDynamicJSON(t, src, dst)
+		return dst
+	}
+	object := read(string(sharedJSONValue))
+	var got struct {
+		J nested `json:"j"`
+	}
+	require.NoError(t, object.Scan(0, &got))
+	require.Equal(t, uint8(5), got.J.T)
+	var pointer struct {
+		J *nested `json:"j"`
+	}
+	require.NoError(t, object.Scan(0, &pointer))
+	require.Equal(t, &nested{5}, pointer.J)
+
+	var wrong struct {
+		J struct {
+			T []int64 `json:"t"`
+		} `json:"j"`
+	}
+	require.ErrorContains(t, object.Scan(0, &wrong), `"j"`)
+	require.ErrorContains(t, read(string(sharedJSONValue[:len(sharedJSONValue)-1])).Scan(0, &got), `"j"`)
+
+	number := read("\x02\x05") // a UInt16 needs another byte
+	require.ErrorContains(t, number.Scan(0, &got), `"j"`)
+	got.J.T = 1
+	require.NoError(t, read("\x01\x05").Scan(0, &got)) // a UInt8 is not an object
+	require.Equal(t, uint8(1), got.J.T)
+}

@@ -198,7 +198,11 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 		if !ok {
 			continue
 		}
-		if col, colRow := objectColumn(c.typedColumns[i], row); col != nil {
+		col, colRow, err := objectColumn(c.typedColumns[i], row)
+		if err != nil {
+			return nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
+		}
+		if col != nil {
 			if err := col.Scan(colRow, dest.FieldByIndex(idx).Addr().Interface()); err != nil {
 				return nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
 			}
@@ -208,12 +212,18 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 	return objects, nil
 }
 
-// objectColumn returns the JSON column that has the row of col, and its row
-// there, or nil when the row is not an object.
-func objectColumn(col ColumnCore, row int) (object *JSON, objectRow int) {
+// objectColumn returns the column that has the object of the row of col, and its
+// row there, or nil when the row is not an object.
+func objectColumn(col ColumnCore, row int) (object ColumnCore, objectRow int, err error) {
 	switch c := col.(type) {
 	case *JSON:
-		return c, row
+		return c, row, nil
+	case *SharedVariant:
+		v, err := c.rowValue(row)
+		if _, ok := v.(map[string]any); !ok {
+			return nil, 0, err
+		}
+		return c, row, nil
 	case *Dynamic:
 		return objectColumn(c.member(row))
 	case *Variant:
@@ -221,7 +231,7 @@ func objectColumn(col ColumnCore, row int) (object *JSON, objectRow int) {
 			return objectColumn(c.columns[i], memberRow)
 		}
 	}
-	return nil, 0
+	return nil, 0, nil
 }
 
 func (c *JSON) scanIntoMap(row int, dest reflect.Value) error {
