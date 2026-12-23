@@ -43,6 +43,9 @@ func (c *SharedVariant) Scan(row int, dest any) error {
 	if err != nil {
 		return err
 	}
+	if v == nil {
+		return scanNull(dest)
+	}
 	switch d := dest.(type) {
 	case *any:
 		*d = v

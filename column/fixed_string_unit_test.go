@@ -121,9 +121,9 @@ func TestFixedStringAppendAny(t *testing.T) {
 	assert.True(t, n.RowIsNil(0))
 	assert.Equal(t, "a\x00\x00\x00", *n.RowP(1))
 
-	var got any
+	got := any("old")
 	require.NoError(t, n.Scan(0, &got))
-	assert.Equal(t, "\x00\x00\x00\x00", got)
+	assert.Nil(t, got)
 }
 
 func TestFixedStringVariantSelection(t *testing.T) {

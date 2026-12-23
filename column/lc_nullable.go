@@ -102,6 +102,18 @@ func (c *LowCardinalityNullable[T]) RowIsNil(row int) bool {
 }
 
 func (c *LowCardinalityNullable[T]) Scan(row int, dest any) error {
+	if c.RowIsNil(row) {
+		switch d := dest.(type) {
+		case *any, sql.Scanner:
+			return scanNull(dest)
+		case *[]byte:
+			err := c.dictColumn.Scan(0, d)
+			if len(*d) == 0 {
+				*d = nil // as of a Nullable(String)
+			}
+			return err
+		}
+	}
 	switch d := dest.(type) {
 	case *T:
 		*d = c.Row(row)

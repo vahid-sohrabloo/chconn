@@ -89,6 +89,10 @@ func (c *FixedStringNullable) Scan(row int, dest any) error {
 		*d = &b
 		return nil
 	case *any:
+		if c.RowIsNil(row) {
+			*d = nil
+			return nil
+		}
 		*d = c.Row(row)
 		return nil
 	case sql.Scanner:
@@ -100,7 +104,12 @@ func (c *FixedStringNullable) Scan(row int, dest any) error {
 	if ok, err := scanIntoPointer(dest, c.RowIsNil(row), func(d any) error { return c.dataColumn.Scan(row, d) }); ok {
 		return err
 	}
-	if err := c.dataColumn.Scan(row, dest); err == nil {
+	data := c.dataColumn
+	if c.RowIsNil(row) {
+		// The server may have a value below a NULL.
+		data, row = &FixedString{size: data.size, vals: make([]byte, data.size)}, 0
+	}
+	if err := data.Scan(row, dest); err == nil {
 		return nil
 	}
 	return ErrScanType{

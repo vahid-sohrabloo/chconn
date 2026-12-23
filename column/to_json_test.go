@@ -92,7 +92,7 @@ func TestAppendedDynamicReads(t *testing.T) {
 	require.NoError(t, d.Scan(3, &s))
 	assert.Equal(t, "y", s)
 	require.NoError(t, d.Scan(1, &s))
-	assert.Equal(t, "y", s, "a NULL leaves the value, as in a Variant")
+	assert.Empty(t, s, "a NULL is the zero value")
 	var a any
 	require.NoError(t, d.Scan(2, &a))
 	assert.Equal(t, int32(3), a)

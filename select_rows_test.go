@@ -2,6 +2,7 @@ package chconn
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -976,4 +977,80 @@ func TestRowToLax(t *testing.T) {
 		assert.Equal(t, "John", slice[i].First)
 		assert.EqualValues(t, i, slice[i].Age)
 	}
+}
+
+// A NULL and the bytes of a row, through every way that scans. nullIf leaves
+// the value it hides below the NULL.
+func TestScanNullRows(t *testing.T) {
+	type row struct {
+		N   sql.NullInt64
+		S   sql.NullString
+		D   sql.NullTime
+		A   any
+		P   *string
+		Str string
+		B   []byte
+	}
+	query := `select nullIf(toInt64(number), 1) as n, nullIf(toString(number), '1') as s,
+		nullIf(toDateTime(number, 'UTC'), toDateTime(1, 'UTC')) as d, s as a, s as p, s as str,
+		if(number = 0, 'a longer value', 'ab') as b from numbers(3)`
+	check := func(t *testing.T, i int, r row) {
+		t.Helper()
+		null := i == 1
+		assert.Equal(t, sql.NullInt64{Int64: []int64{0, 0, 2}[i], Valid: !null}, r.N)
+		assert.Equal(t, sql.NullString{String: []string{"0", "", "2"}[i], Valid: !null}, r.S)
+		assert.Equal(t, !null, r.D.Valid)
+		assert.Equal(t, []any{"0", nil, "2"}[i], r.A)
+		assert.Equal(t, null, r.P == nil)
+		assert.Equal(t, []string{"0", "", "2"}[i], r.Str)
+		assert.Equal(t, []string{"a longer value", "ab", "ab"}[i], string(r.B))
+	}
+	for name, fn := range map[string]RowToFunc[row]{
+		"RowTo": RowTo[row], "RowToByPos": RowToByPos[row], "RowToLax": RowToLax[row], "RowToStructByName": RowToStructByName[row],
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn := getConnection(t)
+			defer conn.Close()
+			rows, err := QueryAllWith(context.Background(), conn, fn, query)
+			require.NoError(t, err)
+			require.Len(t, rows, 3)
+			for i, r := range rows {
+				check(t, i, r)
+			}
+		})
+	}
+
+	t.Run("Scan into the same destinations", func(t *testing.T) {
+		conn := getConnection(t)
+		defer conn.Close()
+		rows, err := conn.Query(context.Background(), query)
+		require.NoError(t, err)
+		var r row
+		var kept []row
+		for rows.Next() {
+			require.NoError(t, rows.Scan(&r.N, &r.S, &r.D, &r.A, &r.P, &r.Str, &r.B))
+			kept = append(kept, r)
+		}
+		require.NoError(t, rows.Err())
+		require.Len(t, kept, 3)
+		for i, r := range kept {
+			check(t, i, r)
+		}
+	})
+
+	t.Run("RowTo any", func(t *testing.T) {
+		conn := getConnection(t)
+		defer conn.Close()
+		vals, err := QueryAll[any](context.Background(), conn, "select nullIf(number, 1) from numbers(3)")
+		require.NoError(t, err)
+		assert.Equal(t, []any{uint64(0), nil, uint64(2)}, vals)
+	})
+
+	t.Run("RowToMap keeps the types of RowAny", func(t *testing.T) {
+		conn := getConnection(t)
+		defer conn.Close()
+		vals, err := QueryAll[map[string]any](context.Background(), conn, "select nullIf(number, 0) as n from numbers(2)")
+		require.NoError(t, err)
+		assert.Equal(t, []map[string]any{{"n": (*uint64)(nil)}, {"n": new(uint64(1))}}, vals)
+	})
 }

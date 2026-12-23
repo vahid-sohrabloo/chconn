@@ -2,6 +2,7 @@ package column
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -939,6 +940,23 @@ func isNilPointer(value any) bool {
 	}
 	v := reflect.ValueOf(value)
 	return v.Kind() == reflect.Pointer && v.IsNil()
+}
+
+// scanNull scans a NULL into dest: a sql.Scanner gets nil, a pointer to anything
+// else the zero value.
+func scanNull(dest any) error {
+	if dest == nil {
+		return nil // skips the value
+	}
+	if scanner, ok := dest.(sql.Scanner); ok {
+		return scanner.Scan(nil)
+	}
+	rv := reflect.ValueOf(dest)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
+		return ErrScanType{destType: fmt.Sprintf("%T", dest), columnType: "NULL"}
+	}
+	rv.Elem().SetZero()
+	return nil
 }
 
 // scanIntoPointer handles a nullable scan into dest of the form **X: nil for a null row,
