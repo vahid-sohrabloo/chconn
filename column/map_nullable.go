@@ -8,9 +8,7 @@ import (
 // Map in clickhouse actually is a array of pair(K,V)
 type MapNullable[K comparable, V any] struct {
 	Map[K, V]
-	valueColumn     NullableColumn[V]
-	keyColumnData   []K
-	valueColumnData []*V
+	valueColumn NullableColumn[V]
 }
 
 // NewMapNullable create a new map column of Map(K,V) ClickHouse data type
@@ -35,13 +33,17 @@ func NewMapNullable[K comparable, V any](
 // Data get all the data in current block as a slice.
 func (c *MapNullable[T, V]) DataP() []map[T]*V {
 	values := make([]map[T]*V, c.offsetColumn.numRow)
+	if len(values) == 0 {
+		return values
+	}
+	keyColumnData := c.keyColumn.(Column[T]).Data()
+	valueColumnData := c.valueColumn.DataP()
 	var lastOffset uint64
 	for i := 0; i < c.offsetColumn.numRow; i++ {
 		val := make(map[T]*V)
 		offset := c.offsetColumn.Row(i)
-		for ki, key := range c.keyColumnData[lastOffset:offset] {
-			v := c.valueColumnData[lastOffset:offset][ki]
-			val[key] = v
+		for ki, key := range keyColumnData[lastOffset:offset] {
+			val[key] = valueColumnData[lastOffset:offset][ki]
 		}
 		values[i] = val
 		lastOffset = c.offsetColumn.Row(i)
@@ -61,11 +63,11 @@ func (c *MapNullable[T, V]) RowP(row int) map[T]*V {
 	if row != 0 {
 		lastOffset = c.offsetColumn.Row(row - 1)
 	}
+	keyColumn := c.keyColumn.(Column[T])
 	val := make(map[T]*V)
 	offset := c.offsetColumn.Row(row)
-	for ki, key := range c.keyColumnData[lastOffset:offset] {
-		v := c.valueColumnData[lastOffset:offset][ki]
-		val[key] = v
+	for i := lastOffset; i < offset; i++ {
+		val[keyColumn.Row(int(i))] = c.valueColumn.RowP(int(i))
 	}
 	return val
 }
@@ -76,30 +78,6 @@ func (c *MapNullable[K, V]) AppendP(v map[K]*V) {
 		c.keyColumn.(Column[K]).Append(k)
 		c.valueColumn.AppendP(d)
 	}
-}
-
-// ReadRaw read raw data from the reader. it runs automatically
-func (c *MapNullable[K, V]) ReadRaw(num int) error {
-	err := c.Map.ReadRaw(num)
-	if err != nil {
-		return err
-	}
-
-	c.cacheData()
-	return nil
-}
-
-// cacheData keeps the keys and values DataP and RowP read.
-func (c *MapNullable[K, V]) cacheData() {
-	c.keyColumnData = c.keyColumn.(Column[K]).Data()
-	c.valueColumnData = c.valueColumn.DataP()
-}
-
-// gather replaces the rows by the rows idx names, in order; -1 is an empty
-// map.
-func (c *MapNullable[K, V]) gather(idx []int) {
-	c.Map.gather(idx)
-	c.cacheData()
 }
 
 // ValueColumn return the value column

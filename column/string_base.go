@@ -128,16 +128,10 @@ func (c *StringBase[T]) Scan(row int, dest any) error {
 		**d = c.Row(row)
 		return nil
 	case *[]byte:
-		b := c.rowBytes(row)
-		if len(*d) < len(b) {
-			*d = make([]byte, len(b))
-		}
-		copy(*d, b)
+		*d = append([]byte{}, c.rowBytes(row)...)
 		return nil
 	case **[]byte:
-		rowBytes := c.rowBytes(row)
-		b := make([]byte, len(rowBytes))
-		copy(b, rowBytes)
+		b := append([]byte{}, c.rowBytes(row)...)
 		*d = &b
 		return nil
 	case *any:
@@ -171,12 +165,12 @@ func (c *StringBase[T]) ScanValue(row int, value reflect.Value) error {
 		return nil
 	case reflect.Slice:
 		if val.Type().Elem().Kind() == reflect.Uint8 {
-			val.SetBytes(c.RowBytes(row))
+			val.SetBytes(append([]byte{}, c.rowBytes(row)...)) // an empty one is not nil
 			return nil
 		}
 	case reflect.Interface:
-		if value.NumMethod() == 0 {
-			val.Set(reflect.ValueOf(c.Row(row)))
+		if rowVal.Type().AssignableTo(val.Type()) {
+			val.Set(rowVal)
 			return nil
 		}
 	}

@@ -32,6 +32,9 @@ func NewNested1[T any](
 }
 
 // Data get all the data in current block as a slice.
+//
+// NOTE: for a column of numbers the slice is the memory of the column, and the next block OVERWRITES it.
+// To keep the values, copy the slice or use Read.
 func (c *Tuple1[T]) Data() []T {
 	return c.col1.Data()
 }

@@ -22,15 +22,21 @@ import (
 type FixedString struct {
 	column
 	size int
-	// tooLongRow is the row of appendErr, or 0 once rows moved: the error then
-	// stays until all rows are gone.
-	tooLongRow           int
+	// tooLong has the values that were cut, by row.
+	tooLong              []tooLongValue
+	tooLongKept          int // by a batch delete
+	tooLongSeen          int
 	numRow               int
 	vals                 []byte
 	gatherData           []byte
 	indexRemoveKeepIndex int
 	// aliased is set by ReadFromBytes: vals is the caller's buffer and must not be written.
 	aliased bool
+}
+
+// tooLongValue is a value of size bytes, more than its column has.
+type tooLongValue struct {
+	row, size int
 }
 
 // NewFixedString returns a new column for FixedString(size). It panics if size < 1.
@@ -97,12 +103,7 @@ func (c *FixedString) Scan(row int, dest any) error {
 		*d = &v
 		return nil
 	case *[]byte:
-		b := c.rowBytes(row)
-		if len(*d) < len(b) {
-			*d = make([]byte, len(b))
-		}
-		*d = (*d)[:len(b)]
-		copy(*d, b)
+		*d = c.RowBytes(row)
 		return nil
 	case **[]byte:
 		b := c.RowBytes(row)
@@ -161,7 +162,7 @@ func (c *FixedString) Append(v string) {
 func (c *FixedString) appendString(v string) {
 	c.unalias()
 	if len(v) > c.size {
-		c.setTooLong(len(v))
+		c.tooLong = append(c.tooLong, tooLongValue{row: c.numRow, size: len(v)})
 		v = v[:c.size]
 	}
 	c.vals = append(c.vals, v...)
@@ -178,7 +179,7 @@ func (c *FixedString) AppendBytes(v []byte) {
 func (c *FixedString) appendBytes(v []byte) {
 	c.unalias()
 	if len(v) > c.size {
-		c.setTooLong(len(v))
+		c.tooLong = append(c.tooLong, tooLongValue{row: c.numRow, size: len(v)})
 		v = v[:c.size]
 	}
 	c.vals = append(c.vals, v...)
@@ -216,12 +217,15 @@ func (c *FixedString) pad(n int) {
 	}
 }
 
-// setTooLong keeps the first error, so ValidateInsert reports the first bad row.
-func (c *FixedString) setTooLong(n int) {
-	if c.appendErr == nil {
-		c.tooLongRow = c.numRow
-		c.appendErr = fmt.Errorf("value of %d bytes does not fit FixedString(%d) at row %d", n, c.size, c.numRow)
-	}
+// fixedString is for a column that has this one embedded, too.
+func (c *FixedString) fixedString() *FixedString {
+	return c
+}
+
+// lastTooLong reports whether the last row was cut.
+func (c *FixedString) lastTooLong() bool {
+	n := len(c.tooLong)
+	return n > 0 && c.tooLong[n-1].row == c.numRow-1
 }
 
 // canAppend accepts only a [N]byte of the column's size, like Base[[N]byte] did, so a
@@ -229,6 +233,10 @@ func (c *FixedString) setTooLong(n int) {
 func (c *FixedString) canAppend(value any) bool {
 	v := reflect.ValueOf(value)
 	return c.isSizedArray(v)
+}
+
+func (c *FixedString) fixedSize() int {
+	return c.size
 }
 
 func (c *FixedString) isSizedArray(v reflect.Value) bool {
@@ -267,9 +275,6 @@ func (c *FixedString) AppendAny(value any) error {
 
 // Remove keeps the first n rows; it is equal to data = data[:n].
 func (c *FixedString) Remove(n int) {
-	if c.appendErr != nil && n <= c.tooLongRow {
-		c.appendErr = nil
-	}
 	c.unalias()
 	if n < 0 {
 		n = 0
@@ -279,6 +284,7 @@ func (c *FixedString) Remove(n int) {
 	}
 	c.vals = c.vals[:n*c.size]
 	c.numRow = n
+	c.tooLong = slices.DeleteFunc(c.tooLong, func(v tooLongValue) bool { return v.row >= n })
 }
 
 // Delete removes the rows [start, end).
@@ -290,36 +296,41 @@ func (c *FixedString) Delete(start, end int) {
 	if end > c.numRow {
 		end = c.numRow
 	}
-	c.tooLongRow = 0
 	c.vals = slices.Delete(c.vals, start*c.size, end*c.size)
 	c.numRow -= end - start
+	c.tooLong = slices.DeleteFunc(c.tooLong, func(v tooLongValue) bool { return v.row >= start && v.row < end })
+	for i := range c.tooLong {
+		if c.tooLong[i].row >= end {
+			c.tooLong[i].row -= end - start
+		}
+	}
 }
 
 // DeleteFunc removes every row for which del returns true.
 func (c *FixedString) DeleteFunc(del func(row int) bool) {
-	c.unalias()
-	c.tooLongRow = 0
-	keep := 0
+	c.startBatchDelete()
 	for i := range c.numRow {
-		if del(i) {
-			continue
+		if !del(i) {
+			c.batchDeleteKeep(i, i+1)
 		}
-		if keep != i {
-			copy(c.vals[keep*c.size:(keep+1)*c.size], c.rowBytes(i))
-		}
-		keep++
 	}
-	c.vals = c.vals[:keep*c.size]
-	c.numRow = keep
+	c.endBatchDelete()
 }
 
 func (c *FixedString) startBatchDelete() {
 	c.unalias()
-	c.tooLongRow = 0
+	c.tooLongKept, c.tooLongSeen = 0, 0
 	c.indexRemoveKeepIndex = 0
 }
 
 func (c *FixedString) batchDeleteKeep(start, end int) {
+	for ; c.tooLongSeen < len(c.tooLong) && c.tooLong[c.tooLongSeen].row < end; c.tooLongSeen++ {
+		if v := c.tooLong[c.tooLongSeen]; v.row >= start {
+			v.row += c.indexRemoveKeepIndex - start
+			c.tooLong[c.tooLongKept] = v
+			c.tooLongKept++
+		}
+	}
 	for i := start; i < end; i++ {
 		if c.indexRemoveKeepIndex != i {
 			copy(c.vals[c.indexRemoveKeepIndex*c.size:(c.indexRemoveKeepIndex+1)*c.size], c.rowBytes(i))
@@ -331,6 +342,7 @@ func (c *FixedString) batchDeleteKeep(start, end int) {
 func (c *FixedString) endBatchDelete() {
 	c.vals = c.vals[:c.indexRemoveKeepIndex*c.size]
 	c.numRow = c.indexRemoveKeepIndex
+	c.tooLong = c.tooLong[:c.tooLongKept]
 }
 
 // NumRow returns the number of rows in this block.
@@ -380,7 +392,7 @@ func (c *FixedString) Reset() {
 	} else {
 		c.vals = c.vals[:0]
 	}
-	c.appendErr = nil
+	c.tooLong = c.tooLong[:0]
 }
 
 // SetWriteBufferSize sets the write buffer, in rows.
@@ -399,15 +411,13 @@ func (c *FixedString) ReadRaw(num int) error {
 	c.Reset()
 	c.numRow = num
 
-	if err := c.r.CheckLen(c.numRow, c.size); err != nil {
+	if err := c.r.CheckLen(num, c.size); err != nil {
 		return fmt.Errorf("read data: %w", err)
 	}
-	c.vals = helper.ResetSlice(c.vals, c.numRow*c.size, false)
-	if c.numRow > 0 {
-		if _, err := c.r.Read(c.vals); err != nil {
-			c.Reset() // part of this block over the last one
-			return fmt.Errorf("read data: %w", err)
-		}
+	var err error
+	if c.vals, err = readValues(c.r, c.vals, num*c.size, 1, false); err != nil {
+		c.Reset() // part of this block over the last one
+		return fmt.Errorf("read data: %w", err)
 	}
 	return nil
 }
@@ -416,7 +426,7 @@ func (c *FixedString) ReadRaw(num int) error {
 // default value.
 func (c *FixedString) gather(idx []int) {
 	c.unalias()
-	c.tooLongRow = 0
+	c.gatherTooLong(idx)
 	out := helper.ResetSlice(c.gatherData, len(idx)*c.size, false)
 	for i, j := range idx {
 		row := out[i*c.size : (i+1)*c.size]
@@ -428,6 +438,22 @@ func (c *FixedString) gather(idx []int) {
 	}
 	c.gatherData, c.vals = c.vals, out
 	c.numRow = len(idx)
+}
+
+func (c *FixedString) gatherTooLong(idx []int) {
+	if len(c.tooLong) == 0 {
+		return
+	}
+	sizes := make(map[int]int, len(c.tooLong))
+	for _, v := range c.tooLong {
+		sizes[v.row] = v.size
+	}
+	c.tooLong = c.tooLong[:0]
+	for i, j := range idx {
+		if size, ok := sizes[j]; ok {
+			c.tooLong = append(c.tooLong, tooLongValue{row: i, size: size})
+		}
+	}
 }
 
 // SetColumnHeader sets the column header and checks it is FixedString(N) of this size.
@@ -457,7 +483,19 @@ func (c *FixedString) SetColumnHeader(ch ColumnHeader) error {
 
 // ValidateInsert returns an error if a value longer than N was appended.
 func (c *FixedString) ValidateInsert() error {
-	return c.appendErr
+	return c.AppendErr()
+}
+
+// AppendErr returns the error of the first value longer than N.
+func (c *FixedString) AppendErr() error {
+	if len(c.tooLong) > 0 {
+		return c.tooLongErr(c.tooLong[0])
+	}
+	return nil
+}
+
+func (c *FixedString) tooLongErr(v tooLongValue) error {
+	return fmt.Errorf("value of %d bytes does not fit FixedString(%d) at row %d", v.size, c.size, v.row)
 }
 
 func (c *FixedString) chconnType() string {

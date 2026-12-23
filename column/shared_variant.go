@@ -11,17 +11,27 @@ import (
 	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
+	"github.com/vahid-sohrabloo/chconn/v3/shared"
 	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // SharedVariant is a column that is used for dynamic columns
 type SharedVariant struct {
 	StringBase[string]
+	zone serverZone
 }
 
 // NewSharedVariant creates a new [SharedVariant] column for use inside [Dynamic] columns.
 func NewSharedVariant() *SharedVariant {
 	return &SharedVariant{}
+}
+
+// ReadHeader reads header data from reader
+// it uses internally
+func (c *SharedVariant) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
+	c.zone.set(timezoneOf(serverInfo))
+	return c.StringBase.ReadHeader(r, serverInfo)
 }
 
 func (c *SharedVariant) SetColumnHeader(ch ColumnHeader) error {
@@ -42,6 +52,9 @@ func (c *SharedVariant) Scan(row int, dest any) error {
 	v, err := c.rowValue(row)
 	if err != nil {
 		return err
+	}
+	if v == nil {
+		return scanNull(dest)
 	}
 	switch d := dest.(type) {
 	case *any:
@@ -97,7 +110,7 @@ func (c *SharedVariant) rowValue(row int) (any, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	return decodeSharedValue(data)
+	return decodeSharedValue(data, c.zone.loc)
 }
 
 const (
@@ -114,6 +127,31 @@ const (
 	// far fewer; only repeated Enum and Tuple field names come near it.
 	sharedJSONBytesPerValue = 64
 )
+
+// serverZone is the server's time zone, for the times whose type has none.
+type serverZone struct {
+	name string
+	loc  *time.Location
+}
+
+// timezoneOf returns the time zone of the server, "" if it is not known.
+func timezoneOf(info *shared.ServerInfo) string {
+	if info == nil {
+		return ""
+	}
+	return info.Timezone
+}
+
+func (z *serverZone) set(name string) {
+	if z.loc != nil && z.name == name {
+		return
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		loc = time.UTC
+	}
+	z.name, z.loc = name, loc
+}
 
 // sharedType is a data type in the server's binary type encoding.
 type sharedType struct {
@@ -134,7 +172,28 @@ type sharedType struct {
 	precision, scale uint8
 	loc              *time.Location
 	enums            map[int16]string
+	// geo is the Go type of a geo type's values.
+	geo reflect.Type
 }
+
+// sharedGeoTypes are the types the server sends by their name.
+var sharedGeoTypes = func() map[string]sharedType {
+	float := sharedType{idx: helper.BinaryTypeIndexFloat64}
+	point := sharedType{
+		idx:   helper.BinaryTypeIndexUnnamedTuple,
+		elems: []sharedType{float, float},
+		geo:   reflect.TypeFor[types.Point](),
+	}
+	array := func(t sharedType) sharedType {
+		return sharedType{idx: helper.BinaryTypeIndexArray, elems: []sharedType{t}, geo: reflect.SliceOf(t.geo)}
+	}
+	line := array(point)
+	lines := array(line)
+	return map[string]sharedType{
+		"Point": point, "Ring": line, "LineString": line,
+		"Polygon": lines, "MultiLineString": lines, "MultiPolygon": array(lines),
+	}
+}()
 
 // sharedReader reads one shared value: a binary-encoded type, then a value of
 // that type in its binary (RowBinary) encoding.
@@ -152,6 +211,10 @@ type sharedReader struct {
 	depth int
 	// keys bounds the keys of the JSON objects of the row.
 	keys *jsonKeys
+	// limitErr is set when the value is past a limit of the reader.
+	limitErr error
+	// zone is of the times whose type has none, nil for UTC.
+	zone *time.Location
 	// ticks makes a DateTime64 a sharedDateTime64, for assignShared.
 	ticks bool
 }
@@ -162,8 +225,11 @@ type sharedDateTime64 struct {
 	ticks types.DateTime64
 }
 
-func newSharedReader(data []byte, keys *jsonKeys) sharedReader {
-	return sharedReader{data: data, size: len(data), budget: sharedMaxEmptyElements + len(data), keys: keys}
+func newSharedReader(data []byte, keys *jsonKeys, zone *time.Location) sharedReader {
+	if zone == nil {
+		zone = time.UTC
+	}
+	return sharedReader{data: data, size: len(data), budget: sharedMaxEmptyElements + len(data), keys: keys, zone: zone}
 }
 
 var errSharedTruncated = fmt.Errorf("shared variant: truncated value: %w", io.ErrUnexpectedEOF)
@@ -250,17 +316,18 @@ func (r *sharedReader) spend() error {
 
 func (r *sharedReader) errBudget() error {
 	//nolint:err113
-	return fmt.Errorf("shared variant: more values than the %d a value of %d bytes may hold",
+	r.limitErr = fmt.Errorf("shared variant: more values than the %d a value of %d bytes may hold",
 		sharedMaxEmptyElements+r.size, r.size)
+	return r.limitErr
 }
 
 // decodeSharedValue decodes one value of a Dynamic's shared variant.
-func decodeSharedValue(data []byte) (any, error) {
-	return decodeSharedKeys(data, newJSONKeys(1))
+func decodeSharedValue(data []byte, zone *time.Location) (any, error) {
+	return decodeSharedKeys(data, newJSONKeys(1), zone)
 }
 
-func decodeSharedKeys(data []byte, keys *jsonKeys) (any, error) {
-	r := newSharedReader(data, keys)
+func decodeSharedKeys(data []byte, keys *jsonKeys, zone *time.Location) (any, error) {
+	r := newSharedReader(data, keys, zone)
 	return r.decode()
 }
 
@@ -329,11 +396,12 @@ func (r *sharedReader) elems(depth, n int, named bool) ([]sharedType, []string, 
 
 // readType reads one binary-encoded data type.
 //
-//nolint:gocyclo
+//nolint:gocyclo,funlen
 func (r *sharedReader) readType(depth int) (sharedType, error) {
 	if depth > sharedMaxDepth {
 		//nolint:err113
-		return sharedType{}, fmt.Errorf("shared variant: type nesting depth is more than %d", sharedMaxDepth)
+		r.limitErr = fmt.Errorf("shared variant: type nesting depth is more than %d", sharedMaxDepth)
+		return sharedType{}, r.limitErr
 	}
 	tag, err := r.u8()
 	if err != nil {
@@ -352,11 +420,11 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 		helper.BinaryTypeIndexUUID, helper.BinaryTypeIndexIPv4, helper.BinaryTypeIndexIPv6,
 		helper.BinaryTypeIndexBool, helper.BinaryTypeIndexTime:
 	case helper.BinaryTypeIndexDateTimeUTC:
-		t.loc = time.UTC
+		t.loc = r.zone
 	case helper.BinaryTypeIndexDateTimeWithTimezone:
 		t.loc, err = r.location()
 	case helper.BinaryTypeIndexDateTime64UTC:
-		t.loc = time.UTC
+		t.loc = r.zone
 		t.precision, err = r.precision(9)
 	case helper.BinaryTypeIndexDateTime64WithTimezone:
 		if t.precision, err = r.precision(9); err == nil {
@@ -390,6 +458,9 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 		}
 	case helper.BinaryTypeIndexArray, helper.BinaryTypeIndexNullable, helper.BinaryTypeIndexLowCardinality:
 		t.elems, _, err = r.elems(depth, 1, false)
+		if err == nil && t.idx == helper.BinaryTypeIndexArray && t.elems[0].geo != nil {
+			t.geo = reflect.SliceOf(t.elems[0].geo)
+		}
 	case helper.BinaryTypeIndexMap:
 		t.elems, _, err = r.elems(depth, 2, false)
 	case helper.BinaryTypeIndexUnnamedTuple, helper.BinaryTypeIndexNamedTuple, helper.BinaryTypeIndexNested:
@@ -413,11 +484,30 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 			//nolint:err113
 			return t, fmt.Errorf("shared variant: unknown Interval kind %d", kind)
 		}
+	case helper.BinaryTypeIndexCustom:
+		return r.readGeoType()
 	default:
-		//nolint:err113
-		return t, fmt.Errorf("shared variant: unsupported binary type 0x%02x", tag)
+		return t, errSharedType(t.idx)
 	}
 	return t, err
+}
+
+func errSharedType(idx helper.BinaryTypeIndex) error {
+	//nolint:err113
+	return fmt.Errorf("shared variant: unsupported binary type 0x%02x", uint8(idx))
+}
+
+// readGeoType reads the name of a custom type.
+func (r *sharedReader) readGeoType() (sharedType, error) {
+	name, err := r.bytes()
+	if err != nil {
+		return sharedType{}, err
+	}
+	t, ok := sharedGeoTypes[string(name)]
+	if !ok {
+		return t, errSharedType(helper.BinaryTypeIndexCustom)
+	}
+	return t, nil
 }
 
 // readTuple reads the fields of a Tuple or Nested type.
@@ -464,7 +554,8 @@ func (r *sharedReader) readJSONType(t *sharedType, depth int) error {
 	}
 	if n > sharedMaxTypedPaths {
 		//nolint:err113
-		return fmt.Errorf("shared variant: JSON of %d typed paths, more than %d", n, sharedMaxTypedPaths)
+		r.limitErr = fmt.Errorf("shared variant: JSON of %d typed paths, more than %d", n, sharedMaxTypedPaths)
+		return r.limitErr
 	}
 	if t.elems, t.names, err = r.elems(depth, n, true); err != nil {
 		return err
@@ -626,6 +717,20 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if t.geo != nil {
+			if n == 0 {
+				return reflect.Zero(t.geo).Interface(), nil // as an Array column
+			}
+			ret := reflect.MakeSlice(t.geo, n, n)
+			for i := range n {
+				v, err := r.readValue(&t.elems[0])
+				if err != nil {
+					return nil, err
+				}
+				ret.Index(i).Set(reflect.ValueOf(v))
+			}
+			return ret.Interface(), nil
+		}
 		ret := make([]any, n)
 		for i := range ret {
 			if ret[i], err = r.readValue(&t.elems[0]); err != nil {
@@ -640,6 +745,9 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 			if ret[i], err = r.readValue(&t.elems[i]); err != nil {
 				return nil, err
 			}
+		}
+		if t.geo != nil {
+			return types.Point{Col1: ret[0].(float64), Col2: ret[1].(float64)}, nil
 		}
 		return ret, nil
 	case helper.BinaryTypeIndexMap:
@@ -693,13 +801,13 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 		}
 		return r.readValue(&t.elems[d])
 	case helper.BinaryTypeIndexJSON:
-		ret := make(map[string]any)
+		var leaves []jsonLeaf
 		err := r.eachJSONPath(t, func(path string, t *sharedType) error {
 			v, err := r.readValue(t)
-			setNestedKeys(ret, r.keys.split(path), v)
+			leaves = append(leaves, jsonLeaf{path, r.keys.split(path), v})
 			return err
 		})
-		return ret, err
+		return jsonRow(leaves), err
 	case helper.BinaryTypeIndexDynamic:
 		var ret any
 		err := r.dynamicValue(func(t *sharedType) (err error) {
@@ -786,6 +894,16 @@ func (c *SharedVariant) WriteTo(w io.Writer) (int64, error) {
 	return c.StringBase.WriteTo(w)
 }
 
+// canAppend is false: the rows are encoded values, not the strings that a
+// Dynamic is given.
+func (c *SharedVariant) canAppend(value any) bool {
+	return false
+}
+
+func (c *SharedVariant) appendsExactly(value any) bool {
+	return false
+}
+
 func (c *SharedVariant) FullType() string {
 	if len(c.columnHeader.Name) == 0 {
 		return "SharedVariant"
@@ -804,20 +922,20 @@ func sharedJSONCap(prefix, size int) int {
 }
 
 func (c *SharedVariant) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
-	return appendSharedJSON(c.RowBytes(row), ignoreDoubleQuotes, b)
+	return appendSharedJSON(c.RowBytes(row), c.zone.loc, ignoreDoubleQuotes, b)
 }
 
 // appendSharedJSON appends a shared value as JSON: null when it cannot be decoded.
-func appendSharedJSON(data []byte, ignoreDoubleQuotes bool, b []byte) []byte {
-	b, _ = appendSharedKeys(data, newJSONKeys(1), ignoreDoubleQuotes, b)
+func appendSharedJSON(data []byte, zone *time.Location, ignoreDoubleQuotes bool, b []byte) []byte {
+	b, _ = appendSharedKeys(data, newJSONKeys(1), zone, ignoreDoubleQuotes, b)
 	return b
 }
 
-func appendSharedKeys(data []byte, keys *jsonKeys, ignoreDoubleQuotes bool, b []byte) ([]byte, error) {
+func appendSharedKeys(data []byte, keys *jsonKeys, zone *time.Location, ignoreDoubleQuotes bool, b []byte) ([]byte, error) {
 	if len(data) == 0 {
 		return append(b, "null"...), nil
 	}
-	r := newSharedReader(data, keys)
+	r := newSharedReader(data, keys, zone)
 	outMax := sharedJSONCap(len(b), len(data))
 	r.outMax = outMax
 	t, err := r.readType(1)
@@ -949,11 +1067,21 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 		var root jsonNode
 		held := 0
 		err := r.eachJSONPath(t, func(path string, t *sharedType) error {
+			start := *r
 			v, err := r.appendJSON(t, ignoreDoubleQuotes, nil)
 			// Held until the whole object is read, so it counts now.
 			r.outMax -= len(v)
 			held += len(v)
-			root.add(r.keys.split(path), func(b []byte) []byte { return append(b, v...) })
+			root.add(r.keys.split(path), func(b []byte, onlyNull bool) ([]byte, bool) {
+				if !onlyNull {
+					return append(b, v...), false
+				}
+				if string(v) != "null" {
+					return b, false
+				}
+				val, err := start.readValue(t) // a NaN is null in JSON too
+				return b, val == nil || err != nil
+			})
 			return err
 		})
 		if err != nil {

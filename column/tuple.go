@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,9 @@ type Tuple struct {
 	column
 	isNamed bool
 	isEmpty bool
-	columns []ColumnCore
+	// escapeNames is set when JSON needs one of the names escaped.
+	escapeNames bool
+	columns     []ColumnCore
 	// elementTypes are the element types split from typesOf, a copy of the
 	// type they point into, kept so the header of each block of the same
 	// type is set without splitting it again.
@@ -124,12 +127,6 @@ func (c *Tuple) Row(row int) any {
 	if c.isEmpty {
 		return nil
 	}
-	if c.isNamed {
-		ret := make(map[string]any, len(c.columns))
-		for _, col := range c.columns {
-			ret[string(col.Name())] = col.RowAny(row)
-		}
-	}
 	ret := make([]any, len(c.columns))
 	for i, col := range c.columns {
 		ret[i] = col.RowAny(row)
@@ -150,6 +147,17 @@ func (c *Tuple) ScanValue(row int, dest reflect.Value) error {
 		return fmt.Errorf("scan dest should be a pointer")
 	}
 	if c.isEmpty {
+		if dest.IsNil() {
+			return fmt.Errorf("scan dest is a nil %s", dest.Type())
+		}
+		switch t := dest.Elem().Type(); t.Kind() {
+		case reflect.Map:
+			dest.Elem().Set(reflect.MakeMap(t))
+		case reflect.Slice:
+			dest.Elem().Set(reflect.MakeSlice(t, 0, 0))
+		case reflect.Interface:
+			dest.Elem().SetZero()
+		}
 		return nil
 	}
 	switch dest.Elem().Kind() {
@@ -160,7 +168,7 @@ func (c *Tuple) ScanValue(row int, dest reflect.Value) error {
 	case reflect.Slice:
 		return c.scanSlice(row, dest)
 	case reflect.Interface:
-		if dest.NumMethod() == 0 {
+		if dest.Elem().NumMethod() == 0 {
 			dest.Elem().Set(reflect.ValueOf(c.RowAny(row)))
 			return nil
 		}
@@ -174,38 +182,20 @@ func (c *Tuple) scanMap(row int, val reflect.Value) error {
 	if val.Elem().Type().Key().Kind() != reflect.String {
 		return fmt.Errorf("tuple: scan: map key should be string")
 	}
-	if val.Elem().IsNil() {
-		val.Elem().Set(reflect.MakeMapWithSize(val.Elem().Type(), len(c.columns)))
-	}
+	t := val.Elem().Type()
+	m := reflect.MakeMapWithSize(t, len(c.columns))
 	for i, col := range c.columns {
 		colName := string(col.Name())
 		if colName == "" {
 			colName = strconv.Itoa(i)
 		}
-		index := reflect.ValueOf(colName)
-
-		// Check if the key exists in the map
-		mapIndexValue := val.Elem().MapIndex(index)
-
-		// If the key does not exist, create a new value of the appropriate type
-		if !mapIndexValue.IsValid() {
-			mapIndexValue = reflect.New(val.Elem().Type().Elem()).Elem()
+		item := reflect.New(t.Elem())
+		if err := col.Scan(row, item.Interface()); err != nil {
+			return fmt.Errorf("tuple: scan %s: %w", colName, err)
 		}
-		if colTuple, ok := col.(*Tuple); ok {
-			err := colTuple.ScanValue(row, mapIndexValue.Addr())
-			if err != nil {
-				return fmt.Errorf("tuple: scan %s: %w", colName, err)
-			}
-		} else {
-			err := col.Scan(row, mapIndexValue.Addr().Interface())
-			if err != nil {
-				return fmt.Errorf("tuple: scan %s: %w", colName, err)
-			}
-		}
-
-		// Set the new or existing value in the map
-		val.Elem().SetMapIndex(index, mapIndexValue)
+		m.SetMapIndex(reflect.ValueOf(colName).Convert(t.Key()), item.Elem())
 	}
+	val.Elem().Set(m)
 	return nil
 }
 
@@ -229,9 +219,16 @@ func (c *Tuple) scanStruct(row int, val reflect.Value) error {
 }
 
 func (c *Tuple) scanSlice(row int, val reflect.Value) error {
-	for _, col := range c.columns {
-		val.Elem().Set(reflect.Append(val.Elem(), reflect.ValueOf(col.RowAny(row))))
+	list := reflect.MakeSlice(val.Elem().Type(), len(c.columns), len(c.columns))
+	items := itemScanner{t: list.Type().Elem()}
+	for i, col := range c.columns {
+		item, err := items.scan(col, row)
+		if err != nil {
+			return fmt.Errorf("tuple: scan %d: %w", i, err)
+		}
+		list.Index(i).Set(item)
 	}
+	val.Elem().Set(list)
 	return nil
 }
 
@@ -279,6 +276,9 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 			return fmt.Errorf("tuple invalid types %w", err)
 		}
 		c.elementTypes, c.typesOf = types, of
+		c.escapeNames = slices.ContainsFunc(types, func(t helper.ColumnData) bool {
+			return len(helper.AppendJSONSting(nil, true, t.Name)) != len(t.Name)
+		})
 	}
 	columnsTuple := c.elementTypes
 	if len(columnsTuple) == 0 {
@@ -295,6 +295,7 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 		)
 	}
 
+	c.isNamed = false
 	for i, col := range c.columns {
 		if len(columnsTuple[i].Name) != 0 {
 			c.isNamed = true
@@ -393,11 +394,20 @@ func (c *Tuple) AppendAny(value any) error {
 		item := sliceVal.Index(i).Interface()
 		err := c.columns[i].AppendAny(item)
 		if err != nil {
-			return fmt.Errorf("cannot append %dth item to tuple %v: %w", i, item, err)
+			removeLast(c.columns[:i]...)
+			return fmt.Errorf("cannot append %dth item to tuple %T: %w", i, item, err)
 		}
 	}
 
 	return nil
+}
+
+// removeLast removes the last row of the columns: what a tuple that was refused
+// left in them.
+func removeLast(columns ...ColumnCore) {
+	for _, col := range columns {
+		col.Remove(col.NumRow() - 1)
+	}
 }
 
 // WriteTo write data to ClickHouse.
@@ -484,7 +494,11 @@ func (c *Tuple) FullType() string {
 		chType = string(c.columnHeader.Name) + " Tuple("
 	}
 	for _, col := range c.columns {
-		chType += col.FullType() + ", "
+		elem, name := col.FullType(), string(col.Name())
+		if name != "" {
+			elem = helper.QuoteName(name) + strings.TrimPrefix(elem, name)
+		}
+		chType += elem + ", "
 	}
 	return chType[:len(chType)-2] + ")"
 }
@@ -501,7 +515,11 @@ func (c *Tuple) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 			if !ignoreDoubleQuotes {
 				b = append(b, '"')
 			}
-			b = append(b, col.Name()...)
+			if c.escapeNames {
+				b = helper.AppendJSONSting(b, true, col.Name())
+			} else {
+				b = append(b, col.Name()...)
+			}
 			if !ignoreDoubleQuotes {
 				b = append(b, '"')
 			}

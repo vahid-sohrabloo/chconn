@@ -76,15 +76,23 @@ func (c *FixedStringNullable) RowAny(i int) any {
 // Scan copies the given row into dest. A pointer to a pointer, such as **string or
 // **[N]byte, receives nil for a null row.
 func (c *FixedStringNullable) Scan(row int, dest any) error {
+	if c.RowIsNil(row) {
+		switch d := dest.(type) {
+		case *string:
+			*d = ""
+			return nil
+		case **string:
+			*d = nil
+			return nil
+		case *[]byte, **[]byte, *any, sql.Scanner:
+			return scanNull(dest)
+		}
+	}
 	switch d := dest.(type) {
 	case **string:
 		*d = c.RowP(row)
 		return nil
 	case **[]byte:
-		if c.RowIsNil(row) {
-			*d = nil
-			return nil
-		}
 		b := c.RowBytes(row)
 		*d = &b
 		return nil
@@ -92,15 +100,19 @@ func (c *FixedStringNullable) Scan(row int, dest any) error {
 		*d = c.Row(row)
 		return nil
 	case sql.Scanner:
-		if c.RowIsNil(row) {
-			return d.Scan(nil)
-		}
 		return d.Scan(c.Row(row))
 	}
-	if ok, err := scanIntoPointer(dest, c.RowIsNil(row), func(d any) error { return c.dataColumn.Scan(row, d) }); ok {
+	scan := func(d any) error { return c.dataColumn.Scan(row, d) }
+	if ok, err := scanIntoPointer(dest, c.RowIsNil(row), scan); ok {
 		return err
 	}
-	if err := c.dataColumn.Scan(row, dest); err == nil {
+	var err error
+	if c.RowIsNil(row) {
+		err = scanNullAs(dest, scan)
+	} else {
+		err = scan(dest)
+	}
+	if err == nil {
 		return nil
 	}
 	return ErrScanType{
@@ -125,7 +137,7 @@ func (c *FixedStringNullable) ReadNil(value []bool) []bool {
 
 // DataNil returns the null flags of the current block.
 //
-// NOTE: the slice is only valid until the next block is read.
+// NOTE: the next block overwrites the slice.
 func (c *FixedStringNullable) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }
@@ -152,6 +164,10 @@ func (c *FixedStringNullable) canAppend(value any) bool {
 		return c.dataColumn.isSizedArray(reflect.Zero(v.Type().Elem()))
 	}
 	return c.dataColumn.isSizedArray(v)
+}
+
+func (c *FixedStringNullable) fixedSize() int {
+	return c.dataColumn.size
 }
 
 // AppendAny appends a value accepted by FixedString.AppendAny; nil or a nil pointer is a null row.
@@ -328,11 +344,8 @@ func (c *FixedStringNullable) ReadRaw(num int) error {
 		return c.readKinds(c, num)
 	}
 	c.Reset()
-	if err := c.r.CheckLen(num, 1); err != nil {
-		return fmt.Errorf("read nullable data: %w", err)
-	}
-	c.values = helper.ResetSlice(c.values, num, false)
-	if _, err := c.r.Read(c.values); err != nil {
+	var err error
+	if c.values, err = readValues(c.r, c.values, num, 1, false); err != nil {
 		return fmt.Errorf("read nullable data: %w", err)
 	}
 	return c.dataColumn.ReadRaw(num)

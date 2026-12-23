@@ -34,8 +34,8 @@ func NewBaseNullable[T BaseType](dataColumn *Base[T]) *BaseNullable[T] {
 
 // Data get all the data in current block as a slice.
 //
-// NOTE: the slice is only valid until the next block is read: the column reads the next block into the
-// same memory. To keep the values, copy the slice or use Read.
+// NOTE: the slice is the memory of the column, and the next block OVERWRITES it. To keep the values,
+// copy the slice or use Read.
 func (c *BaseNullable[T]) Data() []T {
 	return c.dataColumn.Data()
 }
@@ -85,6 +85,20 @@ func (c *BaseNullable[T]) RowAny(i int) any {
 }
 
 func (c *BaseNullable[T]) Scan(row int, dest any) error {
+	if c.RowIsNil(row) {
+		switch d := dest.(type) {
+		case *T:
+			// The server may have a value below a NULL.
+			var zero T
+			*d = zero
+			return nil
+		case **T:
+			*d = nil
+			return nil
+		case *any, sql.Scanner:
+			return scanNull(dest)
+		}
+	}
 	switch d := dest.(type) {
 	case *T:
 		*d = c.Row(row)
@@ -124,7 +138,7 @@ func (c *BaseNullable[T]) ReadNil(value []bool) []bool {
 
 // DataNil get all nil state in this block
 //
-// NOTE: the slice is only valid until the next block is read.
+// NOTE: the next block overwrites the slice.
 func (c *BaseNullable[T]) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }
@@ -169,19 +183,22 @@ func (c *BaseNullable[T]) AppendAny(value any) error {
 		return nil
 	}
 
-	val := reflect.ValueOf(value)
-	valueKind := val.Kind()
-	if valueKind == reflect.Pointer {
-		value = reflect.ValueOf(value).Elem().Interface()
+	if val := reflect.ValueOf(value); val.Kind() == reflect.Pointer {
+		if val.IsNil() || val.Elem().Interface() == nil {
+			c.AppendNil()
+
+			return nil
+		}
+		value = val.Elem().Interface()
 	}
 
-	if value == nil {
-		c.AppendNil()
-
-		return nil
+	if err := c.dataColumn.AppendAny(value); err != nil {
+		return err
 	}
+	c.preHookAppend()
+	c.values = append(c.values, 0)
 
-	return c.dataColumn.AppendAny(value)
+	return nil
 }
 
 // AppendMulti value for insert
@@ -364,12 +381,11 @@ func (c *BaseNullable[T]) ReadRaw(num int) error {
 }
 
 func (c *BaseNullable[T]) readBuffer() error {
-	if err := c.r.CheckLen(c.numRow, 1); err != nil {
+	err := c.r.CheckLen(c.numRow, 1)
+	if err != nil {
 		return err
 	}
-	c.values = helper.ResetSlice(c.values, c.numRow, false)
-	_, err := c.r.Read(c.values)
-	if err != nil {
+	if c.values, err = readValues(c.r, c.values, c.numRow, 1, false); err != nil {
 		return fmt.Errorf("read nullable data: %w", err)
 	}
 	return nil

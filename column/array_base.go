@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/kelindar/bitmap"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -74,13 +75,17 @@ func (c *ArrayBase) AppendAny(value any) error {
 		err := c.dataColumn.AppendAny(item)
 		if err != nil {
 			c.dataColumn.Remove(start)
-			return fmt.Errorf("cannot append array item %v: %w", item, err)
+			return fmt.Errorf("cannot append array item of type %T: %w", item, err)
 		}
 	}
 
 	c.AppendLen(sliceVal.Len())
 
 	return nil
+}
+
+func (c *ArrayBase) timeScore(times []time.Time) timeScore {
+	return timeScoreOf(c.dataColumn, times)
 }
 
 // Remove inserted value from index
@@ -219,7 +224,7 @@ func (c *ArrayBase) Scan(row int, dest any) error {
 
 func (c *ArrayBase) ScanValue(row int, dest reflect.Value) error {
 	destValue := reflect.Indirect(dest)
-	if destValue.Kind() != reflect.Slice {
+	if destValue.Kind() != reflect.Slice || !destValue.CanSet() {
 		return fmt.Errorf("dest must be a pointer to slice")
 	}
 	rowVal := reflect.ValueOf(c.RowAny(row))
@@ -269,7 +274,7 @@ func (c *ArrayBase) Reset() {
 }
 
 // Offsets return all the offsets in current block
-// Note: Only available in the current block
+// Note: Only available in the current block, the next one overwrites the slice
 func (c *ArrayBase) Offsets() []uint64 {
 	return c.offsetColumn.Data()
 }
@@ -279,7 +284,7 @@ func (c *ArrayBase) TotalRows() int {
 	if len(c.offsetColumn.values) == 0 {
 		return 0
 	}
-	return int(c.offsetColumn.values[len(c.offsetColumn.values)-1])
+	return readerwriter.Len(c.offsetColumn.values[len(c.offsetColumn.values)-1])
 }
 
 // SetWriteBufferSize set write buffer (number of rows)
@@ -351,9 +356,9 @@ func (c *ArrayBase) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 	switch {
-	case helper.IsRing(chType):
+	case helper.IsRing(chType), helper.IsLineString(chType):
 		chType = helper.RingMainTypeStr
-	case helper.IsPolygon(chType):
+	case helper.IsPolygon(chType), helper.IsMultiLineString(chType):
 		chType = helper.PolygonMainTypeStr
 	case helper.IsMultiPolygon(chType):
 		chType = helper.MultiPolygonMainTypeStr

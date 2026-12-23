@@ -73,6 +73,7 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		wantErr string
 	}{
 		{"top_bad.go", "TopBad.Bad: incompatible"},
+		{"array4_nullable.go", `Array4Nullable.V: unsupported: "Array(Array(Array(Array(Nullable(Int8)))))" has more than three levels`},
 		{"sub_bad.go", "SubBad.T: BadElem.X: incompatible"},
 		{"sub_missing.go", `SubMissing.T: OneElem.X: db name "x" is not in chtype`},
 		{"sub_type_mismatch.go", `SubTypeMismatch.T: OneElem.X: chtype "String" does not match "Int8" in "Tuple(x Int8)"`},

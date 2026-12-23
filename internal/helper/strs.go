@@ -32,7 +32,11 @@ const PolygonStr = "Polygon"
 
 var PolygonMainTypeStr = []byte("Array(Array(Tuple(Float64, Float64)))")
 
-const MultiPolygonStr = "MultiPolygon"
+const (
+	MultiPolygonStr    = "MultiPolygon"
+	LineStringStr      = "LineString"
+	MultiLineStringStr = "MultiLineString"
+)
 
 var MultiPolygonMainTypeStr = []byte("Array(Array(Array(Tuple(Float64, Float64))))")
 

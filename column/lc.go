@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
@@ -39,6 +40,8 @@ type LowCardinality[T comparable] struct {
 	nullable             bool
 	rtype                reflect.Type
 	indexRemoveKeepIndex int
+	// rowsRemoved says that the dictionary may have values that no row has.
+	rowsRemoved bool
 }
 
 // NewLowCardinality return new LC for LowCardinality ClickHouse DataTypes
@@ -123,17 +126,125 @@ func (c *LowCardinality[T]) addLastDictRow() uint32 {
 	last := c.dictColumn.NumRow() - 1
 	// The map key is the stored value, not the input: the input can alias a caller buffer.
 	stored := c.dictColumn.Row(last)
-	if key, ok := c.dict[stored]; ok {
+	// A value that was cut stays, for its error, and no other value gets its key.
+	fixed := c.fixedDict()
+	refused := fixed != nil && fixed.lastTooLong()
+	known, ok := c.dict[stored]
+	if ok && !refused {
 		c.dictColumn.Remove(last)
-		return key
+		return known
 	}
 	key := uint32(last)
 	if c.nullable {
 		key--
 	}
 	c.readDict = append(c.readDict, stored)
-	c.dict[stored] = key
+	if !refused && stored == stored { //nolint:gocritic // a NaN could not be deleted
+		c.dict[stored] = key
+	}
 	return key
+}
+
+// fixedDict returns the dictionary if it is a FixedString, or nil.
+func (c *LowCardinality[T]) fixedDict() *FixedString {
+	if f, ok := c.dictColumn.(interface{ fixedString() *FixedString }); ok {
+		return f.fixedString()
+	}
+	return nil
+}
+
+// dropRefused drops the errors of the dictionary values that no row has: that of
+// a row that was removed must not refuse the others. The last values go, too; no
+// other row can get the key of one.
+func (c *LowCardinality[T]) dropRefused() {
+	c.rowsRemoved = true
+	fixed := c.fixedDict()
+	if fixed == nil || len(fixed.tooLong) == 0 {
+		return
+	}
+	used := make(map[int]bool, len(fixed.tooLong))
+	for _, v := range fixed.tooLong {
+		used[v.row] = false
+	}
+	for _, key := range c.keys {
+		if _, ok := used[int(key)]; ok {
+			used[int(key)] = true
+		}
+	}
+	last := fixed.numRow
+	for _, v := range slices.Backward(fixed.tooLong) {
+		if v.row != last-1 || used[v.row] {
+			break
+		}
+		last--
+	}
+	c.readDict = c.readDict[:len(c.readDict)-(fixed.numRow-last)]
+	c.dictColumn.Remove(last)
+	fixed.tooLong = slices.DeleteFunc(fixed.tooLong, func(v tooLongValue) bool { return !used[v.row] })
+}
+
+// dropUnused drops the dictionary values that only removed or overwritten rows had.
+// It runs once before a write, not for each removal: it goes through all the rows.
+func (c *LowCardinality[T]) dropUnused() {
+	if !c.rowsRemoved {
+		return
+	}
+	c.rowsRemoved = false
+	const unused = math.MaxUint32
+	newKeys := slices.Repeat([]uint32{unused}, len(c.readDict))
+	mapOffset := 0
+	if c.nullable {
+		newKeys[0] = 0 // the row of NULL
+		mapOffset = 1
+	}
+	for _, key := range c.keys {
+		newKeys[key] = 0
+	}
+	if !slices.Contains(newKeys, unused) {
+		return
+	}
+	if fixed := c.fixedDict(); len(c.dict) < len(c.readDict)-mapOffset && (fixed == nil || len(fixed.tooLong) == 0) {
+		// A dictionary that was read can have a value twice. The map has the last
+		// one: change it to one that stays.
+		for i, stored := range c.readDict[mapOffset:] {
+			if key, ok := c.dict[stored]; ok && newKeys[i+mapOffset] != unused && newKeys[int(key)+mapOffset] == unused {
+				c.dict[stored] = uint32(i)
+			}
+		}
+	}
+
+	kept := 0
+	c.dictColumn.startBatchDelete()
+	for i, stored := range c.readDict {
+		if newKeys[i] != unused && kept == i { // nothing dropped before it
+			newKeys[i] = uint32(i)
+			c.dictColumn.batchDeleteKeep(i, i+1)
+			kept++
+			continue
+		}
+		// Not all values are in the map: a NaN and a refused one are not.
+		mapKey, inMap := c.dict[stored]
+		inMap = inMap && int(mapKey)+mapOffset == i
+		if newKeys[i] == unused {
+			if inMap {
+				delete(c.dict, stored)
+			}
+			continue
+		}
+		if inMap {
+			c.dict[stored] = uint32(kept - mapOffset)
+		}
+		newKeys[i] = uint32(kept)
+		c.dictColumn.batchDeleteKeep(i, i+1)
+		c.readDict[kept] = stored
+		kept++
+	}
+	c.dictColumn.endBatchDelete()
+	clear(c.readDict[kept:])
+	c.readDict = c.readDict[:kept]
+	for row, key := range c.keys {
+		c.keys[row] = newKeys[key]
+	}
 }
 
 // Set value at given row
@@ -145,19 +256,38 @@ func (c *LowCardinality[T]) SetAt(row int, v T) {
 	}
 
 	key := c.dictKey(v)
+	if c.nullable {
+		key++ // key 0 is NULL
+	}
 	c.keys[row] = key
+	c.rowsRemoved = true
 }
 
 func (c *LowCardinality[T]) canAppend(value any) bool {
 	return c.dictColumn.canAppend(value)
 }
 
+// fixedSize returns the size of a FixedString dictionary, 0 for another.
+func (c *LowCardinality[T]) fixedSize() int {
+	if f, ok := c.dictColumn.(interface{ fixedSize() int }); ok {
+		return f.fixedSize()
+	}
+	return 0
+}
+
 // appendsExactly reports a value of the column's own Go type that its
 // dictionary accepts: a FixedString dictionary has Go type string but takes no
-// Go string.
+// Go string. As for Date, a time.Time is not exact: the column may cut it.
 func (c *LowCardinality[T]) appendsExactly(value any) bool {
+	if _, ok := value.(time.Time); ok {
+		return false
+	}
 	_, ok := value.(T)
 	return ok && c.canAppend(value)
+}
+
+func (c *LowCardinality[T]) timeScore(times []time.Time) timeScore {
+	return timeScoreOf(c.dictColumn, times)
 }
 
 func (c *LowCardinality[T]) AppendAny(value any) error {
@@ -194,6 +324,7 @@ func (c *LowCardinality[T]) Remove(n int) {
 	}
 	c.keys = c.keys[:n]
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 func (c *LowCardinality[T]) Delete(start, end int) {
@@ -208,6 +339,7 @@ func (c *LowCardinality[T]) Delete(start, end int) {
 	}
 	c.keys = slices.Delete(c.keys, start, end)
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 func (c *LowCardinality[T]) DeleteFunc(del func(row int) bool) {
@@ -224,6 +356,7 @@ func (c *LowCardinality[T]) DeleteFunc(del func(row int) bool) {
 	clear(c.keys[i:]) // zero/nil out the obsolete elements, for GC
 	c.keys = c.keys[:i]
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 func (c *LowCardinality[T]) startBatchDelete() {
@@ -241,12 +374,13 @@ func (c *LowCardinality[T]) endBatchDelete() {
 	clear(c.keys[c.indexRemoveKeepIndex:]) // zero/nil out the obsolete elements, for GC
 	c.keys = c.keys[:c.indexRemoveKeepIndex]
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 // Dicts get dictionary data
 // each key is an index of the dictionary
 //
-// NOTE: the slice is only valid until the next block is read.
+// NOTE: the next block overwrites the slice.
 func (c *LowCardinality[T]) Dicts() []T {
 	return c.readDict
 }
@@ -254,7 +388,7 @@ func (c *LowCardinality[T]) Dicts() []T {
 // Keys get keys of data
 // each key is an index of the dictionary
 //
-// NOTE: the slice is only valid until the next block is read.
+// NOTE: the next block overwrites the slice.
 func (c *LowCardinality[T]) Keys() []uint32 {
 	return c.keys
 }
@@ -286,6 +420,7 @@ func (c *LowCardinality[T]) Reset() {
 	c.keys = c.keys[:0]
 	c.readDict = c.readDict[:0]
 	c.numRow = 0
+	c.rowsRemoved = false
 }
 
 // SetWriteBufferSize set write buffer (number of rows)
@@ -309,6 +444,7 @@ func (c *LowCardinality[T]) gather(idx []int) {
 	}
 	c.keys = keys
 	c.numRow = len(idx)
+	c.dropRefused()
 }
 
 // ReadRaw read raw data from the reader. it runs automatically
@@ -317,6 +453,7 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 		return c.readKinds(c, num)
 	}
 	clear(c.dict)
+	c.rowsRemoved = false
 	c.numRow = num
 	if c.numRow == 0 {
 		c.indices = newIndicesColumn[uint8](c.r)
@@ -347,15 +484,17 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 	if err != nil {
 		return fmt.Errorf("error reading dictionary size: %w", err)
 	}
-	err = readPrefixedStrings(c.r, func() error { return c.dictColumn.ReadRaw(int(dictionarySize)) })
+	err = readPrefixedStrings(c.r, func() error { return c.dictColumn.ReadRaw(readerwriter.Len(dictionarySize)) })
 	if err != nil {
 		return fmt.Errorf("error reading dictionary: %w", err)
 	}
 
 	indicesSize, err := c.r.Uint64()
-	c.numRow = int(indicesSize)
 	if err != nil {
 		return fmt.Errorf("error reading indices size: %w", err)
+	}
+	if indicesSize != uint64(num) {
+		return fmt.Errorf("the indices column has %d rows, want %d: %w", indicesSize, num, io.ErrUnexpectedEOF)
 	}
 	if c.indices == nil || c.oldIndicesType != intType {
 		c.indices = getLCIndicate(intType, c.r)
@@ -380,14 +519,12 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 		c.keys = c.keys[:0]
 	}
 	c.readDict = c.dictColumn.Read(c.readDict)
-	for i, value := range c.readDict {
-		if c.nullable {
-			// Key 0 is NULL; non-null map keys are offset by Append.
-			if i == 0 {
-				continue
-			}
-			c.dict[value] = uint32(i - 1)
-		} else {
+	mapOffset := 0
+	if c.nullable {
+		mapOffset = 1 // Key 0 is NULL; non-null map keys are offset by Append.
+	}
+	for i, value := range c.readDict[min(mapOffset, len(c.readDict)):] {
+		if value == value { //nolint:gocritic // a NaN could not be deleted
 			c.dict[value] = uint32(i)
 		}
 	}
@@ -479,18 +616,32 @@ func (c *LowCardinality[T]) SetColumnHeader(ch ColumnHeader) error {
 }
 
 func (c *LowCardinality[T]) ValidateInsert() error {
-	return c.dictColumn.ValidateInsert()
+	fixed := c.fixedDict()
+	if fixed == nil || len(fixed.tooLong) == 0 {
+		return c.dictColumn.ValidateInsert()
+	}
+	sizes := make(map[int]int, len(fixed.tooLong))
+	for _, v := range fixed.tooLong {
+		sizes[v.row] = v.size
+	}
+	for row, key := range c.keys {
+		if size, ok := sizes[int(key)]; ok {
+			return fixed.tooLongErr(tooLongValue{row: row, size: size})
+		}
+	}
+	return nil
 }
 
 // WriteTo write data to ClickHouse.
 // it uses internally
 func (c *LowCardinality[T]) WriteTo(w io.Writer) (int64, error) {
-	dictionarySize := c.dictColumn.NumRow()
 	// Do not write anything for empty column.
 	// May happen while writing empty arrays.
 	if c.numRow == 0 {
 		return 0, nil
 	}
+	c.dropUnused()
+	dictionarySize := c.dictColumn.NumRow()
 	var n int64
 	intType := int(math.Log2(float64(dictionarySize)) / 8)
 	stype := serializationType | intType
@@ -525,7 +676,7 @@ func (c *LowCardinality[T]) WriteTo(w io.Writer) (int64, error) {
 	c.indices.setKeys(c.keys)
 	nwt, err := c.indices.WriteTo(w)
 	if err != nil {
-		return n, fmt.Errorf("error writing indices: %w", err)
+		return n + nwt, fmt.Errorf("error writing indices: %w", err)
 	}
 	return n + nwt, err
 }

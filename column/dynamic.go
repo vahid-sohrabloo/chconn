@@ -2,10 +2,12 @@ package column
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/kelindar/bitmap"
@@ -30,14 +32,19 @@ type Dynamic struct {
 	readMode             bool
 	columnsAppend        map[reflect.Type]ColumnCore
 	discriminatorsAppend []ColumnCore
-	// appendRows is the row in its own column of each row appended, as far as
-	// RowAny needed it, and appendCounts how many each column has by then.
-	appendRows   []int
-	appendCounts map[ColumnCore]int
-	columnsType  [][]byte
+	// appendRows is the row in its own column of each row in discriminatorsAppend.
+	appendRows  []int
+	columnsType [][]byte
 	// columnsRead          map[string]ColumnCore
-	sharedVariant    *SharedVariant
+	sharedVariant *SharedVariant
+	zone          string // of the server the header was read from
+	// asShared has the members whose values WriteTo sends as shared ones; it is
+	// empty when there are none.
+	asShared         []bool
+	writeErr         error // found by HeaderWriter
 	bitmapDeleteKeep bitmap.Bitmap
+	// sent are the members of the last header written for the block read.
+	sent []ColumnCore
 }
 
 // NewDynamic creates a new Dynamic column that can hold values of different types at runtime.
@@ -49,7 +56,7 @@ func NewDynamic(columns ...ColumnCore) *Dynamic {
 			if _, ok := col.(*SharedVariant); ok {
 				continue
 			}
-			ft := col.FullType()
+			ft := string(helper.ServerType([]byte(col.FullType())))
 			if _, exists := seen[ft]; exists {
 				panic("Dynamic column has duplicate column type: " + ft)
 			}
@@ -101,7 +108,7 @@ func (c *Dynamic) Reset() {
 	c.appendErr = nil
 	if c.withDynamicColumn {
 		c.discriminatorsAppend = c.discriminatorsAppend[:0]
-		c.forgetAppendRows()
+		c.appendRows = c.appendRows[:0]
 		for _, col := range c.columnsAppend {
 			col.Reset()
 		}
@@ -146,9 +153,11 @@ func (c *Dynamic) ReadRaw(num int) error {
 func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
 	c.appendErr = nil
 	c.readMode = false
+	clear(c.sent) // the columns it names may be large
+	c.sent = c.sent[:0]
 	clear(c.columnsAppend)
 	c.discriminatorsAppend = c.discriminatorsAppend[:0]
-	c.forgetAppendRows()
+	c.appendRows = c.appendRows[:0]
 	err := c.column.ReadHeader(r, serverInfo)
 	if err != nil {
 		return err
@@ -174,19 +183,23 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	if c.variant == nil {
 		c.variant = NewVariant(c.sharedVariant)
 	} else {
-		for _, col := range c.variant.columns {
-			dColumnsPool.putColumn(string(col.Type()), col)
+		for i, col := range c.variant.columns {
+			if c.isRead(i) { // another is the caller's, or of a value appended
+				dColumnsPool.putColumn(string(col.Type()), c.zone, col)
+			}
 		}
 		c.variant.columns[0] = c.sharedVariant
 		c.variant.columns = c.variant.columns[:1]
 	}
+	c.variant.names = append(c.variant.names[:0], nil)
+	c.zone = timezoneOf(serverInfo)
 
 	for i := range totalTypes {
 		strLen, err := r.Uvarint()
 		if err != nil {
 			return fmt.Errorf("dynamic: read variant type len: %w", err)
 		}
-		if err := r.CheckLen(int(strLen), 1); err != nil {
+		if err := r.CheckLen(int(min(strLen, maxDynamicTypeNameLen+1)), 1); err != nil {
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
 		}
 		if strLen > maxDynamicTypeNameLen {
@@ -204,7 +217,7 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
 		}
 
-		column, err := dColumnsPool.getColumn(string(c.columnsType[i]), serverInfo.Timezone)
+		column, err := dColumnsPool.getColumn(string(c.columnsType[i]), c.zone)
 		if err != nil {
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
 		}
@@ -219,9 +232,13 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 			return fmt.Errorf("dynamic: set header column for %s: %w", string(c.columnsType[i]), err)
 		}
 		c.variant.columns = append(c.variant.columns, column)
+		c.variant.names = append(c.variant.names, c.columnsType[i])
 	}
 
 	c.variant.reorderColumn()
+	for i, name := range c.variant.names {
+		c.variant.names[i] = helper.QuoteSkips(name)
+	}
 
 	err = c.variant.ReadHeader(r, serverInfo)
 	if err != nil {
@@ -276,6 +293,7 @@ func (c *Dynamic) AppendAny(value any) error {
 	}
 	if value == nil {
 		c.discriminatorsAppend = append(c.discriminatorsAppend, nil)
+		c.appendRows = append(c.appendRows, 0)
 		return nil
 	}
 	rtype := reflect.TypeOf(value)
@@ -289,10 +307,34 @@ func (c *Dynamic) AppendAny(value any) error {
 		if err != nil {
 			return err
 		}
+		// A named Go type has the column of its type.
+		members := c.appendMembers()
+		if i := slices.IndexFunc(members, func(m ColumnCore) bool { return m.FullType() == column.FullType() }); i >= 0 {
+			column = members[i]
+		}
+	}
+	if err := column.AppendAny(value); err != nil {
+		return err
+	}
+	if !ok {
+		// Only now, so a value the column rejects adds no member type.
 		c.columnsAppend[rtype] = column
 	}
 	c.discriminatorsAppend = append(c.discriminatorsAppend, column)
-	return column.AppendAny(value)
+	c.appendRows = append(c.appendRows, column.NumRow()-1)
+	return nil
+}
+
+// appendMembers returns the columns of the appended rows. Go types with the same
+// column type, such as int64 and a named one, have one column.
+func (c *Dynamic) appendMembers() []ColumnCore {
+	columns := make([]ColumnCore, 0, len(c.columnsAppend)+1)
+	for _, col := range c.columnsAppend {
+		if !slices.Contains(columns, col) {
+			columns = append(columns, col)
+		}
+	}
+	return columns
 }
 
 // appendRead preserves the decoded member columns, including shared values, and
@@ -313,12 +355,24 @@ func (c *Dynamic) appendRead(value any) error {
 		if err != nil {
 			return err
 		}
-		existing := slices.IndexFunc(c.variant.columns, func(member ColumnCore) bool {
-			return member.FullType() == col.FullType()
-		})
+		// Discriminator 255 means NULL, so a Variant holds at most 255 members.
+		full := len(c.variant.columns) >= 255
+		existing := -1
+		for i, member := range c.variant.columns {
+			name := c.variant.memberName(i)
+			if name == col.FullType() {
+				existing = i
+				break
+			}
+			// A type with a SimpleAggregateFunction is only for when it is full.
+			aggregate := strings.Contains(name, "SimpleAggregateFunction(")
+			inner := string(helper.FilterSimpleAggregate([]byte(member.FullType())))
+			if existing < 0 && (full || !aggregate) && inner == col.FullType() {
+				existing = i
+			}
+		}
 		if existing < 0 {
-			// Discriminator 255 means NULL, so a Variant holds at most 255 members.
-			if len(c.variant.columns) >= 255 {
+			if full {
 				return fmt.Errorf("dynamic: cannot add type %s: no discriminator left", col.FullType())
 			}
 			// Append before attaching, so a value the column rejects adds no member type.
@@ -327,12 +381,9 @@ func (c *Dynamic) appendRead(value any) error {
 			}
 			oldColumns := slices.Clone(c.variant.columns)
 			c.variant.columns = append(c.variant.columns, col)
+			c.variant.names = append(c.variant.names, nil)
 			c.variant.reorderColumn()
-			for i, disc := range c.variant.discriminators.values {
-				if disc != 255 {
-					c.variant.discriminators.values[i] = oldColumns[disc].getLocationInParent()
-				}
-			}
+			c.variant.moveDiscriminators(oldColumns)
 			c.variant.rebuildPositions()
 			c.variant.AppendDiscriminators(col.getLocationInParent())
 			c.columnsAppend[rtype] = col
@@ -388,28 +439,19 @@ func (c *Dynamic) Row(row int) any {
 // A shared variant value that cannot be decoded is nil; use Scan to get its error.
 func (c *Dynamic) RowAny(row int) any {
 	if c.withDynamicColumn && !c.readMode {
-		// Appended and not sent yet: the row is the nth of its type's column.
-		col := c.discriminatorsAppend[row]
+		col, colRow := c.appendedRow(row)
 		if col == nil {
 			return nil
 		}
-		if c.appendCounts == nil {
-			c.appendCounts = make(map[ColumnCore]int)
-		}
-		for i := len(c.appendRows); i <= row; i++ {
-			other := c.discriminatorsAppend[i]
-			c.appendRows = append(c.appendRows, c.appendCounts[other])
-			c.appendCounts[other]++
-		}
-		return col.RowAny(c.appendRows[row])
+		return col.RowAny(colRow)
 	}
 	return c.variant.RowAny(row)
 }
 
-// forgetAppendRows is for when rows were removed.
-func (c *Dynamic) forgetAppendRows() {
-	c.appendRows = c.appendRows[:0]
-	clear(c.appendCounts)
+// appendedRow returns the column that holds a row appended and not sent yet, and
+// the row in it; nil for a NULL.
+func (c *Dynamic) appendedRow(row int) (col ColumnCore, colRow int) {
+	return c.discriminatorsAppend[row], c.appendRows[row]
 }
 
 // RowIsNil returns true if the row is nil
@@ -432,6 +474,13 @@ func (c *Dynamic) RowPos(row int) (columnIndex uint8, columnRow int) {
 
 // Scan value from column to dest
 func (c *Dynamic) Scan(row int, dest any) error {
+	if c.withDynamicColumn && !c.readMode {
+		col, colRow := c.appendedRow(row)
+		if col == nil {
+			return scanNull(dest)
+		}
+		return col.Scan(colRow, dest)
+	}
 	return c.variant.Scan(row, dest)
 }
 
@@ -454,9 +503,133 @@ func (c *Dynamic) ValidateInsert() error {
 		return c.appendErr
 	}
 	if !c.withDynamicColumn {
-		return c.variant.ValidateInsert()
+		if err := c.variant.ValidateInsert(); err != nil {
+			return err
+		}
+	}
+	return c.checkOrder()
+}
+
+// checkOrder returns an error for a member that no server version is known to
+// read right. The types of appended values are all plain.
+func (c *Dynamic) checkOrder() error {
+	if c.withDynamicColumn && !c.readMode {
+		return nil
+	}
+	for i, col := range c.variant.columns {
+		if _, ok := col.(*SharedVariant); ok {
+			continue
+		}
+		if name := []byte(c.variant.memberName(i)); !c.isRead(i) && helper.VariantOrderVaries(name) {
+			return errVariantOrder(name)
+		}
 	}
 	return nil
+}
+
+// isRead reports whether member i is as a server wrote it, in the order of its
+// version.
+func (c *Dynamic) isRead(i int) bool {
+	return i < len(c.variant.names) && c.variant.names[i] != nil
+}
+
+func errVariantOrder(chType []byte) error {
+	//nolint:err113
+	return fmt.Errorf("%s has a Variant whose types the server versions order differently", chType)
+}
+
+// checkServerOrder sets which members to send as shared values, which have no
+// order, so that the others are in the order of server, or of any version if it
+// is nil: those with a name that some versions quote, or else all that can be. A
+// Variant in a member that was read has no order as a shared value, and is an
+// error if server orders it differently.
+func (c *Dynamic) checkServerOrder(server *shared.ServerInfo) error {
+	c.asShared = nil
+	from, to := helper.NameVersions(server)
+	members := c.variant.columns
+	names := make([][][]byte, len(members))
+	varying := make([]bool, len(members))
+	for i := range members {
+		name := []byte(c.variant.memberName(i))
+		names[i] = helper.TypeNames(name)
+		varying[i] = names[i] != nil
+		if !varying[i] {
+			names[i] = [][]byte{name}
+		} else if server != nil && c.isRead(i) && !helper.VariantOrderIs(name, from, to) {
+			//nolint:err113
+			return fmt.Errorf("dynamic: server %d.%d orders the types of the Variant in %s differently from the one it was read from",
+				server.MajorVersion, server.MinorVersion, name)
+		}
+	}
+	if !slices.Contains(varying, true) {
+		return nil
+	}
+
+	orders := c.memberOrders(server, names)
+	if inOrder(orders, make([]bool, len(members))) {
+		return nil
+	}
+	canShare := make([]bool, len(members))
+	for i, col := range members {
+		if _, ok := col.(*SharedVariant); !ok {
+			_, err := binaryTypeOf(col)
+			canShare[i] = err == nil
+			varying[i] = varying[i] && canShare[i]
+		}
+	}
+	for _, asShared := range [][]bool{varying, canShare} {
+		if inOrder(orders, asShared) {
+			c.asShared = asShared
+			return nil
+		}
+	}
+	//nolint:err113
+	return fmt.Errorf("dynamic: the server versions order the types differently, and they cannot be sent as shared values: %s",
+		bytes.Join(orders[0], []byte(", ")))
+}
+
+// memberOrders returns the names of the members for each order they must be in:
+// that of server, or for a file those of all versions. names has the names that
+// the versions give each member, or the one that all do.
+func (c *Dynamic) memberOrders(server *shared.ServerInfo, names [][][]byte) (orders [][][]byte) {
+	given := make([][]byte, len(names))
+	for i := range names {
+		given[i] = []byte(c.variant.memberName(i))
+	}
+	if server == nil {
+		orders = append(orders, given) // as NewDynamic reads the file
+	}
+	from, to := helper.NameVersions(server)
+	for version := from; version <= to; version++ {
+		order, reads := make([][]byte, len(names)), true
+		for i := range names {
+			order[i] = names[i][min(version, len(names[i])-1)]
+			// A file is right only for the versions that order the Variants in it so.
+			reads = reads && (!c.isRead(i) || helper.VariantOrderIs(given[i], version, version))
+		}
+		if reads {
+			orders = append(orders, order)
+		}
+	}
+	return orders
+}
+
+// inOrder reports whether the names that are not skipped are sorted in each of
+// the orders.
+func inOrder(orders [][][]byte, skipped []bool) bool {
+	for _, order := range orders {
+		var last []byte
+		for i, name := range order {
+			if skipped[i] {
+				continue
+			}
+			if bytes.Compare(last, name) > 0 {
+				return false
+			}
+			last = name
+		}
+	}
+	return true
 }
 
 func (c *Dynamic) chconnType() string {
@@ -470,18 +643,89 @@ func (c *Dynamic) structType() string {
 // WriteTo write data to ClickHouse.
 // it uses internally
 func (c *Dynamic) WriteTo(w io.Writer) (int64, error) {
+	appended := c.withDynamicColumn && !c.readMode
+	if appended && len(c.discriminatorsAppend) == 0 {
+		return 0, nil
+	}
+	if appended && !c.headerHasRows() || c.readMode && len(c.sent) > 0 && !slices.Equal(c.sent, c.variant.columns) {
+		//nolint:err113
+		return 0, errors.New("dynamic: the rows changed after the header was written")
+	}
+	if c.writeErr != nil {
+		return 0, c.writeErr
+	}
+	if len(c.asShared) > 0 {
+		return c.writeAsShared(w)
+	}
 	return c.variant.WriteTo(w)
+}
+
+// headerHasRows says if the variant that HeaderWriter made of the appended rows
+// has the rows as they are.
+func (c *Dynamic) headerHasRows() bool {
+	return c.variant != nil && len(c.variant.columns) == len(c.appendMembers())+1 &&
+		slices.EqualFunc(c.variant.discriminators.values, c.discriminatorsAppend, func(d uint8, col ColumnCore) bool {
+			if col == nil {
+				return d == 255
+			}
+			return d == col.getLocationInParent()
+		})
+}
+
+// writeAsShared writes the rows with the members in asShared as shared values.
+func (c *Dynamic) writeAsShared(w io.Writer) (int64, error) {
+	columns := make([]ColumnCore, 0, len(c.variant.columns))
+	newIndex := make([]uint8, len(c.variant.columns))
+	values := NewSharedVariant()
+	var toShared uint8
+	for i, col := range c.variant.columns {
+		if c.asShared[i] {
+			continue
+		}
+		newIndex[i] = uint8(len(columns))
+		if _, ok := col.(*SharedVariant); ok {
+			toShared, col = newIndex[i], values
+		}
+		columns = append(columns, col)
+	}
+	discriminators := New[uint8]()
+	discriminators.SetWriteBufferSize(c.NumRow())
+	types := make(map[ColumnCore][]byte)
+	var buf []byte
+	for row, d := range c.variant.discriminators.values {
+		switch {
+		case d == 255:
+		case c.asShared[d] || newIndex[d] == toShared:
+			var err error
+			if buf, err = c.appendShared(buf[:0], row, types); err != nil {
+				return 0, fmt.Errorf("dynamic: %w", err)
+			}
+			if err := c.checkShared(buf, row, types); err != nil {
+				return 0, fmt.Errorf("dynamic: %w", err)
+			}
+			values.AppendBytes(buf)
+			d = toShared
+		default:
+			d = newIndex[d]
+		}
+		discriminators.Append(d)
+	}
+	var n int64
+	for _, col := range append([]ColumnCore{discriminators}, columns...) {
+		nw, err := col.WriteTo(w)
+		n += nw
+		if err != nil {
+			return n, fmt.Errorf("dynamic: write: %w", err)
+		}
+	}
+	return n, nil
 }
 
 // HeaderWriter writes header data to writer
 // it uses internally
 func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 	if c.withDynamicColumn && !c.readMode {
-		columns := make([]ColumnCore, 0, len(c.columnsAppend))
-		for _, col := range c.columnsAppend {
-			columns = append(columns, col)
-		}
-		columns = append(columns, c.sharedVariant)
+		columns := append(c.appendMembers(), c.sharedVariant)
 		c.variant = NewVariant(columns...)
 		c.variant.discriminators.SetWriteBufferSize(len(c.discriminatorsAppend))
 		c.variant.discriminators.Reset()
@@ -494,17 +738,40 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 		}
 	}
 
-	w.Uint64(2)
-	// -1 because of shared variant
-	w.Uvarint(uint64(len(c.variant.columns)) - 1)
+	clear(c.sent)
+	c.sent = c.sent[:0]
+	if c.readMode {
+		c.sent = append(c.sent, c.variant.columns...)
+	}
 
-	for _, col := range c.variant.columns {
-		if _, ok := col.(*SharedVariant); ok {
+	c.asShared, c.writeErr = nil, nil
+	if !c.withDynamicColumn || c.readMode { // the types of appended values are all plain
+		c.writeErr = c.checkServerOrder(w.Server)
+	}
+	skipped := func(i int) bool { return len(c.asShared) > 0 && c.asShared[i] }
+
+	// -1 because of shared variant
+	total := uint64(len(c.variant.columns)) - 1
+	for _, shared := range c.asShared {
+		if shared {
+			total--
+		}
+	}
+	if w.OldDynamic() {
+		w.Uint64(1)
+		w.Uvarint(total) // max_types: as the server does, the number of types
+	} else {
+		w.Uint64(2)
+	}
+	w.Uvarint(total)
+
+	for i, col := range c.variant.columns {
+		if _, ok := col.(*SharedVariant); ok || skipped(i) {
 			continue
 		}
-		w.String(col.FullType())
+		w.String(c.variant.memberName(i))
 	}
-	c.variant.HeaderWriter(w)
+	c.variant.writeHeader(w, skipped)
 }
 
 // Remove inserted value from index
@@ -523,7 +790,7 @@ func (c *Dynamic) Remove(n int) {
 			}
 		}
 		c.discriminatorsAppend = c.discriminatorsAppend[:n]
-		c.forgetAppendRows()
+		c.appendRows = c.appendRows[:n]
 		for _, col := range c.columnsAppend {
 			col.Remove(keepCount[col])
 		}
@@ -572,25 +839,23 @@ func (c *Dynamic) dynamicDeleteRows(del func(row int) bool) {
 	}
 
 	keepIndex := 0
-	subRowIndex := make(map[ColumnCore]int, len(c.columnsAppend))
+	kept := make(map[ColumnCore]int, len(c.columnsAppend))
 	for row := 0; row < len(c.discriminatorsAppend); row++ {
 		col := c.discriminatorsAppend[row]
 		if del(row) {
 			if col != nil {
-				subDeletes[col][subRowIndex[col]] = true
-				subRowIndex[col]++
+				subDeletes[col][c.appendRows[row]] = true
 			}
 			continue
 		}
-		if col != nil {
-			subRowIndex[col]++
-		}
 		c.discriminatorsAppend[keepIndex] = col
+		c.appendRows[keepIndex] = kept[col]
+		kept[col]++
 		keepIndex++
 	}
 
 	c.discriminatorsAppend = c.discriminatorsAppend[:keepIndex]
-	c.forgetAppendRows()
+	c.appendRows = c.appendRows[:keepIndex]
 
 	// Delete rows from each sub-column
 	for col, dels := range subDeletes {
@@ -634,6 +899,13 @@ func (c *Dynamic) FullType() string {
 }
 
 func (c *Dynamic) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
+	if c.withDynamicColumn && !c.readMode {
+		col, colRow := c.appendedRow(row)
+		if col == nil {
+			return append(b, "null"...)
+		}
+		return col.ToJSON(colRow, ignoreDoubleQuotes, b)
+	}
 	return c.variant.ToJSON(row, ignoreDoubleQuotes, b)
 }
 
@@ -654,14 +926,17 @@ func (c *Dynamic) writeBinaryDataTo(w *readerwriter.Writer) {
 	w.Uint8(255)
 }
 
+// poolKey has the time zone too: a column keeps the one it was made with.
+type poolKey struct{ colType, timezone string }
+
 type dynamicColumnPool struct {
-	pools map[string]*sync.Pool
+	pools map[poolKey]*sync.Pool
 	mu    sync.Mutex
 }
 
 func newDynamicColumnPool() *dynamicColumnPool {
 	return &dynamicColumnPool{
-		pools: make(map[string]*sync.Pool),
+		pools: make(map[poolKey]*sync.Pool),
 	}
 }
 
@@ -669,12 +944,13 @@ var dColumnsPool = newDynamicColumnPool()
 
 // getColumn fetches an object from the pool based on type
 func (cp *dynamicColumnPool) getColumn(colType, timezone string) (ColumnCore, error) {
+	key := poolKey{colType, timezone}
 	cp.mu.Lock()
-	pool, exists := cp.pools[colType]
+	pool, exists := cp.pools[key]
 	if !exists {
 		// Create a new pool for this type
 		pool = &sync.Pool{}
-		cp.pools[colType] = pool
+		cp.pools[key] = pool
 	}
 	cp.mu.Unlock()
 
@@ -686,13 +962,14 @@ func (cp *dynamicColumnPool) getColumn(colType, timezone string) (ColumnCore, er
 	return col.(ColumnCore), nil
 }
 
-func (cp *dynamicColumnPool) putColumn(colType string, col ColumnCore) {
+func (cp *dynamicColumnPool) putColumn(colType, timezone string, col ColumnCore) {
+	key := poolKey{colType, timezone}
 	cp.mu.Lock()
-	pool, exists := cp.pools[colType]
+	pool, exists := cp.pools[key]
 	if !exists {
 		// If a pool for this type does not exist, create one
 		pool = &sync.Pool{}
-		cp.pools[colType] = pool
+		cp.pools[key] = pool
 	}
 	cp.mu.Unlock()
 

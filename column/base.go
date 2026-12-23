@@ -57,6 +57,7 @@ type Base[T BaseType] struct {
 	isEnum8              bool
 	isEnum16             bool
 	enumStringMap        map[int16]string
+	enumOf               []byte // the values enumStringMap is of
 	gatherData           []T
 	indexRemoveKeepIndex int
 }
@@ -75,8 +76,8 @@ func New[T BaseType]() *Base[T] {
 
 // Data get all the data in current block as a slice.
 //
-// NOTE: the slice is only valid until the next block is read: the column reads the next block into the
-// same memory. To keep the values, copy the slice or use Read.
+// NOTE: the slice is the memory of the column, and the next block OVERWRITES it. To keep the values,
+// copy the slice or use Read.
 func (c *Base[T]) Data() []T {
 	return c.values
 }
@@ -303,20 +304,10 @@ func (c *Base[T]) gather(idx []int) {
 }
 
 func (c *Base[T]) readBuffer() error {
-	if err := c.r.CheckLen(c.numRow, c.size); err != nil {
-		return err
-	}
-	// Reset the values slice to the correct length
-	c.values = helper.ResetSlice(c.values, c.numRow, false)
-	if c.numRow > 0 {
-		// Read directly into our typed slice through the byte view
-		_, err := c.r.Read(helper.ConvertToByte(c.values, c.size))
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+	var err error
+	c.values, err = readValues(c.r, c.values, c.numRow, c.size, false)
+	c.numRow = len(c.values)
+	return err
 }
 
 // ReadHeader reads header data from reader
@@ -463,17 +454,11 @@ func (c *Base[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 		}
 	case reflect.Int8:
 		if c.isEnum8 {
-			if c.enumStringMap == nil {
-				c.enumStringMap, _, _ = helper.ExtractEnum(c.columnHeader.ChType[helper.Enum8StrLen : len(c.columnHeader.ChType)-1])
-			}
 			return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(c.enumStringMap[int16(*(*int8)(unsafe.Pointer(&val)))]))
 		}
 		return strconv.AppendInt(b, int64(*(*int8)(unsafe.Pointer(&val))), 10)
 	case reflect.Int16:
 		if c.isEnum16 {
-			if c.enumStringMap == nil {
-				c.enumStringMap, _, _ = helper.ExtractEnum(c.columnHeader.ChType[helper.Enum16StrLen : len(c.columnHeader.ChType)-1])
-			}
 			return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(c.enumStringMap[*(*int16)(unsafe.Pointer(&val))]))
 		}
 		return strconv.AppendInt(b, int64(*(*int16)(unsafe.Pointer(&val))), 10)
@@ -505,6 +490,13 @@ func (c *Base[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 	case reflect.Uint8:
 		return strconv.AppendUint(b, uint64(*(*uint8)(unsafe.Pointer(&val))), 10)
 	case reflect.Uint16:
+		if val, ok := any(val).(types.BFloat16); ok {
+			v := float64(val.Float32())
+			if math.IsInf(v, 0) || math.IsNaN(v) {
+				return append(b, "null"...)
+			}
+			return strconv.AppendFloat(b, v, 'f', -1, 32)
+		}
 		return strconv.AppendUint(b, uint64(*(*uint16)(unsafe.Pointer(&val))), 10)
 	case reflect.Uint32:
 		return strconv.AppendUint(b, uint64(*(*uint32)(unsafe.Pointer(&val))), 10)

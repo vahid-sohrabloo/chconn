@@ -217,9 +217,6 @@ func (d DateTime64) FromTime(v time.Time, precision int) DateTime64 {
 }
 
 func (d DateTime64) ToTime(loc *time.Location, precision int) time.Time {
-	if d == 0 {
-		return time.Time{}
-	}
 	perSecond := 1e9 / precisionFactor[precision]
 	return time.Unix(int64(d)/perSecond, int64(d)%perSecond*precisionFactor[precision]).In(loc)
 }

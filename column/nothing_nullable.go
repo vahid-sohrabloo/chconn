@@ -64,11 +64,11 @@ func (c *NothingNullable) Row(i int) NothingData {
 
 // Append value for insert
 func (c *NothingNullable) RowAny(i int) any {
-	return c.RowP(i)
+	return nil
 }
 
 func (c *NothingNullable) Scan(row int, dest any) error {
-	return nil
+	return scanNull(dest)
 }
 
 // RowP return the value of given row for nullable data
@@ -87,7 +87,7 @@ func (c *NothingNullable) ReadNil(value []bool) []bool {
 
 // DataNil get all nil state in this block
 //
-// NOTE: the slice is only valid until the next block is read.
+// NOTE: the next block overwrites the slice.
 func (c *NothingNullable) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }
@@ -219,12 +219,11 @@ func (c *NothingNullable) ReadRaw(num int) error {
 }
 
 func (c *NothingNullable) readBuffer() error {
-	if err := c.r.CheckLen(c.numRow, 1); err != nil {
+	err := c.r.CheckLen(c.numRow, 1)
+	if err != nil {
 		return err
 	}
-	c.values = helper.ResetSlice(c.values, c.numRow, false)
-	_, err := c.r.Read(c.values)
-	if err != nil {
+	if c.values, err = readValues(c.r, c.values, c.numRow, 1, false); err != nil {
 		return fmt.Errorf("read nullable data: %w", err)
 	}
 	return nil

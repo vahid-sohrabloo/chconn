@@ -56,3 +56,32 @@ const (
 	BinaryTypeIndexTime                    BinaryTypeIndex = 0x32
 	BinaryTypeIndexTime64                  BinaryTypeIndex = 0x34
 )
+
+// BinaryTypes are the types that are their index alone, by name.
+var BinaryTypes = map[string]BinaryTypeIndex{
+	"Nothing":  BinaryTypeIndexNothing,
+	"UInt8":    BinaryTypeIndexUInt8,
+	"UInt16":   BinaryTypeIndexUInt16,
+	"UInt32":   BinaryTypeIndexUInt32,
+	"UInt64":   BinaryTypeIndexUInt64,
+	"UInt128":  BinaryTypeIndexUInt128,
+	"UInt256":  BinaryTypeIndexUInt256,
+	"Int8":     BinaryTypeIndexInt8,
+	"Int16":    BinaryTypeIndexInt16,
+	"Int32":    BinaryTypeIndexInt32,
+	"Int64":    BinaryTypeIndexInt64,
+	"Int128":   BinaryTypeIndexInt128,
+	"Int256":   BinaryTypeIndexInt256,
+	"Float32":  BinaryTypeIndexFloat32,
+	"Float64":  BinaryTypeIndexFloat64,
+	"BFloat16": BinaryTypeIndexBFloat16,
+	"Date":     BinaryTypeIndexDate,
+	"Date32":   BinaryTypeIndexDate32,
+	"DateTime": BinaryTypeIndexDateTimeUTC,
+	"String":   BinaryTypeIndexString,
+	"UUID":     BinaryTypeIndexUUID,
+	"IPv4":     BinaryTypeIndexIPv4,
+	"IPv6":     BinaryTypeIndexIPv6,
+	"Bool":     BinaryTypeIndexBool,
+	"Time":     BinaryTypeIndexTime,
+}

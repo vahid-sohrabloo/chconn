@@ -34,8 +34,21 @@ func NewDateNullable[T DateType[T]](dataColumn *Date[T]) *DateNullable[T] {
 }
 
 // Data get all the data in current block as a slice.
+// A NULL is the zero time.
 func (c *DateNullable[T]) Data() []time.Time {
-	return c.dataColumn.Data()
+	return c.zeroNulls(c.dataColumn.Data())
+}
+
+// zeroNulls clears the times of the NULL rows: the server may have a value below
+// a NULL, and 0 is a time as well. The last times are those of the rows.
+func (c *DateNullable[T]) zeroNulls(times []time.Time) []time.Time {
+	rows := times[len(times)-len(c.values):]
+	for i, null := range c.values {
+		if null == 1 {
+			rows[i] = time.Time{}
+		}
+	}
+	return times
 }
 
 // Data get all the nullable  data in current block as a slice of pointer.
@@ -56,9 +69,10 @@ func (c *DateNullable[T]) DataP() []*time.Time {
 	return val
 }
 
-// Read reads all the data in current block and append to the input.
+// Read reads all the data in current block and append to the input. A NULL is the
+// zero time.
 func (c *DateNullable[T]) Read(value []time.Time) []time.Time {
-	return c.dataColumn.Read(value)
+	return c.zeroNulls(c.dataColumn.Read(value))
 }
 
 // ReadP read all value in this block and append to the input slice (for nullable data)
@@ -72,8 +86,11 @@ func (c *DateNullable[T]) ReadP(value []*time.Time) []*time.Time {
 	return value
 }
 
-// Row return the value of given row
+// Row return the value of given row. A NULL is the zero time.
 func (c *DateNullable[T]) Row(i int) time.Time {
+	if c.values[i] == 1 {
+		return time.Time{}
+	}
 	return c.dataColumn.Row(i)
 }
 
@@ -83,15 +100,37 @@ func (c *DateNullable[T]) RowAny(i int) any {
 }
 
 func (c *DateNullable[T]) Scan(row int, dest any) error {
+	if c.RowIsNil(row) {
+		// The server may have a value below a NULL.
+		var zero T
+		switch dest := dest.(type) {
+		case *T:
+			*dest = zero
+			return nil
+		case *time.Time:
+			*dest = time.Time{}
+			return nil
+		case **T:
+			if dest == nil {
+				return scanNull(dest)
+			}
+			*dest = nil
+			return nil
+		case **time.Time:
+			if dest == nil {
+				return scanNull(dest)
+			}
+			*dest = nil
+			return nil
+		case *any, sql.Scanner:
+			return scanNull(dest)
+		}
+	}
 	switch dest := dest.(type) {
 	case *T:
 		*dest = c.dataColumn.Base.Row(row)
 		return nil
 	case **T:
-		if c.values[row] == 1 {
-			*dest = nil
-			return nil
-		}
 		val := c.dataColumn.Base.Row(row)
 		*dest = &val
 		return nil
@@ -105,7 +144,7 @@ func (c *DateNullable[T]) Scan(row int, dest any) error {
 		*dest = c.RowP(row)
 		return nil
 	case sql.Scanner:
-		return dest.Scan(c.RowP(row))
+		return dest.Scan(c.Row(row))
 	}
 
 	return ErrScanType{
@@ -133,7 +172,7 @@ func (c *DateNullable[T]) ReadNil(value []bool) []bool {
 
 // DataNil get all nil state in this block
 //
-// NOTE: the slice is only valid until the next block is read.
+// NOTE: the next block overwrites the slice.
 func (c *DateNullable[T]) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }
@@ -148,6 +187,16 @@ func (c *DateNullable[T]) Append(v time.Time) {
 	c.preHookAppend()
 	c.values = append(c.values, 0)
 	c.dataColumn.Append(v)
+}
+
+func (c *DateNullable[T]) timeScore(times []time.Time) timeScore {
+	return timeScoreOf(c.dataColumn, times)
+}
+
+func (c *DateNullable[T]) appendRaw(v T) {
+	c.preHookAppend()
+	c.values = append(c.values, 0)
+	c.dataColumn.Base.Append(v)
 }
 
 func (c *DateNullable[T]) canAppend(value any) bool {
@@ -174,7 +223,7 @@ func (c *DateNullable[T]) canAppend(value any) bool {
 func (c *DateNullable[T]) AppendAny(value any) error {
 	switch v := value.(type) {
 	case T:
-		c.Append(v.ToTime(c.dataColumn.loc, c.dataColumn.precision))
+		c.appendRaw(v)
 
 		return nil
 	case *T:
@@ -183,8 +232,7 @@ func (c *DateNullable[T]) AppendAny(value any) error {
 
 			return nil
 		}
-		t := (*v).ToTime(c.dataColumn.loc, c.dataColumn.precision)
-		c.AppendP(&t)
+		c.appendRaw(*v)
 	case nil:
 		c.AppendNil()
 
@@ -374,12 +422,11 @@ func (c *DateNullable[T]) ReadRaw(num int) error {
 }
 
 func (c *DateNullable[T]) readBuffer() error {
-	if err := c.r.CheckLen(c.numRow, 1); err != nil {
+	err := c.r.CheckLen(c.numRow, 1)
+	if err != nil {
 		return err
 	}
-	c.values = helper.ResetSlice(c.values, c.numRow, false)
-	_, err := c.r.Read(c.values)
-	if err != nil {
+	if c.values, err = readValues(c.r, c.values, c.numRow, 1, false); err != nil {
 		return fmt.Errorf("read nullable data: %w", err)
 	}
 	return nil

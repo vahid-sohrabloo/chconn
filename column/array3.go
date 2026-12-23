@@ -58,8 +58,9 @@ func (c *Array3[T]) Row(row int) [][][]T {
 	}
 	var val [][][]T
 	lastRow := c.offsetColumn.Row(row)
+	dataColumn := c.dataColumn.(Column[[][]T])
 	for ; lastOffset < lastRow; lastOffset++ {
-		val = append(val, c.dataColumn.(*Array2[T]).Row(int(lastOffset)))
+		val = append(val, dataColumn.Row(int(lastOffset)))
 	}
 	return val
 }
@@ -95,7 +96,7 @@ func (c *Array3[T]) Scan(row int, dest any) error {
 // Append value for insert
 func (c *Array3[T]) Append(v [][][]T) {
 	c.AppendLen(len(v))
-	c.dataColumn.(*Array2[T]).AppendMulti(v...)
+	c.dataColumn.(Column[[][]T]).AppendMulti(v...)
 }
 
 func (c *Array3[T]) canAppend(value any) bool {
@@ -140,7 +141,7 @@ func (c *Array3[T]) AppendAny(value any) error {
 func (c *Array3[T]) AppendMulti(v ...[][][]T) {
 	for _, v := range v {
 		c.AppendLen(len(v))
-		c.dataColumn.(*Array2[T]).AppendMulti(v...)
+		c.dataColumn.(Column[[][]T]).AppendMulti(v...)
 	}
 }
 
@@ -164,15 +165,11 @@ func (c *Array3[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 		lastOffset = c.offsetColumn.Row(row - 1)
 	}
 	offset := c.offsetColumn.Row(row)
-	first := true
 	for i := lastOffset; i < offset; i++ {
-		b = c.dataColumn.ToJSON(int(i), ignoreDoubleQuotes, b)
-
-		if !first {
+		if i != lastOffset {
 			b = append(b, ',')
-		} else {
-			first = false
 		}
+		b = c.dataColumn.ToJSON(int(i), ignoreDoubleQuotes, b)
 	}
 	return append(b, ']')
 }

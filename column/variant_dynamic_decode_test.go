@@ -150,13 +150,13 @@ func TestVariantAppendAnyNilAndConvertedValues(t *testing.T) {
 	assert.True(t, c.RowIsNil(0))
 	require.NoError(t, c.ValidateInsert())
 
-	// A time.Time is no member's own type, so it goes to the first member that
-	// converts it: Date sorts before DateTime.
+	// A time.Time is no member's own type, so it goes to the member that keeps
+	// the most of it, though Date sorts before DateTime.
 	c = NewVariant(NewDate[types.Date](), NewDate[types.DateTime]())
 	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Variant(Date, DateTime)")}))
 	require.NoError(t, c.AppendAny(time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)))
 	idx, _ := c.RowPos(0)
-	assert.Equal(t, "Date", c.Columns()[idx].FullType())
+	assert.Equal(t, "DateTime", c.Columns()[idx].FullType())
 
 	// A string goes to String; FixedString takes only a [N]byte.
 	c = NewVariant(NewFixedString(3), NewString())

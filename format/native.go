@@ -8,6 +8,7 @@ import (
 
 	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
 )
@@ -61,7 +62,7 @@ func (n *NativeWriter) WriteBlock(columns ...column.ColumnCore) error {
 	for _, col := range columns {
 		n.headerWriter.Reset()
 		n.headerWriter.ByteString(col.Name())
-		n.headerWriter.ByteString(col.Type())
+		n.headerWriter.ByteString(helper.QuoteSkips(col.Type()))
 		// A column of no rows has no data, not even a serialization prefix.
 		if numRows > 0 {
 			col.HeaderWriter(n.headerWriter)
@@ -222,7 +223,7 @@ func (n *NativeReader) ReadBlockColumns(
 			if err := col.ReadHeader(reader, serverInfo); err != nil {
 				return 0, nil, fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
 			}
-			if err := col.ReadRaw(int(numRows)); err != nil {
+			if err := col.ReadRaw(readerwriter.Len(numRows)); err != nil {
 				return 0, nil, fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
 			if got := col.NumRow(); got != int(numRows) {
@@ -318,7 +319,7 @@ func (n *NativeReader) ReadBlockInto(
 			if err := col.ReadHeader(reader, serverInfo); err != nil {
 				return fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
 			}
-			if err := col.ReadRaw(int(numRows)); err != nil {
+			if err := col.ReadRaw(readerwriter.Len(numRows)); err != nil {
 				return fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
 			if got := col.NumRow(); got != int(numRows) {

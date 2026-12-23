@@ -86,6 +86,19 @@ func (c *StringNullable[T]) RowAny(i int) any {
 }
 
 func (c *StringNullable[T]) Scan(row int, dest any) error {
+	if c.RowIsNil(row) {
+		switch d := dest.(type) {
+		case *T:
+			// The server may have a value below a NULL.
+			*d = ""
+			return nil
+		case **T:
+			*d = nil
+			return nil
+		case *[]byte, **[]byte, *any, sql.Scanner:
+			return scanNull(dest)
+		}
+	}
 	switch d := dest.(type) {
 	case *T:
 		*d = c.Row(row)
@@ -93,22 +106,8 @@ func (c *StringNullable[T]) Scan(row int, dest any) error {
 	case **T:
 		*d = c.RowP(row)
 		return nil
-	case *[]byte:
-		b := c.RowBytes(row)
-		if len(*d) < len(b) {
-			*d = make([]byte, len(b))
-		}
-		copy(*d, b)
-		return nil
-	case **[]byte:
-		if c.values[row] == 1 {
-			*d = nil
-			return nil
-		}
-		b := make([]byte, len(c.RowBytes(row)))
-		copy(b, c.RowBytes(row))
-		*d = &b
-		return nil
+	case *[]byte, **[]byte:
+		return c.dataColumn.Scan(row, dest)
 	case *any:
 		*d = c.Row(row)
 		return nil
@@ -141,7 +140,7 @@ func (c *StringNullable[T]) ReadNil(value []bool) []bool {
 
 // DataNil get all nil state in this block
 //
-// NOTE: the slice is only valid until the next block is read.
+// NOTE: the next block overwrites the slice.
 func (c *StringNullable[T]) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }
@@ -378,12 +377,11 @@ func (c *StringNullable[T]) ReadRaw(num int) error {
 }
 
 func (c *StringNullable[T]) readBuffer() error {
-	if err := c.r.CheckLen(c.numRow, 1); err != nil {
+	err := c.r.CheckLen(c.numRow, 1)
+	if err != nil {
 		return err
 	}
-	c.values = helper.ResetSlice(c.values, c.numRow, false)
-	_, err := c.r.Read(c.values)
-	if err != nil {
+	if c.values, err = readValues(c.r, c.values, c.numRow, 1, false); err != nil {
 		return fmt.Errorf("read nullable data: %w", err)
 	}
 	return nil

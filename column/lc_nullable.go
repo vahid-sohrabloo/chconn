@@ -100,6 +100,19 @@ func (c *LowCardinalityNullable[T]) RowIsNil(row int) bool {
 }
 
 func (c *LowCardinalityNullable[T]) Scan(row int, dest any) error {
+	if c.RowIsNil(row) {
+		switch d := dest.(type) {
+		case *T:
+			var zero T
+			*d = zero
+			return nil
+		case **T:
+			*d = nil
+			return nil
+		case *any, sql.Scanner:
+			return scanNull(dest)
+		}
+	}
 	switch d := dest.(type) {
 	case *T:
 		*d = c.Row(row)
@@ -115,6 +128,9 @@ func (c *LowCardinalityNullable[T]) Scan(row int, dest any) error {
 	}
 	if ok, err := scanIntoPointer(dest, c.RowIsNil(row), func(d any) error { return c.dictColumn.Scan(int(c.keys[row]), d) }); ok {
 		return err
+	}
+	if c.RowIsNil(row) {
+		return scanNullAs(dest, func(d any) error { return c.dictColumn.Scan(0, d) })
 	}
 	return c.dictColumn.Scan(int(c.keys[row]), dest)
 }
@@ -250,6 +266,14 @@ func elemOfLowCardinalityNullable[T comparable](c *LowCardinalityNullable[T], ar
 		return elemOfArrayNullable(c.Array(), arrayLevel-1)
 	}
 	return c
+}
+
+func (c *LowCardinalityNullable[T]) FullType() string {
+	chType := "LowCardinality(Nullable(" + c.dictColumn.FullType() + "))"
+	if len(c.columnHeader.Name) == 0 {
+		return chType
+	}
+	return string(c.columnHeader.Name) + " " + chType
 }
 
 func (c *LowCardinalityNullable[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {

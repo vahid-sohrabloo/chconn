@@ -2,12 +2,14 @@ package column
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -51,6 +53,7 @@ type ColumnCore interface {
 	getLocationInParent() uint8
 	setVariantParent(p *Variant)
 	writeBinaryDataTo(w *readerwriter.Writer)
+	appendRowBinary(b []byte, row int) ([]byte, error)
 	gather(idx []int)
 }
 
@@ -58,6 +61,8 @@ type ColumnCore interface {
 // It extends [ColumnCore] with type-safe data access methods for reading and appending values.
 type Column[T any] interface {
 	ColumnCore
+	// Data returns the rows of the current block. For a column of numbers it is the memory of the
+	// column, which the next block overwrites: copy the slice or use Read to keep the values.
 	Data() []T
 	Read([]T) []T
 	Row(int) T
@@ -453,8 +458,7 @@ func (c *column) readReplicatedIndexes(num int) (int, error) {
 	if err := c.r.CheckLen(num, int(width)); err != nil {
 		return 0, err
 	}
-	c.kindBytes = helper.ResetSlice(c.kindBytes, num*int(width), false)
-	if _, err := c.r.Read(c.kindBytes); err != nil {
+	if c.kindBytes, err = readValues(c.r, c.kindBytes, num*int(width), 1, false); err != nil {
 		return 0, err
 	}
 	rows, err := c.r.Uvarint()
@@ -554,6 +558,9 @@ func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore,
 	case reflect.String:
 		return NewString().Elem(arrayLevel, nullable, false), nil
 	case reflect.Slice:
+		if arrayLevel == 3 {
+			return nil, fmt.Errorf("max array level is 3")
+		}
 		return type2Column(rtype.Elem(), arrayLevel+1, false)
 	case reflect.Pointer:
 		return type2Column(rtype.Elem(), arrayLevel, true)
@@ -561,6 +568,20 @@ func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore,
 	default:
 		return nil, fmt.Errorf("unsupported type: %s", rtype.Kind())
 	}
+}
+
+// geoColumn returns a column of Point in so many arrays. A Go type has at most
+// three; the ones around these are of any.
+func geoColumn(chType []byte, arrays int) ColumnCore {
+	var c ColumnCore = NewPoint()
+	if arrays > 0 {
+		c = elemOfArray(NewPoint().Array(), min(arrays, 3)-1)
+	}
+	for range arrays - 3 {
+		c = NewArrayBase(c)
+	}
+	c.SetType(chType)
+	return c
 }
 
 // ColumnByType creates a [ColumnCore] from a ClickHouse type string.
@@ -670,15 +691,11 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			params = bytes.Split(chType[len("DateTime("):len(chType)-1], []byte(", "))
 		}
 		col := NewDate[types.DateTime]()
-		if len(params) > 0 && len(params[0]) >= 3 {
-			if loc, err := time.LoadLocation(string(params[0][1 : len(params[0])-1])); err == nil {
-				col.SetLocation(loc)
-			} else if loc, err := time.LoadLocation(serverTimeZone); err == nil {
-				col.SetLocation(loc)
-			}
-		} else if loc, err := time.LoadLocation(serverTimeZone); err == nil {
-			col.SetLocation(loc)
+		if len(params) > 0 {
+			col.typeZone = strings.Trim(string(params[0]), "'")
 		}
+		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
+		col.setTypeZone()
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 	case helper.IsDateTime64(chType):
@@ -691,14 +708,12 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			return nil, fmt.Errorf("DateTime64 invalid precision (%s): %w", string(chType), err)
 		}
 		col := NewDate[types.DateTime64]()
-		col.SetPrecision(precision)
-		if len(params) > 1 && len(params[1]) >= 3 {
-			if loc, err := time.LoadLocation(string(params[1][1 : len(params[1])-1])); err == nil {
-				col.SetLocation(loc)
-			} else if loc, err := time.LoadLocation(serverTimeZone); err == nil {
-				col.SetLocation(loc)
-			}
+		if len(params) > 1 {
+			col.typeZone = strings.Trim(string(params[1]), "'")
 		}
+		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
+		col.setTypeZone()
+		col.precision = precision
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 
@@ -753,34 +768,13 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		c.SetType(chType)
 		return c, nil
 	case string(chType) == "Point":
-		var c ColumnCore = NewPoint()
-		if arrayLevel > 0 {
-			c = NewPoint().Array()
-		}
-		c.SetType(chType)
-		return c, nil
-	case string(chType) == "Ring":
-		c := NewPoint().Array()
-		if arrayLevel > 0 {
-			c2 := c.Array()
-			c2.SetType(chType)
-			return c2, nil
-		}
-		c.SetType(chType)
-		return c, nil
-	case string(chType) == "Polygon":
-		c := NewPoint().Array().Array()
-		if arrayLevel > 0 {
-			c2 := c.Array()
-			c2.SetType(chType)
-			return c2, nil
-		}
-		c.SetType(chType)
-		return c, nil
+		return geoColumn(chType, arrayLevel), nil
+	case helper.IsRing(chType), helper.IsLineString(chType):
+		return geoColumn(chType, arrayLevel+1), nil
+	case helper.IsPolygon(chType), helper.IsMultiLineString(chType):
+		return geoColumn(chType, arrayLevel+2), nil
 	case string(chType) == "MultiPolygon":
-		c := NewPoint().Array().Array().Array()
-		c.SetType(chType)
-		return c, nil
+		return geoColumn(chType, arrayLevel+3), nil
 
 	case helper.IsNullable(chType):
 		c, err := ColumnByType(chType[helper.LenNullableStr:len(chType)-1], arrayLevel, true, lc, serverTimeZone)
@@ -856,7 +850,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		if len(columnsVariant) == 0 {
 			return nil, fmt.Errorf("variant without types: %s", chType)
 		}
-		columns := make([]ColumnCore, len(columnsVariant))
+		columns, names := make([]ColumnCore, len(columnsVariant)), make([][]byte, len(columnsVariant))
 		for i, c := range columnsVariant {
 			col, err := ColumnByType(c.ChType, 0, false, false, serverTimeZone)
 			if err != nil {
@@ -865,9 +859,15 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			col.SetName(c.Name)
 			col.SetType(c.ChType)
 			columns[i] = col
+			if len(c.Name) == 0 { // else the name is a part of the order
+				names[i] = helper.ServerType(c.ChType)
+			}
 		}
 
-		c := NewVariant(columns...).Elem(arrayLevel)
+		if err := variantMembersErr(columns); err != nil {
+			return nil, err
+		}
+		c := newVariant(columns, names).Elem(arrayLevel)
 		c.SetType(chType)
 		return c, nil
 
@@ -895,7 +895,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		}
 		columns := make([]ColumnCore, len(columnsMap))
 		for i, col := range columnsMap {
-			c, err := ColumnByType(col.ChType, arrayLevel, nullable, lc, serverTimeZone)
+			c, err := ColumnByType(col.ChType, 0, false, false, serverTimeZone)
 			if err != nil {
 				return nil, err
 			}
@@ -904,6 +904,9 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		}
 		c := NewMapBase(columns[0], columns[1])
 		c.SetType(chType)
+		if arrayLevel > 0 {
+			return NewArrayBase(c).elem(arrayLevel - 1), nil
+		}
 		return c, nil
 	case helper.IsNested(chType):
 		c, err := ColumnByType(helper.NestedToArrayType(chType), arrayLevel, nullable, lc, serverTimeZone)
@@ -932,6 +935,35 @@ func isNilPointer(value any) bool {
 	return v.Kind() == reflect.Pointer && v.IsNil()
 }
 
+// scanNull scans a NULL into dest: a sql.Scanner gets nil, a pointer to anything
+// else the zero value.
+func scanNull(dest any) error {
+	if dest == nil {
+		return nil // skips the value
+	}
+	if !isNilPointer(dest) {
+		if scanner, ok := dest.(sql.Scanner); ok {
+			return scanner.Scan(nil)
+		}
+		if rv := reflect.ValueOf(dest); rv.Kind() == reflect.Pointer {
+			rv.Elem().SetZero()
+			return nil
+		}
+	}
+	return ErrScanType{destType: fmt.Sprintf("%T", dest), columnType: "NULL"}
+}
+
+// scanNullAs is scanNull for a column of a known type. scan scans any value of the
+// column: a dest that cannot take one is refused for a NULL, too.
+func scanNullAs(dest any, scan func(dest any) error) error {
+	if _, ok := dest.(sql.Scanner); !ok && !isNilPointer(dest) {
+		if err := scan(dest); err != nil {
+			return err
+		}
+	}
+	return scanNull(dest)
+}
+
 // scanIntoPointer handles a nullable scan into dest of the form **X: nil for a null row,
 // otherwise a new X filled by scan. It returns false if dest has another form.
 func scanIntoPointer(dest any, isNil bool, scan func(dest any) error) (bool, error) {
@@ -939,11 +971,17 @@ func scanIntoPointer(dest any, isNil bool, scan func(dest any) error) (bool, err
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Pointer {
 		return false, nil
 	}
+	p := reflect.New(rv.Elem().Type().Elem())
 	if isNil {
-		rv.Elem().Set(reflect.Zero(rv.Elem().Type()))
+		// A type that cannot take a value is refused. A sql.Scanner is not called.
+		if _, ok := reflect.TypeAssert[sql.Scanner](p); !ok {
+			if err := scan(p.Interface()); err != nil {
+				return true, err
+			}
+		}
+		rv.Elem().SetZero()
 		return true, nil
 	}
-	p := reflect.New(rv.Elem().Type().Elem())
 	if err := scan(p.Interface()); err != nil {
 		return true, err
 	}

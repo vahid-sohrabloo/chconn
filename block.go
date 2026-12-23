@@ -3,6 +3,7 @@ package chconn
 import (
 	"bytes"
 	"fmt"
+	"math"
 
 	"github.com/vahid-sohrabloo/chconn/v3/column"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -26,6 +27,13 @@ type block struct {
 	nameBuf     []byte
 	typeBuf     []byte
 }
+
+// The most columns and rows a block from the server may claim. Anything past
+// them is not a block.
+const (
+	maxBlockColumns = 1 << 20
+	maxBlockRows    = min(math.MaxInt, 1<<40)
+)
 
 func newBlock(ch *conn) *block {
 	return &block{
@@ -61,9 +69,16 @@ func (b *block) read() error {
 		return &readError{"block: read NumColumns", err}
 	}
 
+	if b.NumColumns > maxBlockColumns {
+		return &readError{"block: read NumColumns", fmt.Errorf("implausible column count %d", b.NumColumns)}
+	}
+
 	b.NumRows, err = b.c.reader.Uvarint()
 	if err != nil {
 		return &readError{"block: read NumRows", err}
+	}
+	if b.NumRows > maxBlockRows {
+		return &readError{"block: read NumRows", fmt.Errorf("implausible row count %d", b.NumRows)}
 	}
 	return nil
 }
@@ -192,7 +207,7 @@ func (b *block) readColumnsData(needValidateData bool, columns ...column.ColumnC
 		if b.NumRows == 0 {
 			continue
 		}
-		err = col.ReadRaw(int(b.NumRows))
+		err = col.ReadRaw(readerwriter.Len(b.NumRows))
 		if err != nil {
 			return fmt.Errorf("read data %q: %w", col.Name(), err)
 		}
@@ -247,6 +262,7 @@ func (b *block) writeHeader(numRows int) error {
 
 func (b *block) writeColumnsBuffer(columns ...column.ColumnCore) error {
 	numRows := columns[0].NumRow()
+	b.headerWriter.Server = b.c.serverInfo
 	for i, column := range b.ColumnsHeader {
 		if numRows != columns[i].NumRow() {
 			return &NumberWriteError{
@@ -258,7 +274,7 @@ func (b *block) writeColumnsBuffer(columns ...column.ColumnCore) error {
 		}
 		b.headerWriter.Reset()
 		b.headerWriter.ByteString(column.Name)
-		b.headerWriter.ByteString(column.ChType)
+		b.headerWriter.ByteString(helper.QuoteSkips(column.ChType))
 
 		if b.c.serverInfo.Revision >= helper.DbmsMinProtocolWithCustomSerialization {
 			b.headerWriter.Uint8(0)

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -38,19 +40,19 @@ var sharedJSONValue = []byte{
 }
 
 func TestSharedJSONValue(t *testing.T) {
-	v, err := decodeSharedValue(sharedJSONValue)
+	v, err := decodeSharedValue(sharedJSONValue, nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"t": uint8(5), "o": map[string]any{"s": "x"}, "n": nil}, v)
-	assert.JSONEq(t, `{"t":5,"o":{"s":"x"},"n":null}`, string(appendSharedJSON(sharedJSONValue, false, nil)))
+	assert.JSONEq(t, `{"t":5,"o":{"s":"x"},"n":null}`, string(appendSharedJSON(sharedJSONValue, nil, false, nil)))
 
 	for n := 1; n < len(sharedJSONValue); n++ {
-		_, err := decodeSharedValue(sharedJSONValue[:n])
+		_, err := decodeSharedValue(sharedJSONValue[:n], nil)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF, "%d bytes", n)
-		assert.Equal(t, "null", string(appendSharedJSON(sharedJSONValue[:n], false, nil)))
+		assert.Equal(t, "null", string(appendSharedJSON(sharedJSONValue[:n], nil, false, nil)))
 	}
 	bad := bytes.Clone(sharedJSONValue)
 	bad[1] = 1
-	_, err = decodeSharedValue(bad)
+	_, err = decodeSharedValue(bad, nil)
 	require.ErrorContains(t, err, "version 1")
 }
 
@@ -64,11 +66,11 @@ func TestSharedJSONDepth(t *testing.T) {
 		}
 		return append(b, byte(helper.BinaryTypeIndexUInt8), 1)
 	}
-	_, err := decodeSharedValue(nested(sharedMaxDepth - 1))
+	_, err := decodeSharedValue(nested(sharedMaxDepth-1), nil)
 	require.NoError(t, err)
-	_, err = decodeSharedValue(nested(100000))
+	_, err = decodeSharedValue(nested(100000), nil)
 	require.ErrorContains(t, err, "depth")
-	assert.Equal(t, "null", string(appendSharedJSON(nested(100000), false, nil)))
+	assert.Equal(t, "null", string(appendSharedJSON(nested(100000), nil, false, nil)))
 }
 
 func TestMapWriteToCount(t *testing.T) {
@@ -109,26 +111,27 @@ func TestJSONPathDepth(t *testing.T) {
 func TestSharedJSONTypedPathsLimit(t *testing.T) {
 	b := binary.AppendUvarint([]byte{byte(helper.BinaryTypeIndexJSON), 0, 0, 0}, sharedMaxTypedPaths+1)
 	b = append(b, make([]byte, 4*sharedMaxTypedPaths)...)
-	_, err := decodeSharedValue(b)
+	_, err := decodeSharedValue(b, nil)
 	require.ErrorContains(t, err, "typed paths")
 }
 
 func TestJSONKeysBound(t *testing.T) {
-	keys := newJSONKeys(1)
+	keys := newJSONKeys(maxJSONDynamicPaths) // of the 10,000 values of a row
 	total := 0
 	for i := range 1000 {
 		total += len(keys.split(strings.Repeat(".", 500) + strconv.Itoa(i)))
 	}
-	assert.LessOrEqual(t, total, 140_000)
+	assert.LessOrEqual(t, total, 40_000)
 	assert.Equal(t, []string{"a", "b"}, keys.split("a.b"))
 }
 
 // Any sequence of calls leaves the column with exactly the rows of the model,
 // or refuses to insert them.
 func TestJSONRandomCalls(t *testing.T) {
-	const typed = "JSON(a Int64, s String)"
 	refused, inserted := 0, 0
 	for seed := range uint64(3000) {
+		maxPaths := int(seed % 4)
+		typed := fmt.Sprintf("JSON(max_dynamic_paths=%d, a Int64, s String)", maxPaths)
 		rnd := rand.New(rand.NewPCG(seed, 0))
 		var calls []string
 		var model []any
@@ -200,6 +203,7 @@ func TestJSONRandomCalls(t *testing.T) {
 				require.NoError(t, out.ReadHeader(readerwriter.NewReader(&b), &shared.ServerInfo{}))
 				require.NoError(t, out.ReadRaw(len(model)))
 				require.Zero(t, b.Len())
+				require.LessOrEqual(t, len(out.dynamicPaths), maxPaths)
 				require.Equal(t, append([]any{}, model...), out.Data(), "%v", calls)
 			}
 			require.Equal(t, len(model), j.NumRow(), "%v", calls)
@@ -306,20 +310,20 @@ func TestScanSharedObjects(t *testing.T) {
 		Ticks []map[string]types.DateTime64
 	}
 	v := reflect.ValueOf(&dest).Elem()
-	require.NoError(t, scanShared(v.Field(0), data, newJSONKeys(1)))
+	require.NoError(t, scanShared(v.Field(0), data, newJSONKeys(1), nil))
 	require.Len(t, dest.Items, 1)
 	assert.Equal(t, "x", dest.Items[0].S)
 	assert.Equal(t, types.DateTime64(far.UnixMilli()), dest.Items[0].M)
 	assert.Equal(t, types.DateTime64(1_700_000_000_123_456), dest.Items[0].N)
 	assert.Equal(t, int64(7), dest.Items[0].I.K)
 
-	want, err := decodeSharedValue(data)
+	want, err := decodeSharedValue(data, nil)
 	require.NoError(t, err)
-	require.NoError(t, scanShared(v.Field(1), data, newJSONKeys(1)))
+	require.NoError(t, scanShared(v.Field(1), data, newJSONKeys(1), nil))
 	assert.Equal(t, want.([]any)[0], any(dest.Maps[0]))
-	require.NoError(t, scanShared(v.Field(2), data, newJSONKeys(1)))
+	require.NoError(t, scanShared(v.Field(2), data, newJSONKeys(1), nil))
 	assert.Equal(t, want, dest.Any)
-	require.Error(t, scanShared(v.Field(3), data, newJSONKeys(1)))
+	require.Error(t, scanShared(v.Field(3), data, newJSONKeys(1), nil))
 }
 
 func TestJSONScanIntoOtherMap(t *testing.T) {
@@ -372,7 +376,7 @@ func TestSharedJSONNestedOutputLimit(t *testing.T) {
 		object = append(object, 1, 'z', byte(helper.BinaryTypeIndexBool), 1)
 		value = object
 	}
-	out := string(appendSharedJSON(value, false, nil))
+	out := string(appendSharedJSON(value, nil, false, nil))
 	assert.Greater(t, len(out), 10_000_000)
 	assert.True(t, strings.HasSuffix(out, `],"z":true}`+strings.Repeat(`,"z":true}`, 7)))
 }
@@ -433,6 +437,7 @@ func TestJSONRowBeforeInsert(t *testing.T) {
 	assert.Equal(t, []any{
 		map[string]any{"a": int64(1)}, map[string]any{"a": "x", "b": int64(2)}, map[string]any{"a": int64(3)},
 	}, j.Data())
+	assert.JSONEq(t, `{"a":"x","b":"2"}`, string(j.ToJSON(1, false, nil)))
 	require.Error(t, j.AppendAny((*JSONValue)(nil)))
 	assert.Equal(t, 3, j.NumRow())
 }
@@ -455,10 +460,31 @@ func TestJSONValueAndPathBelowIt(t *testing.T) {
 	want := map[string]any{"a": map[string]any{"b": "x"}}
 	assert.Equal(t, want, j.Row(0))
 	assert.JSONEq(t, `{"a":{"b":"x"}}`, string(j.ToJSON(0, false, nil)))
-	// The same with the value read last.
-	j = sharedJSONRow(t, "JSON", map[string]any{"a.b": "x"}, map[string]string{"a": x})
-	assert.Equal(t, want, j.Row(0))
-	assert.JSONEq(t, `{"a":{"b":"x"}}`, string(j.ToJSON(0, false, nil)))
+
+	// Both are kept, whichever is read first, and can be appended again.
+	want = map[string]any{"k": map[string]any{"a": "x", "a.b": "x", "a.b.c": "x", "a.d.e": "x"}}
+	paths := []string{"k.a", "k.a.b", "k.a.b.c", "k.a.d.e"}
+	for i := range 1 << len(paths) {
+		dynamic, sharedData := map[string]any{}, map[string]string{}
+		for bit, path := range paths {
+			if i&(1<<bit) != 0 {
+				dynamic[path] = "x"
+			} else {
+				sharedData[path] = x
+			}
+		}
+		j = sharedJSONRow(t, "JSON", dynamic, sharedData)
+		assert.Equal(t, want, j.Row(0), "%b", i)
+		text := j.ToJSON(0, false, nil)
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(text, &got))
+		assert.Equal(t, want, got, "%b", i)
+		assert.Len(t, text, len(`{"k":{"a":"x","a.b":"x","a.b.c":"x","a.d.e":"x"}}`))
+		again, out := NewJSON(), NewJSON()
+		require.NoError(t, again.AppendAny(j.Row(0)))
+		roundTripDynamicJSON(t, again, out)
+		assert.Equal(t, want, out.Row(0))
+	}
 }
 
 func TestJSONScanDecodeError(t *testing.T) {
@@ -471,6 +497,8 @@ func TestJSONScanDecodeError(t *testing.T) {
 		require.ErrorIs(t, j.Scan(0, dest), io.ErrUnexpectedEOF)
 	}
 	assert.JSONEq(t, `{"ok":"1","bad":null}`, s)
+	x := string([]byte{byte(helper.BinaryTypeIndexString), 1, 'x'})
+	require.ErrorIs(t, sharedJSONRow(t, "JSON", map[string]any{}, map[string]string{"bad": bad, "bad.b": x}).Scan(0, &s), io.ErrUnexpectedEOF)
 }
 
 func TestJSONStructScannerFields(t *testing.T) {
@@ -509,7 +537,7 @@ type pointerValuer struct{ n int64 }
 
 func (v *pointerValuer) Value() (driver.Value, error) { return v.n, nil }
 
-// Once rows moved, the error of a value that was cut stays until all are gone.
+// The error of a value that was cut moves with its row.
 func TestFixedStringErrorAfterDelete(t *testing.T) {
 	for name, del := range map[string]func(c *FixedString){
 		"Delete":     func(c *FixedString) { c.Delete(0, 1) },
@@ -525,7 +553,7 @@ func TestFixedStringErrorAfterDelete(t *testing.T) {
 		c.AppendMulti("x", "long", "z")
 		del(c)
 		c.Remove(1)
-		require.Error(t, c.AppendErr(), name)
+		require.ErrorContains(t, c.AppendErr(), "row 0", name)
 		c.Remove(0)
 		require.NoError(t, c.AppendErr(), name)
 	}
@@ -591,4 +619,82 @@ func TestJSONTypeSetAsTextIsRefused(t *testing.T) {
 	d := NewDynamic(j)
 	require.NoError(t, d.AppendAny(map[string]any{"a": uint8(1)}))
 	require.ErrorContains(t, d.ValidateInsert(), "SetColumnHeader")
+}
+
+// The same row, whatever the order of its paths and wherever they are kept:
+// Row, ToJSON and the row inside an Array(JSON) agree.
+func TestJSONRowOrder(t *testing.T) {
+	null, object, nan := []byte{byte(helper.BinaryTypeIndexNothing)},
+		[]byte{byte(helper.BinaryTypeIndexJSON), 0, 0, 0, 0, 0, 0, 1, 1, 'q', byte(helper.BinaryTypeIndexBool), 1},
+		binary.LittleEndian.AppendUint64([]byte{byte(helper.BinaryTypeIndexFloat64)}, math.Float64bits(math.NaN()))
+	empty := object[:7:7]
+	empty = append(empty, 0)
+	text := []byte{byte(helper.BinaryTypeIndexString), 1, 'x'}
+	for _, tc := range []struct {
+		row  map[string][]byte
+		want string
+	}{
+		{map[string][]byte{"a": empty, "a.b": text}, `{"a":{},"a.b":"x"}`},
+		{map[string][]byte{"a": object, "a.q": text}, `{"a":{"q":true},"a.q":"x"}`},
+		{map[string][]byte{"a": text, "a.b": null, "a.b.c": text}, `{"a":"x","a.b":null,"a.b.c":"x"}`},
+		{map[string][]byte{"a": null, "a.b": text, "a b": text}, `{"a":{"b":"x"},"a b":"x"}`},
+		{map[string][]byte{"a": nan, "a.b": text}, `{"a":null,"a.b":"x"}`},
+		{map[string][]byte{"a.b": empty, "a": text}, `{"a":"x","a.b":{}}`},
+		{map[string][]byte{"": text, ".b": text, "b": text}, `{"":"x",".b":"x","b":"x"}`},
+	} {
+		paths := slices.Sorted(maps.Keys(tc.row))
+		for range 20 {
+			rand.Shuffle(len(paths), func(i, j int) { paths[i], paths[j] = paths[j], paths[i] })
+			nested := []byte{byte(helper.BinaryTypeIndexArray), byte(helper.BinaryTypeIndexJSON), 0, 0, 0, 0, 0, 0, 1, byte(len(paths))}
+			keys, values := NewString(), NewString()
+			data := NewMapBase(keys, values)
+			data.AppendLen(len(paths))
+			for _, path := range paths {
+				keys.Append(path)
+				values.Append(string(tc.row[path]))
+				nested = append(append(nested, byte(len(path))), path...)
+				nested = append(nested, tc.row[path]...)
+			}
+			src, j := NewJSON(), NewJSON()
+			require.NoError(t, src.AppendAny(map[string]any{}))
+			src.sharedData = data
+			roundTripDynamicJSON(t, src, j)
+			for _, text := range []string{
+				string(j.ToJSON(0, false, nil)),
+				strings.Trim(string(appendSharedJSON(nested, nil, false, nil)), "[]"),
+			} {
+				assert.JSONEq(t, tc.want, text, "%q", paths)
+			}
+			inArray, err := decodeSharedValue(nested, nil)
+			require.NoError(t, err)
+			for _, row := range []any{j.Row(0), inArray.([]any)[0]} {
+				got, err := json.Marshal(noNaN(row))
+				require.NoError(t, err)
+				assert.JSONEq(t, tc.want, string(got), "%q", paths)
+			}
+		}
+	}
+	flat := map[string]any{}
+	require.NoError(t, flattenMap(map[string]any{"": map[string]any{"b": 1}, "b": 2}, flat))
+	assert.Equal(t, map[string]any{".b": 1, "b": 2}, flat)
+	j := NewJSON()
+	require.ErrorContains(t, j.AppendAny(map[string]any{"a": map[string]any{"b": 1}, "a.b": 2}), "twice")
+	cyclic := map[string]any{}
+	cyclic["a"] = cyclic
+	require.ErrorContains(t, j.AppendAny(cyclic), "deep")
+	assert.Equal(t, 0, j.NumRow())
+}
+
+// noNaN returns v, a row, with nil for a NaN, as JSON has it.
+func noNaN(v any) any {
+	row, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	for k, val := range row {
+		if f, ok := val.(float64); ok && math.IsNaN(f) {
+			row[k] = nil
+		}
+	}
+	return row
 }

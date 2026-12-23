@@ -79,7 +79,7 @@ func TestNothing(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, rows.Next())
 	require.NoError(t, rows.Err())
-	assert.Equal(t, dataArr, []int(nil))
+	assert.Equal(t, []int{0}, dataArr)
 
 	nothingCol := column.NewNothing()
 	var dataCol int
@@ -107,13 +107,13 @@ func TestNothing(t *testing.T) {
 	assert.Equal(t, []*column.NothingData{(*column.NothingData)(nil), (*column.NothingData)(nil)}, nothingNullableCol.DataP())
 	assert.Equal(t, []*column.NothingData{(*column.NothingData)(nil), (*column.NothingData)(nil)}, nothingNullableCol.ReadP(nil))
 	assert.Equal(t, (*column.NothingData)(nil), nothingNullableCol.RowP(0))
-	assert.Equal(t, (*column.NothingData)(nil), nothingNullableCol.RowAny(0))
+	assert.Equal(t, nil, nothingNullableCol.RowAny(0))
 	assert.Equal(t, []bool{true, true}, nothingNullableCol.DataNil())
 	assert.Equal(t, []bool{true, true}, nothingNullableCol.ReadNil(nil))
 	assert.Equal(t, true, nothingNullableCol.RowIsNil(0))
 	assert.Equal(t, true, nothingNullableCol.RowIsNil(0))
 
-	err = nothingNullableCol.Scan(0, refValue)
+	err = nothingNullableCol.Scan(0, refValue.Interface())
 	assert.NoError(t, err)
 	assert.Equal(t, 0, dataCol)
 	assert.Equal(t, int64(0), refValue.Elem().Int())
