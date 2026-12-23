@@ -42,8 +42,13 @@ func ExtractEnum(data []byte) (map[int16]string, error) {
 	return names, nil
 }
 
-// enumEscapes are what stands for another byte after a backslash.
-var enumEscapes = map[byte]byte{'0': 0, 'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+// unescape returns what c stands for after a backslash.
+func unescape(c byte) byte {
+	if i := strings.IndexByte("0abfnrtv", c); i >= 0 {
+		return "\x00\a\b\f\n\r\t\v"[i]
+	}
+	return c
+}
 
 // quotedName returns the name in single quotes that data starts with, without
 // its escapes, and what follows it.
@@ -59,10 +64,8 @@ func quotedName(data []byte) (name string, rest []byte, err error) {
 				if i == len(data) {
 					continue
 				}
-				if c, ok := enumEscapes[data[i]]; ok {
-					b = append(b, c)
-					continue
-				}
+				b = append(b, unescape(data[i]))
+				continue
 			}
 			b = append(b, data[i])
 		}
@@ -297,13 +300,17 @@ func (s *nameStyle) quotes(name []byte, jsonPath bool) bool {
 	return s.reserved.Match(name) || s.skip && jsonPath && bytes.EqualFold(name, []byte("skip"))
 }
 
+// nameEscaper writes a name in backticks as the server does.
+var nameEscaper = strings.NewReplacer("\\", `\\`, "`", "\\`",
+	"\b", `\b`, "\f", `\f`, "\n", `\n`, "\r", `\r`, "\t", `\t`, "\x00", `\0`)
+
 // QuoteName returns the name of an element of a Tuple as it is in a type.
 func QuoteName(name string) string {
 	quoted := len(name) > 1 && name[0] == '`' && name[len(name)-1] == '`' // by the caller
 	if quoted || plainName.MatchString(name) && !styleGiven.reserved.MatchString(name) {
 		return name
 	}
-	return "`" + strings.NewReplacer("\\", "\\\\", "`", "\\`").Replace(name) + "`"
+	return "`" + nameEscaper.Replace(name) + "`"
 }
 
 // ServerType returns the type b as the server writes it: one space after each
@@ -521,9 +528,9 @@ func SplitNameType(b []byte) (ColumnData, error) {
 			switch b[i] {
 			case '\\':
 				if i+1 < len(b) {
-					name = append(name, b[start:i]...)
 					i++
-					start = i
+					name = append(append(name, b[start:i-1]...), unescape(b[i]))
+					start = i + 1
 				}
 			case '`':
 				if i+2 > len(b) {

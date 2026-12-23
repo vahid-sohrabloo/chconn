@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 )
 
 func orderConn(t *testing.T) (chconn.Conn, *chconn.QueryOptions) {
@@ -220,4 +221,38 @@ func TestTypedPathSkip(t *testing.T) {
 		}
 		assert.NoError(t, stmt.Err(), query)
 	}
+}
+
+// A name with escapes in its type is the one the server has.
+func TestEscapedNames(t *testing.T) {
+	t.Parallel()
+	conn, o := jsonTestConn(t)
+	const name = "a\n\t\r\b\f\x00\\ `'\"b"
+	inType := helper.QuoteName(name)
+	sqlType := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace("Tuple(" + inType + " Int32, c String)")
+	expr := "CAST((1, 'x'), '" + sqlType + "')"
+	want := selectStrings(t, conn, o, "SELECT arrayJoin([toTypeName("+expr+"), toJSONString("+expr+")])")
+
+	want[0] = strings.NewReplacer("(\n    ", "(", ",\n    ", ", ").Replace(want[0]) // from 25.x on
+
+	stmt, err := conn.SelectWithOption(context.Background(), "SELECT "+expr+" AS t", o)
+	require.NoError(t, err)
+	for stmt.Next() {
+		col := stmt.Columns()[0]
+		assert.Equal(t, want[0], strings.TrimPrefix(col.FullType(), "t "))
+		assert.JSONEq(t, want[1], string(col.ToJSON(0, false, nil)))
+		var got map[string]any
+		require.NoError(t, col.Scan(0, &got))
+		assert.Equal(t, map[string]any{name: int32(1), "c": "x"}, got)
+	}
+	require.NoError(t, stmt.Err())
+
+	const path = "a\nb"
+	d := column.NewJSON()
+	stmt, err = conn.SelectWithOption(context.Background(), `SELECT '{"a\\nb":7}'::JSON(`+"`a\\nb`"+` Int64) AS d`, o, d)
+	require.NoError(t, err)
+	for stmt.Next() {
+		assert.Equal(t, map[string]any{path: int64(7)}, d.RowAny(0))
+	}
+	require.NoError(t, stmt.Err())
 }

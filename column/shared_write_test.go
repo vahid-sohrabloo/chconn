@@ -140,6 +140,7 @@ func TestEncodeSharedMatchesServer(t *testing.T) {
 		"CAST([NULL, 1], 'Array(Nullable(Int32))')", "CAST([NULL, 'x'], 'Array(Nullable(String))')",
 		"CAST([NULL, 'ab'], 'Array(Nullable(FixedString(2)))')", "CAST([NULL, '2020-01-02'], 'Array(Nullable(Date))')",
 		"[NULL]", "CAST((1, 'x'), 'Tuple(UInt8, String)')", "CAST((1, 'x'), 'Tuple(a UInt8, `b c` String)')",
+		"CAST((1, 'x'), 'Tuple(`a\\\\n\\\\t\\\\\\\\\\\\`b` UInt8, c String)')",
 		"CAST(map('a', 1, 'b', 2), 'Map(String, UInt8)')", "CAST(map(1, 'x'), 'Map(UInt8, Nullable(String))')",
 		"CAST('a', 'LowCardinality(String)')", "CAST(['a', 'b', 'a'], 'Array(LowCardinality(String))')",
 		"CAST(['a', NULL], 'Array(LowCardinality(Nullable(String)))')",
