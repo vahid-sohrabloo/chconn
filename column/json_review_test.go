@@ -54,6 +54,53 @@ func TestJSONZeroFieldAsAppendAny(t *testing.T) {
 	}
 }
 
+// The paths below a NULL are read into a map or a pointer to a struct.
+func TestJSONScanBelowNull(t *testing.T) {
+	type nested struct {
+		A int64 `json:"a"`
+	}
+	for _, parent := range []string{"Nullable(Int64)", "Variant(Int64, String)", "Dynamic"} {
+		col := typedJSON(t, "JSON(j "+parent+", j.a Int64)")
+		require.NoError(t, col.AppendAny(map[string]any{"j": map[string]any{"a": int64(7)}}), parent)
+		var m struct {
+			J map[string]any `json:"j"`
+		}
+		require.NoError(t, col.Scan(0, &m), parent)
+		require.Equal(t, map[string]any{"a": int64(7)}, m.J, parent)
+		var p struct {
+			J *nested `json:"j"`
+		}
+		require.NoError(t, col.Scan(0, &p), parent)
+		require.Equal(t, &nested{7}, p.J, parent)
+		require.NoError(t, col.AppendAny(map[string]any{"j": int64(5), "j.a": int64(8)}), parent)
+		require.Error(t, col.Scan(1, &p), parent) // the row has a number there
+	}
+}
+
+// Paths that are all NULL make no object, at any depth. One that is there stays.
+func TestJSONScanOnlyNullsBelow(t *testing.T) {
+	type k struct {
+		A *int64 `json:"a"`
+	}
+	type j struct {
+		K *k `json:"k"`
+	}
+	type row struct {
+		J *j             `json:"j"`
+		M map[string]any `json:"m"`
+	}
+	col := typedJSON(t, "JSON(j.k.a Nullable(Int64), m.k.a Nullable(Int64))")
+	require.NoError(t, col.AppendAny(map[string]any{}))
+	var got row
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, row{}, got)
+
+	col = typedJSON(t, "JSON(j JSON, j.k.a Nullable(Int64), m JSON)")
+	require.NoError(t, col.AppendAny(map[string]any{"j": map[string]any{}, "m": map[string]any{}}))
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, row{J: &j{}, M: map[string]any{}}, got)
+}
+
 type pointerCycle *pointerCycle
 
 func TestJSONPointerCycles(t *testing.T) {

@@ -375,25 +375,36 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error 
 		path := prefixed(prefix, name)
 		col, colRow, found := c.findColumnForPath(row, path)
 		fv := dest.FieldByIndex(idx)
-		if !found {
-			if inObject(objects, idx) {
-				continue
-			}
-			// The row has no value here. A Scanner is told, as it is of a NULL;
-			// another field keeps what it had, as with encoding/json.
-			if scanner, ok := reflect.TypeAssert[sql.Scanner](fv.Addr()); ok && !scanned[path] {
-				if err := scanner.Scan(nil); err != nil {
-					return fmt.Errorf("json: scan struct field %q: %w", path, err)
-				}
-			} else if fv.Kind() == reflect.Pointer && !scanned[path] && fv.Type().Implements(reflect.TypeFor[sql.Scanner]()) {
-				fv.SetZero()
-			}
-		} else if err := scanField(col, colRow, fv); err != nil {
+		switch {
+		case found && len(c.typedPaths) > 0 && c.isNullParent(col, colRow, fv, path):
+			fv.SetZero() // only the paths below can have values
+		case found:
+			err = scanField(col, colRow, fv)
+		case inObject(objects, idx):
+			continue
+		case !scanned[path]:
+			err = scanNoValue(fv)
+		}
+		if err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
-		if err := c.scanBelow(row, fv, path); err != nil {
-			return err
+		if len(c.typedPaths) > 0 {
+			if err := c.scanBelow(row, fv, path); err != nil {
+				return err
+			}
 		}
+	}
+	return nil
+}
+
+// scanNoValue is for a field whose path the row does not have. A Scanner is told,
+// as it is of a NULL; another field keeps what it had, as with encoding/json.
+func scanNoValue(field reflect.Value) error {
+	if scanner, ok := reflect.TypeAssert[sql.Scanner](field.Addr()); ok {
+		return scanner.Scan(nil)
+	}
+	if field.Kind() == reflect.Pointer && field.Type().Implements(reflect.TypeFor[sql.Scanner]()) {
+		field.SetZero()
 	}
 	return nil
 }
@@ -479,25 +490,16 @@ func setStored(dest, v reflect.Value) bool {
 // scanBelow adds to the field of path, a map or a pointer to a struct, the paths
 // below it, when flattenObject would have made them of its value.
 func (c *JSON) scanBelow(row int, field reflect.Value, path string) error {
-	if len(c.typedPaths) == 0 {
-		return nil
-	}
-	t := field.Type()
-	isMap := t == reflect.TypeFor[map[string]any]()
-	if !isMap && (t.Kind() != reflect.Pointer || !isObjectType(t.Elem())) || !c.typedBelow(path) {
+	if !holdsBelow(field) || !c.typedBelow(path) || !c.hasBelow(row, path+".") {
 		return nil
 	}
 	below, err := c.rowObjectBelow(row, path+".")
 	if err != nil {
 		return err
 	}
-	maps.DeleteFunc(below, func(_ string, v any) bool { return v == nil || isNilPointer(v) })
-	if len(below) == 0 {
-		return nil
-	}
-	if !isMap {
+	if field.Kind() == reflect.Pointer {
 		if field.IsNil() {
-			field.Set(reflect.New(t.Elem()))
+			field.Set(reflect.New(field.Type().Elem()))
 		}
 		return c.scanIntoStruct(row, field.Elem(), path+".")
 	}
@@ -507,6 +509,45 @@ func (c *JSON) scanBelow(row int, field reflect.Value, path string) error {
 	}
 	maps.Copy(field.Interface().(map[string]any), below)
 	return nil
+}
+
+// isNullParent reports whether the value of path is a NULL, and the field one that
+// scanBelow fills from typed paths.
+func (c *JSON) isNullParent(col ColumnCore, row int, field reflect.Value, path string) bool {
+	return holdsBelow(field) && c.typedBelow(path) && isNilPointer(col.RowAny(row))
+}
+
+// holdsBelow reports whether scanBelow fills the field.
+func holdsBelow(field reflect.Value) bool {
+	switch field.Kind() {
+	case reflect.Map:
+		return field.Type() == reflect.TypeFor[map[string]any]()
+	case reflect.Pointer:
+		return isObjectType(field.Type().Elem())
+	}
+	return false
+}
+
+// hasBelow reports whether the row has a value, not only NULLs, at a path that
+// starts with prefix.
+func (c *JSON) hasBelow(row int, prefix string) bool {
+	for i, path := range c.dynamicPaths {
+		if strings.HasPrefix(path, prefix) && !c.dynamicColumns[i].RowIsNil(row) {
+			return true
+		}
+	}
+	start, end := c.typedWith(prefix)
+	for i := start; i < end; i++ {
+		if !isNilPointer(c.typedColumns[i].RowAny(row)) {
+			return true
+		}
+	}
+	for path := range c.sharedPaths(row) {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // isPointerCycle reports whether t is a pointer type that points to itself.
