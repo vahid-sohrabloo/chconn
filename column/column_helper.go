@@ -8,6 +8,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -573,6 +574,20 @@ func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore,
 	}
 }
 
+// geoColumn returns a column of Point in so many arrays. A Go type has at most
+// three; the ones around these are of any.
+func geoColumn(chType []byte, arrays int) ColumnCore {
+	var c ColumnCore = NewPoint()
+	if arrays > 0 {
+		c = elemOfArray(NewPoint().Array(), min(arrays, 3)-1)
+	}
+	for range arrays - 3 {
+		c = NewArrayBase(c)
+	}
+	c.SetType(chType)
+	return c
+}
+
 // ColumnByType creates a [ColumnCore] from a ClickHouse type string.
 // It handles all built-in types including Array, Nullable, LowCardinality, Map, Tuple, and Variant.
 //
@@ -680,15 +695,11 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			params = bytes.Split(chType[len("DateTime("):len(chType)-1], []byte(", "))
 		}
 		col := NewDate[types.DateTime]()
-		if len(params) > 0 && len(params[0]) >= 3 {
-			if loc, err := time.LoadLocation(string(params[0][1 : len(params[0])-1])); err == nil {
-				col.SetLocation(loc)
-			} else if loc, err := time.LoadLocation(serverTimeZone); err == nil {
-				col.SetLocation(loc)
-			}
-		} else if loc, err := time.LoadLocation(serverTimeZone); err == nil {
-			col.SetLocation(loc)
+		if len(params) > 0 {
+			col.typeZone = strings.Trim(string(params[0]), "'")
 		}
+		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
+		col.setTypeZone()
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 	case helper.IsDateTime64(chType):
@@ -701,14 +712,12 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			return nil, fmt.Errorf("DateTime64 invalid precision (%s): %w", string(chType), err)
 		}
 		col := NewDate[types.DateTime64]()
-		col.SetPrecision(precision)
-		if len(params) > 1 && len(params[1]) >= 3 {
-			if loc, err := time.LoadLocation(string(params[1][1 : len(params[1])-1])); err == nil {
-				col.SetLocation(loc)
-			} else if loc, err := time.LoadLocation(serverTimeZone); err == nil {
-				col.SetLocation(loc)
-			}
+		if len(params) > 1 {
+			col.typeZone = strings.Trim(string(params[1]), "'")
 		}
+		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
+		col.setTypeZone()
+		col.precision, col.ofType = precision, true
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 
@@ -763,34 +772,13 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		c.SetType(chType)
 		return c, nil
 	case string(chType) == "Point":
-		var c ColumnCore = NewPoint()
-		if arrayLevel > 0 {
-			c = NewPoint().Array()
-		}
-		c.SetType(chType)
-		return c, nil
-	case string(chType) == "Ring":
-		c := NewPoint().Array()
-		if arrayLevel > 0 {
-			c2 := c.Array()
-			c2.SetType(chType)
-			return c2, nil
-		}
-		c.SetType(chType)
-		return c, nil
-	case string(chType) == "Polygon":
-		c := NewPoint().Array().Array()
-		if arrayLevel > 0 {
-			c2 := c.Array()
-			c2.SetType(chType)
-			return c2, nil
-		}
-		c.SetType(chType)
-		return c, nil
+		return geoColumn(chType, arrayLevel), nil
+	case helper.IsRing(chType), helper.IsLineString(chType):
+		return geoColumn(chType, arrayLevel+1), nil
+	case helper.IsPolygon(chType), helper.IsMultiLineString(chType):
+		return geoColumn(chType, arrayLevel+2), nil
 	case string(chType) == "MultiPolygon":
-		c := NewPoint().Array().Array().Array()
-		c.SetType(chType)
-		return c, nil
+		return geoColumn(chType, arrayLevel+3), nil
 
 	case helper.IsNullable(chType):
 		c, err := ColumnByType(chType[helper.LenNullableStr:len(chType)-1], arrayLevel, true, lc, serverTimeZone)
@@ -911,7 +899,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		}
 		columns := make([]ColumnCore, len(columnsMap))
 		for i, col := range columnsMap {
-			c, err := ColumnByType(col.ChType, arrayLevel, nullable, lc, serverTimeZone)
+			c, err := ColumnByType(col.ChType, 0, false, false, serverTimeZone)
 			if err != nil {
 				return nil, err
 			}
@@ -920,6 +908,9 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		}
 		c := NewMapBase(columns[0], columns[1])
 		c.SetType(chType)
+		if arrayLevel > 0 {
+			return NewArrayBase(c).elem(arrayLevel - 1), nil
+		}
 		return c, nil
 	case helper.IsNested(chType):
 		c, err := ColumnByType(helper.NestedToArrayType(chType), arrayLevel, nullable, lc, serverTimeZone)

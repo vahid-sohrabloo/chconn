@@ -40,19 +40,19 @@ var sharedJSONValue = []byte{
 }
 
 func TestSharedJSONValue(t *testing.T) {
-	v, err := decodeSharedValue(sharedJSONValue)
+	v, err := decodeSharedValue(sharedJSONValue, nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"t": uint8(5), "o": map[string]any{"s": "x"}, "n": nil}, v)
-	assert.JSONEq(t, `{"t":5,"o":{"s":"x"},"n":null}`, string(appendSharedJSON(sharedJSONValue, false, nil)))
+	assert.JSONEq(t, `{"t":5,"o":{"s":"x"},"n":null}`, string(appendSharedJSON(sharedJSONValue, nil, false, nil)))
 
 	for n := 1; n < len(sharedJSONValue); n++ {
-		_, err := decodeSharedValue(sharedJSONValue[:n])
+		_, err := decodeSharedValue(sharedJSONValue[:n], nil)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF, "%d bytes", n)
-		assert.Equal(t, "null", string(appendSharedJSON(sharedJSONValue[:n], false, nil)))
+		assert.Equal(t, "null", string(appendSharedJSON(sharedJSONValue[:n], nil, false, nil)))
 	}
 	bad := bytes.Clone(sharedJSONValue)
 	bad[1] = 1
-	_, err = decodeSharedValue(bad)
+	_, err = decodeSharedValue(bad, nil)
 	require.ErrorContains(t, err, "version 1")
 }
 
@@ -66,11 +66,11 @@ func TestSharedJSONDepth(t *testing.T) {
 		}
 		return append(b, byte(helper.BinaryTypeIndexUInt8), 1)
 	}
-	_, err := decodeSharedValue(nested(sharedMaxDepth - 1))
+	_, err := decodeSharedValue(nested(sharedMaxDepth-1), nil)
 	require.NoError(t, err)
-	_, err = decodeSharedValue(nested(100000))
+	_, err = decodeSharedValue(nested(100000), nil)
 	require.ErrorContains(t, err, "depth")
-	assert.Equal(t, "null", string(appendSharedJSON(nested(100000), false, nil)))
+	assert.Equal(t, "null", string(appendSharedJSON(nested(100000), nil, false, nil)))
 }
 
 func TestMapWriteToCount(t *testing.T) {
@@ -111,7 +111,7 @@ func TestJSONPathDepth(t *testing.T) {
 func TestSharedJSONTypedPathsLimit(t *testing.T) {
 	b := binary.AppendUvarint([]byte{byte(helper.BinaryTypeIndexJSON), 0, 0, 0}, sharedMaxTypedPaths+1)
 	b = append(b, make([]byte, 4*sharedMaxTypedPaths)...)
-	_, err := decodeSharedValue(b)
+	_, err := decodeSharedValue(b, nil)
 	require.ErrorContains(t, err, "typed paths")
 }
 
@@ -310,20 +310,20 @@ func TestScanSharedObjects(t *testing.T) {
 		Ticks []map[string]types.DateTime64
 	}
 	v := reflect.ValueOf(&dest).Elem()
-	require.NoError(t, scanShared(v.Field(0), data, newJSONKeys(1)))
+	require.NoError(t, scanShared(v.Field(0), data, newJSONKeys(1), nil))
 	require.Len(t, dest.Items, 1)
 	assert.Equal(t, "x", dest.Items[0].S)
 	assert.Equal(t, types.DateTime64(far.UnixMilli()), dest.Items[0].M)
 	assert.Equal(t, types.DateTime64(1_700_000_000_123_456), dest.Items[0].N)
 	assert.Equal(t, int64(7), dest.Items[0].I.K)
 
-	want, err := decodeSharedValue(data)
+	want, err := decodeSharedValue(data, nil)
 	require.NoError(t, err)
-	require.NoError(t, scanShared(v.Field(1), data, newJSONKeys(1)))
+	require.NoError(t, scanShared(v.Field(1), data, newJSONKeys(1), nil))
 	assert.Equal(t, want.([]any)[0], any(dest.Maps[0]))
-	require.NoError(t, scanShared(v.Field(2), data, newJSONKeys(1)))
+	require.NoError(t, scanShared(v.Field(2), data, newJSONKeys(1), nil))
 	assert.Equal(t, want, dest.Any)
-	require.Error(t, scanShared(v.Field(3), data, newJSONKeys(1)))
+	require.Error(t, scanShared(v.Field(3), data, newJSONKeys(1), nil))
 }
 
 func TestJSONScanIntoOtherMap(t *testing.T) {
@@ -376,7 +376,7 @@ func TestSharedJSONNestedOutputLimit(t *testing.T) {
 		object = append(object, 1, 'z', byte(helper.BinaryTypeIndexBool), 1)
 		value = object
 	}
-	out := string(appendSharedJSON(value, false, nil))
+	out := string(appendSharedJSON(value, nil, false, nil))
 	assert.Greater(t, len(out), 10_000_000)
 	assert.True(t, strings.HasSuffix(out, `],"z":true}`+strings.Repeat(`,"z":true}`, 7)))
 }
@@ -661,11 +661,11 @@ func TestJSONRowOrder(t *testing.T) {
 			roundTripDynamicJSON(t, src, j)
 			for _, text := range []string{
 				string(j.ToJSON(0, false, nil)),
-				strings.Trim(string(appendSharedJSON(nested, false, nil)), "[]"),
+				strings.Trim(string(appendSharedJSON(nested, nil, false, nil)), "[]"),
 			} {
 				assert.JSONEq(t, tc.want, text, "%q", paths)
 			}
-			inArray, err := decodeSharedValue(nested)
+			inArray, err := decodeSharedValue(nested, nil)
 			require.NoError(t, err)
 			for _, row := range []any{j.Row(0), inArray.([]any)[0]} {
 				got, err := json.Marshal(noNaN(row))

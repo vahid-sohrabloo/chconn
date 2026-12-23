@@ -81,7 +81,7 @@ func TestSharedVariantDecode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var got any
 			var err error
-			require.NotPanics(t, func() { got, err = decodeSharedValue(sharedHex(t, tc.hex)) })
+			require.NotPanics(t, func() { got, err = decodeSharedValue(sharedHex(t, tc.hex), nil) })
 			require.NoError(t, err)
 			if want, ok := tc.want.(time.Time); ok {
 				gotTime, ok := got.(time.Time)
@@ -95,7 +95,7 @@ func TestSharedVariantDecode(t *testing.T) {
 }
 
 func TestSharedVariantDecodeDateTimeZone(t *testing.T) {
-	got, err := decodeSharedValue(sharedHex(t, "12 0b 417369612f54656872616e ed4b9365"))
+	got, err := decodeSharedValue(sharedHex(t, "12 0b 417369612f54656872616e ed4b9365"), nil)
 	require.NoError(t, err)
 	tm, ok := got.(time.Time)
 	require.True(t, ok)
@@ -108,7 +108,7 @@ func TestSharedVariantDecodeTruncated(t *testing.T) {
 		full := sharedHex(t, tc.hex)
 		for n := range len(full) {
 			require.NotPanics(t, func() {
-				_, err := decodeSharedValue(full[:n])
+				_, err := decodeSharedValue(full[:n], nil)
 				assert.ErrorIs(t, err, io.ErrUnexpectedEOF, "%s cut to %d bytes", tc.name, n)
 			}, "%s cut to %d bytes", tc.name, n)
 		}
@@ -144,7 +144,7 @@ func TestSharedVariantDecodeInvalid(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.NotPanics(t, func() {
-				_, err := decodeSharedValue(sharedHex(t, tc.hex))
+				_, err := decodeSharedValue(sharedHex(t, tc.hex), nil)
 				require.ErrorContains(t, err, tc.err)
 			})
 		})
@@ -212,7 +212,7 @@ func TestSharedVariantDecodeTupleBudget(t *testing.T) {
 
 	for name, data := range map[string][]byte{"Tuple(Nothing x100)": nothing, "Tuple(UInt8, Nothing x5000)": wide} {
 		t.Run(name, func(t *testing.T) {
-			_, err := decodeSharedValue(data)
+			_, err := decodeSharedValue(data, nil)
 			require.ErrorContains(t, err, "more values than")
 			c := NewSharedVariant()
 			c.Append(string(data))
@@ -225,7 +225,7 @@ func TestSharedVariantDecodeBudgetAllowsLargeValue(t *testing.T) {
 	// Array(UInt8) of 2^20 elements: one value per byte fits the budget.
 	data := binary.AppendUvarint([]byte{0x1e, 0x01}, 1<<20)
 	data = append(data, make([]byte, 1<<20)...)
-	got, err := decodeSharedValue(data)
+	got, err := decodeSharedValue(data, nil)
 	require.NoError(t, err)
 	require.Len(t, got, 1<<20)
 	c := NewSharedVariant()
@@ -235,22 +235,22 @@ func TestSharedVariantDecodeBudgetAllowsLargeValue(t *testing.T) {
 
 func TestSharedVariantDecodeMapComparableKeys(t *testing.T) {
 	uuid := sharedHex(t, "efcdab8967452301efcdab8967452301")
-	got, err := decodeSharedValue(sharedHex(t, "27 1d 01 01 efcdab8967452301efcdab8967452301 05"))
+	got, err := decodeSharedValue(sharedHex(t, "27 1d 01 01 efcdab8967452301efcdab8967452301 05"), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[any]any{types.UUID(uuid): uint8(5)}, got)
 
 	ip := sharedHex(t, "20010db8000000000000000000000001")
-	got, err = decodeSharedValue(sharedHex(t, "27 29 01 01 20010db8000000000000000000000001 05"))
+	got, err = decodeSharedValue(sharedHex(t, "27 29 01 01 20010db8000000000000000000000001 05"), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[any]any{types.IPv6(ip): uint8(5)}, got)
 
-	got, err = decodeSharedValue(sharedHex(t, "27 28 01 01 04030201 05"))
+	got, err = decodeSharedValue(sharedHex(t, "27 28 01 01 04030201 05"), nil)
 	require.NoError(t, err)
 	assert.Equal(t, map[any]any{types.IPv4{4, 3, 2, 1}: uint8(5)}, got)
 }
 
 func TestSharedVariantRejectsEmptyFixedString(t *testing.T) {
-	_, err := decodeSharedValue(sharedHex(t, "16 00"))
+	_, err := decodeSharedValue(sharedHex(t, "16 00"), nil)
 	require.ErrorContains(t, err, "FixedString(0)")
 }
 
@@ -300,7 +300,7 @@ func TestSharedVariantTypeCost(t *testing.T) {
 		var before, after runtime.MemStats
 		runtime.GC()
 		runtime.ReadMemStats(&before)
-		_, _ = decodeSharedValue(data)
+		_, _ = decodeSharedValue(data, nil)
 		runtime.ReadMemStats(&after)
 		return after.TotalAlloc - before.TotalAlloc
 	}
@@ -313,7 +313,7 @@ func TestSharedVariantTypeCost(t *testing.T) {
 	wide = binary.AppendUvarint(wide, 1<<16)
 	wide = append(wide, make([]byte, 1<<16)...)
 	start := time.Now()
-	got, err := decodeSharedValue(wide)
+	got, err := decodeSharedValue(wide, nil)
 	require.NoError(t, err)
 	require.Len(t, got, 1<<16)
 	assert.Less(t, time.Since(start), time.Second)
