@@ -749,7 +749,10 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 		if idx, ok := info.fields[key]; ok {
 			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
-		} else if idx, ok := info.objects[key]; ok {
+		} else if idx, ok := info.objects[key]; ok && isWideInt(dest.FieldByIndex(idx).Type()) {
+			filled = append(filled, key)
+			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
+		} else if ok {
 			var object ColumnCore
 			var objectRow int
 			if object, objectRow, err = objectColumn(c.valueColumn, i); object != nil {

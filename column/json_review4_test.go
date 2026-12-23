@@ -162,6 +162,16 @@ func TestJSONWideIntInStruct(t *testing.T) {
 		}
 	}
 
+	mapped := typedJSON(t, "JSON(j Map(String, Int128))")
+	require.NoError(t, mapped.AppendAny(map[string]any{"j": map[string]types.Int128{"a": want.A}}))
+	var inMap struct {
+		J struct {
+			A types.Int128 `json:"a"`
+		} `json:"j"`
+	}
+	require.NoError(t, mapped.Scan(0, &inMap))
+	require.Equal(t, want.A, inMap.J.A)
+
 	col := typedJSON(t, "JSON(a Nullable(Int128))")
 	require.NoError(t, col.AppendAny(map[string]any{}))
 	got := value{A: types.Int128{Lo: 7}}
