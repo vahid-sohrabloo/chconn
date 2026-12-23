@@ -353,7 +353,7 @@ func cutQuoted(s []byte) (val, after []byte, err error) {
 func (c *Base[T]) appendRowBinary(b []byte, row int) ([]byte, error) {
 	start := len(b)
 	b = append(b, helper.ConvertToByte(c.values[row:row+1], c.size)...)
-	toLittleEndian(b[start:])
+	toLittleEndian[T](b[start:])
 	return b, nil
 }
 

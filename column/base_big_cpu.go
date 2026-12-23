@@ -5,33 +5,23 @@ package column
 
 import (
 	"io"
+	"reflect"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 )
 
 func (c *Base[T]) readBufferHook() {
-	dst := helper.ConvertToByte(c.values, c.size)
-	for i := 0; i < len(dst); i += c.size {
-		reverseBuffer(dst[i : i+c.size])
-	}
+	swapWords(helper.ConvertToByte(c.values, c.size), wordSize(reflect.TypeFor[T]()))
 }
 
-func toLittleEndian(value []byte) {
-	reverseBuffer(value)
-}
-
-func reverseBuffer(s []byte) {
-	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
-		s[i], s[j] = s[j], s[i]
-	}
+func toLittleEndian[T any](value []byte) {
+	swapWords(value, wordSize(reflect.TypeFor[T]()))
 }
 
 func (c *Base[T]) WriteTo(w io.Writer) (int64, error) {
-	s := helper.ConvertToByte(c.values, c.size)
-	for i := 0; i < len(s); i += c.size {
-		reverseBuffer(s[i : i+c.size])
-	}
-	var n int64
-	nw, err := w.Write(s)
-	return int64(nw) + n, err
+	s, word := helper.ConvertToByte(c.values, c.size), wordSize(reflect.TypeFor[T]())
+	swapWords(s, word)
+	defer swapWords(s, word) // the values stay in the column
+	n, err := w.Write(s)
+	return int64(n), err
 }
