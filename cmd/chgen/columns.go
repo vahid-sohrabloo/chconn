@@ -372,7 +372,7 @@ func (r *resolver) mapType(t types.Type, goType, chType string) (mapped, error) 
 	return mapped{}, err
 }
 
-// mapTupleValue maps a Go map on Map(K, Tuple(...)) to a Map with a TupleN value column.
+// mapTupleValue maps a Go map on Map(K, Tuple(...)) to a Map with a TupleOf value column.
 func (r *resolver) mapTupleValue(m *types.Map, keyChType, valChType string) (colInfo, error) {
 	key := types.TypeString(m.Key(), r.qual)
 	keyInfo, err := colMapping(key, keyChType)
@@ -392,47 +392,46 @@ func (r *resolver) mapTupleValue(m *types.Map, keyChType, valChType string) (col
 	}, nil
 }
 
-// tupleConstructor returns the TupleN constructor for elem. TupleN needs elem's
-// underlying type to be exactly struct{Col1 T1; ...; ColN TN}, N from 2 to 5.
+// tupleConstructor returns the NewTupleOf constructor for the struct elem. Its
+// fields are the elements in order.
 func (r *resolver) tupleConstructor(elem types.Type, name, chType string) (string, error) {
-	elems := tupleElemTypes(chType)
-	n := len(elems)
-	if n < 2 || n > 5 {
-		return "", fmt.Errorf("chconn's typed Tuple columns take 2 to 5 elements, not %d in %q", n, chType)
-	}
 	st, ok := elem.Underlying().(*types.Struct)
-	if !ok || !colNFields(st, n) {
-		return "", fmt.Errorf("incompatible: %s for %q needs exactly the untagged fields Col1 to Col%d", name, chType, n)
+	if !ok {
+		return "", fmt.Errorf("incompatible: %s for %q is not a struct", name, chType)
 	}
-	ctors := make([]string, n)
+	elems, fields := tupleElemTypes(chType), tupleFields(st)
+	if len(fields) != len(elems) {
+		return "", fmt.Errorf("incompatible: %s has %d exported fields without db:\"-\", %q has %d elements",
+			name, len(fields), chType, len(elems))
+	}
+	ctors := make([]string, len(elems))
 	for i, elemChType := range elems {
-		f := st.Field(i)
+		f := fields[i]
 		goType := types.TypeString(f.Type(), r.qual)
 		m, err := r.mapType(f.Type(), goType, elemChType)
 		if err != nil {
 			return "", fmt.Errorf("%s.%s: %w", name, f.Name(), err)
 		}
-		// TupleN needs a Column[T] of the field's own type, which a converted,
-		// pointer, JSON, Tuple or Nested element does not have.
-		if m.writeFmt != "%s" || m.col.appendMethod != "Append" || strings.Contains(m.col.constructor, "column.NewJSON()") {
+		// TupleOf needs a column with values of the field's own type, which a
+		// converted, JSON, Tuple or Nested element does not have.
+		if m.writeFmt != "%s" || m.col.appendMethod == "" || strings.Contains(m.col.constructor, "column.NewJSON()") {
 			return "", fmt.Errorf("%s.%s: %s on %q cannot be a typed Tuple element", name, f.Name(), goType, elemChType)
 		}
 		ctors[i] = m.col.constructor
 	}
-	return fmt.Sprintf("column.NewTuple%d[%s](%s)", n, name, strings.Join(ctors, ", ")), nil
+	return fmt.Sprintf("column.NewTupleOf[%s](%s)", name, strings.Join(ctors, ", ")), nil
 }
 
-// colNFields reports whether st has exactly the untagged fields Col1 to Coln, in order.
-func colNFields(st *types.Struct, n int) bool {
-	if st.NumFields() != n {
-		return false
-	}
-	for i := range n {
-		if f := st.Field(i); f.Name() != "Col"+strconv.Itoa(i+1) || f.Embedded() || st.Tag(i) != "" {
-			return false
+// tupleFields returns the fields of st that column.NewTupleOf pairs with columns.
+func tupleFields(st *types.Struct) []*types.Var {
+	var fields []*types.Var
+	for i := range st.NumFields() {
+		db, _, _ := strings.Cut(reflect.StructTag(st.Tag(i)).Get("db"), ",")
+		if f := st.Field(i); f.Exported() && db != "-" {
+			fields = append(fields, f)
 		}
 	}
-	return true
+	return fields
 }
 
 // lookupTypeName returns the type named name in the package or the universe.
