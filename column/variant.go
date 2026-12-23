@@ -522,7 +522,11 @@ func fixedStringSizes(value any, length int, column func(i int) ColumnCore) (siz
 		return 0, false
 	}
 	if items.Len() == 0 {
-		return fixedStringSize(column(0), reflect.Zero(items.Type().Elem()).Interface())
+		item := reflect.Zero(items.Type().Elem())
+		if item.Kind() == reflect.Pointer {
+			item = reflect.New(item.Type().Elem()).Convert(item.Type()) // a nil one is a NULL
+		}
+		return fixedStringSize(column(0), item.Interface())
 	}
 	for i := range items.Len() {
 		n, ok := fixedStringSize(column(i), items.Index(i).Interface())
