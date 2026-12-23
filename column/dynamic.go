@@ -221,9 +221,13 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 		if err != nil {
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
 		}
-		err = column.SetColumnHeader(ColumnHeader{
-			ChType: c.columnsType[i],
-		})
+		// The column goes back to the pool and keeps its type there, while
+		// columnsType is read over by the next block.
+		chType := column.Type()
+		if !bytes.Equal(chType, c.columnsType[i]) {
+			chType = bytes.Clone(c.columnsType[i])
+		}
+		err = column.SetColumnHeader(ColumnHeader{ChType: chType})
 		if err != nil {
 			return fmt.Errorf("dynamic: set header column for %s: %w", string(c.columnsType[i]), err)
 		}

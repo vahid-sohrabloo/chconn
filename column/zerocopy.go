@@ -7,11 +7,10 @@ import "fmt"
 // it onto the heap. On amd64/arm64 the column's data aliases `data` directly
 // (no allocation); on other CPUs it copies (and byte-swaps on big-endian).
 //
-// The buffer MUST outlive the column, and the column becomes READ-ONLY: any
-// mutating operation is unsupported on an aliased column — `SetAt`, `Append`
-// that grows beyond the aliased length, `Delete`, `DeleteFunc`, and batch-delete
-// all write in place and would corrupt or fault (SIGSEGV on a read-only mmap)
-// the backing buffer. Returns the number of bytes consumed from `data`.
+// The buffer MUST outlive the column's rows. It is never written to: a column
+// that is changed, by `SetAt`, `Remove`, `Delete` and the like, copies the values
+// first, and one that is reset or read again uses memory of its own. Returns
+// the number of bytes consumed from `data`.
 type ZeroCopyColumn interface {
 	ReadFromBytes(num int, data []byte) (consumed int, err error)
 }

@@ -20,7 +20,7 @@ func readValues[T any](r *readerwriter.Reader, buf []T, n, size int, needClear b
 	if err := r.CheckLen(n, size); err != nil {
 		return buf[:0], err
 	}
-	if n <= max(maxValuesChunk/size, len(buf)) {
+	if n <= max(maxValuesChunk/size, cap(buf)) {
 		buf = helper.ResetSlice(buf, n, needClear)
 		if n == 0 {
 			return buf, nil

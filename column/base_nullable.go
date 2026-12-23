@@ -34,7 +34,8 @@ func NewBaseNullable[T BaseType](dataColumn *Base[T]) *BaseNullable[T] {
 
 // Data get all the data in current block as a slice.
 //
-// NOTE: the return slice only valid in current block, if you want to use it after, you should copy it. or use Read
+// NOTE: the slice is the memory of the column, and the next block OVERWRITES it. To keep the values,
+// copy the slice or use Read.
 func (c *BaseNullable[T]) Data() []T {
 	return c.dataColumn.Data()
 }
@@ -136,6 +137,8 @@ func (c *BaseNullable[T]) ReadNil(value []bool) []bool {
 }
 
 // DataNil get all nil state in this block
+//
+// NOTE: the next block overwrites the slice.
 func (c *BaseNullable[T]) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }

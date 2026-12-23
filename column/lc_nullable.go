@@ -51,8 +51,6 @@ func (c *LowCardinalityNullable[T]) SetWriteBufferSize(row int) {
 }
 
 // Data get all nullable data in current block as a slice.
-//
-// NOTE: the return slice only valid in current block, if you want to use it after, you should copy it. or use Read
 func (c *LowCardinalityNullable[T]) DataP() []*T {
 	result := make([]*T, c.NumRow())
 	for i, k := range c.keys {

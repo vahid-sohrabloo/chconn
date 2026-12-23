@@ -56,6 +56,7 @@ func (br *BytesReader) ReadBlock() (int, []column.ColumnCore, error) {
 //
 //nolint:gocyclo
 func readBlockFromBytes(plain []byte, into []column.ColumnCore) (numRows int, cols []column.ColumnCore, consumed int, err error) {
+	defer func() { resetAfter(err, into) }()
 	br := &BytesReader{data: plain}
 
 	numCols, err := br.uvarint()
@@ -135,10 +136,10 @@ func readBlockFromBytes(plain []byte, into []column.ColumnCore) (numRows int, co
 			bytesRdr := bytes.NewReader(remaining)
 			r := readerwriter.NewReader(bytesRdr)
 			if err := col.ReadHeader(r, serverInfo); err != nil {
-				return 0, nil, 0, fmt.Errorf("native: read header for column %q: %w", string(nameCopy), err)
+				return 0, nil, 0, fmt.Errorf("native: read header for column %q: %w", string(nameCopy), midBlock(err))
 			}
 			if err := col.ReadRaw(readerwriter.Len(nRows)); err != nil {
-				return 0, nil, 0, fmt.Errorf("native: read data for column %q: %w", string(nameCopy), err)
+				return 0, nil, 0, fmt.Errorf("native: read data for column %q: %w", string(nameCopy), midBlock(err))
 			}
 			br.off += len(remaining) - bytesRdr.Len()
 		}

@@ -3,6 +3,8 @@ package format_test
 import (
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -78,6 +80,49 @@ func TestNativeEmptyBlockDynamic(t *testing.T) {
 				assert.Empty(t, c.Read(nil), chType)
 			}
 		}
+	}
+}
+
+// When a block ends early, no column keeps rows, of this block or the last one;
+// at the end of the data they keep the last block.
+func TestNativeReadIntoFails(t *testing.T) {
+	block := func(a, b string) []byte {
+		return []byte("\x02\x01\x01a\x06String" + a + "\x01b\x06String" + b)
+	}
+	newColumns := func() []column.ColumnCore { return []column.ColumnCore{column.NewString(), column.NewString()} }
+	good := block("\x01x", "\x01y")
+	bad := block("\x01z", "\x05y")
+	reader := format.NewNativeReader()
+	into := newColumns()
+	r := bytes.NewReader(append(bytes.Clone(good), bad...))
+	require.NoError(t, reader.ReadBlockInto(r, nil, into...))
+	require.Error(t, reader.ReadBlockInto(r, nil, into...))
+	for _, col := range into {
+		assert.Equal(t, 0, col.NumRow())
+	}
+	r = bytes.NewReader(good)
+	require.NoError(t, reader.ReadBlockInto(r, nil, into...))
+	require.ErrorIs(t, reader.ReadBlockInto(r, nil, into...), io.EOF)
+	assert.Equal(t, "y", into[1].(*column.String).Row(0))
+}
+
+// Data in memory that ends inside a column is not the end of the data.
+func TestBytesReaderEndsInsideColumn(t *testing.T) {
+	head := "\x02\x01\x01a\x06String\x01x\x01b\x16LowCardinality(String)"
+	for _, rest := range []string{"", "\x01\x00\x00\x00\x00\x00\x00\x00"} {
+		_, _, err := format.OpenBytes([]byte(head + rest)).ReadBlock()
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		require.NotErrorIs(t, err, io.EOF)
+
+		path := filepath.Join(t.TempDir(), "block")
+		require.NoError(t, os.WriteFile(path, []byte(head+rest), 0o600))
+		fr, err := format.OpenFile(path)
+		require.NoError(t, err)
+		into := []column.ColumnCore{column.NewString(), column.NewString().LC()}
+		_, err = fr.ReadBlockInto(into...)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		assert.Equal(t, 0, into[0].NumRow())
+		require.NoError(t, fr.Close())
 	}
 }
 

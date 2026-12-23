@@ -1,7 +1,9 @@
 package helper
 
+// ResetSlice returns a slice of n elements, in the memory of s when it has the
+// room. The elements are what s held before, unless needClear is set.
 func ResetSlice[S ~[]E, E any](s S, n int, needClear bool) S {
-	if len(s) >= n {
+	if cap(s) >= n {
 		if needClear {
 			clear(s[:n])
 		}
