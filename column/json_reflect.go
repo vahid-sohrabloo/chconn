@@ -167,7 +167,7 @@ func (c *JSON) takesZero(path string, val any) bool {
 	if col.AppendAny(val) != nil {
 		return false
 	}
-	rollback(col, n)
+	col.Remove(n)
 	return true
 }
 

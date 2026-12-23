@@ -205,19 +205,19 @@ func (c *Tuple4[T, T1, T2, T3, T4]) tryAppend(v T) error {
 	t := tuple4Value[T1, T2, T3, T4](v)
 	start := c.NumRow()
 	if err := tryAppend(c.col1, t.Col1); err != nil {
-		rollback(c, start)
+		c.Remove(start)
 		return fmt.Errorf("could not append col1: %w", err)
 	}
 	if err := tryAppend(c.col2, t.Col2); err != nil {
-		rollback(c, start)
+		c.Remove(start)
 		return fmt.Errorf("could not append col2: %w", err)
 	}
 	if err := tryAppend(c.col3, t.Col3); err != nil {
-		rollback(c, start)
+		c.Remove(start)
 		return fmt.Errorf("could not append col3: %w", err)
 	}
 	if err := tryAppend(c.col4, t.Col4); err != nil {
-		rollback(c, start)
+		c.Remove(start)
 		return fmt.Errorf("could not append col4: %w", err)
 	}
 	return nil

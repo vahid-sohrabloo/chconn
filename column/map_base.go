@@ -161,15 +161,15 @@ func (c *MapBase) AppendAny(value any) error {
 		k := fromMapKey(iter.Key().Interface())
 		err := c.keyColumn.AppendAny(k)
 		if err != nil {
-			rollback(c.keyColumn, start)
-			rollback(c.valueColumn, start)
+			c.keyColumn.Remove(start)
+			c.valueColumn.Remove(start)
 			return fmt.Errorf("could not append key of type %T to key column: %w", k, err)
 		}
 		val := iter.Value().Interface()
 		err = c.valueColumn.AppendAny(val)
 		if err != nil {
-			rollback(c.keyColumn, start)
-			rollback(c.valueColumn, start)
+			c.keyColumn.Remove(start)
+			c.valueColumn.Remove(start)
 			return fmt.Errorf("could not append value of type %T to value column: %w", val, err)
 		}
 	}

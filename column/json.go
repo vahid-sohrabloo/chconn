@@ -48,10 +48,7 @@ type JSON struct {
 	dynamicPathIndex map[string]int
 	dynamicColumns   []*Dynamic
 
-	jsonStrings *String
-	// wasText is set when an object was the first row of a column of text. If that
-	// row is refused, the column still takes text. Removing rows clears it.
-	wasText         bool
+	jsonStrings     *String
 	sharedData      ColumnCore // Map(String, String): paths, and their values as in a SharedVariant
 	maxDynamicPaths uint64
 	serverTimeZone  string
@@ -415,7 +412,6 @@ func (c *JSON) ReadRaw(num int) error {
 
 func (c *JSON) Reset() {
 	c.rows = 0
-	c.wasText = false
 	c.appendErr = nil
 	c.jsonStrings.Reset()
 	for _, col := range c.typedColumns {
@@ -517,7 +513,7 @@ func (c *JSON) appendJSONValue(jv *JSONValue) error {
 	}
 	c.rows++
 	if err := c.appendPaths(jv); err != nil {
-		rollback(c, c.rows-1)
+		c.Remove(c.rows - 1)
 		return err
 	}
 	c.preHookAppend()
@@ -631,7 +627,6 @@ func (c *JSON) ensureObjectMode() error {
 		//nolint:err113
 		return fmt.Errorf("json: cannot append an object to a column of JSON strings")
 	}
-	c.wasText = true
 	c.serializationVersion = jsonObjectV1SerializationVersion
 	c.rows = 0
 	// What an object block read before the strings left.
@@ -1109,7 +1104,6 @@ func (c *JSON) HeaderWriter(w *readerwriter.Writer) {
 
 func (c *JSON) Remove(n int) {
 	c.changed()
-	c.wasText = false
 	if c.isStringSerialization() {
 		c.jsonStrings.Remove(n)
 		return
@@ -1143,7 +1137,6 @@ func (c *JSON) Delete(start, end int) {
 		end = c.NumRow()
 	}
 	c.changed()
-	c.wasText = false
 	if c.isStringSerialization() {
 		c.jsonStrings.Delete(start, end)
 		return
@@ -1176,7 +1169,6 @@ func (c *JSON) DeleteFunc(del func(row int) bool) {
 
 func (c *JSON) startBatchDelete() {
 	c.changed()
-	c.wasText = false
 	if c.isStringSerialization() {
 		c.jsonStrings.startBatchDelete()
 		return
