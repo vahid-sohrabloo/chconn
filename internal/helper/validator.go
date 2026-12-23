@@ -3,6 +3,7 @@ package helper
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 )
@@ -221,8 +222,16 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 	return append(columns, colData), nil
 }
 
+// The server writes a name that is plain without quotes, but for some words:
+// which ones depends on its version.
+var (
+	plainName    = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
+	reservedName = regexp.MustCompile("(?i)^(all|distinct|from|null|select|table|values)$")
+)
+
 // ServerType returns the type b as the server writes it: one space after each
-// comma, the types of a Variant by name, the values of an Enum by number.
+// comma, no quotes around a plain name, the types of a Variant by name, the
+// values of an Enum by number. What a server wrote stays as it is.
 func ServerType(b []byte) []byte {
 	types, rest := serverTypes(b)
 	if len(rest) != 0 {
@@ -247,6 +256,10 @@ func serverTypes(b []byte) (types [][]byte, rest []byte) {
 				n++
 			}
 			n = min(n+1, len(b))
+			if name := bytes.Trim(b[:n], "`"); len(name) == n-2 && plainName.Match(name) && !reservedName.Match(name) {
+				t, b = append(t, name...), b[n:]
+				continue
+			}
 		case ' ':
 			word = len(t) + 1
 		case ',':
