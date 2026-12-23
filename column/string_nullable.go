@@ -96,12 +96,11 @@ func (c *StringNullable[T]) Scan(row int, dest any) error {
 		*d = c.RowP(row)
 		return nil
 	case *[]byte:
-		b := c.RowBytes(row)
-		if len(*d) < len(b) {
-			*d = make([]byte, len(b))
+		if c.RowIsNil(row) {
+			*d = nil
+			return nil
 		}
-		copy(*d, b)
-		return nil
+		return c.dataColumn.Scan(row, d)
 	case **[]byte:
 		if c.values[row] == 1 {
 			*d = nil

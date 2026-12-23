@@ -103,12 +103,7 @@ func (c *FixedString) Scan(row int, dest any) error {
 		*d = &v
 		return nil
 	case *[]byte:
-		b := c.rowBytes(row)
-		if len(*d) < len(b) {
-			*d = make([]byte, len(b))
-		}
-		*d = (*d)[:len(b)]
-		copy(*d, b)
+		*d = c.RowBytes(row)
 		return nil
 	case **[]byte:
 		b := c.RowBytes(row)

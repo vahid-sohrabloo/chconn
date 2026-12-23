@@ -790,7 +790,7 @@ func (c *JSON) Scan(row int, dest any) error {
 			*d = string(b)
 			return err
 		case *[]byte:
-			b, err := c.objectToJSON(row, false, (*d)[:0])
+			b, err := c.objectToJSON(row, false, nil)
 			*d = b
 			return err
 		case *any:
