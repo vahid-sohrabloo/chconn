@@ -242,10 +242,10 @@ func TestScanEmptyTupleReplacesTheRowBefore(t *testing.T) {
 }
 
 func TestMapKeysOfDynamicAndVariant(t *testing.T) {
-	when := time.Date(2024, 1, 2, 12, 34, 56, 789e6, time.Local)
+	when := time.Date(2024, 1, 2, 12, 34, 56, 789e6, time.UTC)
 	for typ, want := range map[string]map[any]any{
-		"Variant(Array(Int64), Array(String))":       {[0]int64{}: int64(1), [0]string{}: int64(2), [1]string{"a"}: int64(3)},
-		"Variant(Array(Date), Array(DateTime64(3)))": {[1]time.Time{when}: int64(1)},
+		"Variant(Array(Int64), Array(String))":              {[0]int64{}: int64(1), [0]string{}: int64(2), [1]string{"a"}: int64(3)},
+		"Variant(Array(Date), Array(DateTime64(3, 'UTC')))": {[1]time.Time{when}: int64(1)},
 		"Dynamic": {[2]int64{1, 2}: int64(1), "a": int64(2)},
 	} {
 		col, err := column.ColumnByType([]byte("Map("+typ+", Int64)"), 0, false, false, "UTC")
