@@ -13,6 +13,28 @@ import (
 	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
+// A Go type that is not the one of SetType, but has the same bytes, is written.
+func TestWriteBlockOtherGoType(t *testing.T) {
+	seconds := column.New[uint32]()
+	seconds.SetName([]byte("t"))
+	seconds.SetType([]byte("DateTime"))
+	seconds.Append(1234)
+	list := column.New[uint32]().Array()
+	list.SetName([]byte("l"))
+	list.SetType([]byte("Array(DateTime)"))
+	list.Append([]uint32{1234})
+	var buf bytes.Buffer
+	require.NoError(t, NewNativeWriter(&buf).WriteBlock(seconds, list))
+	columns, err := NewNativeReader().ReadBlock(&buf, shared.EmptyServerInfo())
+	require.NoError(t, err)
+	assert.Equal(t, int64(1234), columns[0].(*column.Date[types.DateTime]).Row(0).Unix())
+	assert.Equal(t, int64(1234), columns[1].(*column.Array[time.Time]).Row(0)[0].Unix())
+
+	// Any other error of the type is returned.
+	seconds.SetType([]byte("Decimal(x, 2)"))
+	require.ErrorContains(t, NewNativeWriter(&buf).WriteBlock(seconds), "invalid precision")
+}
+
 // The type of a file is that of SetType on the column, also for a date inside it.
 func TestWriteBlockDateInAnotherColumn(t *testing.T) {
 	type date = *column.Date[types.DateTime64]
