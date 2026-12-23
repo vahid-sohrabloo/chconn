@@ -121,7 +121,9 @@ func TestVariantTimeMember(t *testing.T) {
 	require.NoError(t, v.AppendAny([]any{shared}))
 	require.Error(t, v.ValidateInsert())
 	// Also not where one does, beside a map without times.
-	v = NewVariant(NewMap[time.Time, any](NewDate[types.Date](), NewDynamic()), NewMap[time.Time, any](NewDate[types.DateTime](), NewDynamic()))
+	v = NewVariant(
+		NewMap[time.Time, any](NewDate[types.Date](), NewDynamic()),
+		NewMap[time.Time, any](NewDate[types.DateTime](), NewDynamic()))
 	require.NoError(t, v.AppendAny(map[time.Time]any{tm: shared}))
 	require.Error(t, v.ValidateInsert())
 	type nested []nested
