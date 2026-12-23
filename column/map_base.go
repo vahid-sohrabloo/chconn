@@ -295,8 +295,8 @@ func (c *MapBase) endBatchDelete() {
 //   - [2]struct{V byte}{{1}, {2}} for a list of bytes, as [2]byte is a FixedString
 //   - [1][2]any{{"a", 1}} for a Map, its entries, and [0]struct{Map *map[K]V}{} for
 //     an empty one of a typed column
-//   - struct{Of *T; V [2]any}{V: [2]any{1, nil}} for the struct T of a typed Tuple
-//     that has a pointer, list or map. Of is always nil, and V has the elements
+//   - for the struct T of a typed Tuple that has a pointer, list or map, a struct of
+//     this package that no other type has. AppendAny also takes a *T for it
 //
 // A Nullable element of a Tuple in a key is the value or nil, not a pointer.
 func (c *MapBase) RowAny(row int) any {

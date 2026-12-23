@@ -77,32 +77,34 @@ func itemKeys(v any, val reflect.Value) any {
 // typedKeys has the types of typedKey seen.
 var typedKeys sync.Map // reflect.Type -> reflect.Type
 
-// typedKey returns a struct{Of *T; V [n]any} with the items of an array, or of
+// typedKeyMark is in every typedKey, so that no struct of the user has its type.
+type typedKeyMark struct{}
+
+// typedKey returns a struct{Key typedKeyMark; Of *T; V [n]any} with the items of an array, or of
 // the exported fields of a struct, of type t. Of is nil: two types that have the
 // same items do not have the same key.
 func typedKey(t reflect.Type, items []reflect.Value) any {
 	keyType, ok := typedKeys.Load(t)
 	if !ok {
 		keyType, _ = typedKeys.LoadOrStore(t, reflect.StructOf([]reflect.StructField{
+			{Name: "Key", Type: reflect.TypeFor[typedKeyMark]()},
 			{Name: "Of", Type: reflect.PointerTo(t)},
 			{Name: "V", Type: reflect.ArrayOf(len(items), anyType)},
 		}))
 	}
 	key := reflect.New(keyType.(reflect.Type)).Elem()
-	setItemKeys(key.Field(1), func(i int) reflect.Value { return items[i] })
+	setItemKeys(key.Field(2), func(i int) reflect.Value { return items[i] })
 	return key.Interface()
 }
 
 func isTypedKey(t reflect.Type) bool {
-	return t.Kind() == reflect.Struct && t.Name() == "" && t.NumField() == 2 &&
-		t.Field(0).Name == "Of" && t.Field(0).Type.Kind() == reflect.Pointer &&
-		t.Field(1).Name == "V" && t.Field(1).Type.Kind() == reflect.Array && t.Field(1).Type.Elem() == anyType
+	return t.Kind() == reflect.Struct && t.NumField() == 3 && t.Field(0).Type == reflect.TypeFor[typedKeyMark]()
 }
 
 // fromTypedKey returns the array or struct of a typedKey, or key if an item does
-// not fit, as in a key that mapKey did not make.
+// not fit.
 func fromTypedKey(key reflect.Value) any {
-	val, items := reflect.New(key.Type().Field(0).Type.Elem()).Elem(), key.Field(1)
+	val, items := reflect.New(key.Type().Field(1).Type.Elem()).Elem(), key.Field(2)
 	var fields []reflect.Value
 	switch val.Kind() {
 	case reflect.Array:
@@ -230,7 +232,7 @@ func listKey(val reflect.Value) any {
 		item = emptyItemType(elem)
 	}
 	key := reflect.New(reflect.ArrayOf(val.Len(), item)).Elem()
-	if item == elem {
+	if item == elem && !isWrapped(elem) {
 		reflect.Copy(key, val)
 		if key.Comparable() && (!canHoldPointer(elem) || !hasPointer(key)) {
 			return key.Interface()
@@ -256,7 +258,8 @@ func listKey(val reflect.Value) any {
 //   - elem, if Go can hash it
 //   - struct{V T; Valid bool} for a *T
 //   - struct{V byte} for a byte, as a [N]byte is a FixedString or a UUID
-//   - struct{V any} for a list, a Map or a struct with one of them
+//   - struct{V any} for a list, a Map or a struct with one of them, and for a
+//     struct that looks like one of these
 func itemType(elem reflect.Type) reflect.Type {
 	switch {
 	case elem.Kind() == reflect.Pointer && elem.Elem().Comparable():
@@ -266,7 +269,7 @@ func itemType(elem reflect.Type) reflect.Type {
 		})
 	case elem.Kind() == reflect.Uint8 && elem.Name() == "uint8":
 		return wrapped(elem)
-	case elem.Kind() != reflect.Pointer && elem.Comparable():
+	case elem.Kind() != reflect.Pointer && elem.Comparable() && !isWrapped(elem):
 		return elem
 	}
 	return wrapped(anyType)
