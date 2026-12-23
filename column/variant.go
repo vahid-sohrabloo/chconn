@@ -72,6 +72,11 @@ func (c *Variant) reorderColumn() {
 		byName[i], order[i] = c.memberName(i), i
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(byName[a], byName[b]) })
+	c.setOrder(order)
+}
+
+// setOrder puts the column order[i] at i.
+func (c *Variant) setOrder(order []int) {
 	columns, names, counts := slices.Clone(c.columns), slices.Clone(c.names), c.discriminatorCounts
 	for i, from := range order {
 		c.columns[i] = columns[from]
@@ -626,6 +631,7 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 		)
 	}
 
+	c.followHeader(columnsVariant)
 	for i, col := range c.columns {
 		if err := col.SetColumnHeader(ColumnHeader{
 			ChType: columnsVariant[i].ChType,
@@ -646,6 +652,37 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 		}
 	}
 	return nil
+}
+
+// followHeader puts the columns in the order of the types of a header, when the
+// one of the names they have is of another server version.
+func (c *Variant) followHeader(header []helper.ColumnData) {
+	if !slices.ContainsFunc(header, func(t helper.ColumnData) bool { return helper.TypeNames(t.ChType) != nil }) {
+		return
+	}
+	oneName := func(chType []byte) string { // the same for all versions
+		if names := helper.TypeNames(chType); names != nil {
+			return string(names[0])
+		}
+		return string(helper.ServerType(chType))
+	}
+	at := make(map[string]int, len(c.columns))
+	for i := range c.columns {
+		at[oneName([]byte(c.memberName(i)))] = i
+	}
+	order := make([]int, len(header))
+	for i, t := range header {
+		from, ok := at[oneName(t.ChType)]
+		if !ok || len(at) != len(header) {
+			return
+		}
+		order[i] = from
+	}
+	if !slices.IsSorted(order) {
+		oldColumns := slices.Clone(c.columns)
+		c.setOrder(order)
+		c.moveDiscriminators(oldColumns)
+	}
 }
 
 // Validate is validate the column  for insert and select.
@@ -747,9 +784,15 @@ func (c *Variant) WriteTo(w io.Writer) (int64, error) {
 // HeaderWriter writes header data to writer
 // it uses internally
 func (c *Variant) HeaderWriter(w *readerwriter.Writer) {
+	c.writeHeader(w, func(int) bool { return false })
+}
+
+func (c *Variant) writeHeader(w *readerwriter.Writer, skipped func(i int) bool) {
 	w.Uint64(0)
-	for _, col := range c.columns {
-		col.HeaderWriter(w)
+	for i, col := range c.columns {
+		if !skipped(i) {
+			col.HeaderWriter(w)
+		}
 	}
 }
 

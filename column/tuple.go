@@ -494,7 +494,11 @@ func (c *Tuple) FullType() string {
 		chType = string(c.columnHeader.Name) + " Tuple("
 	}
 	for _, col := range c.columns {
-		chType += col.FullType() + ", "
+		elem, name := col.FullType(), string(col.Name())
+		if name != "" {
+			elem = helper.QuoteName(name) + strings.TrimPrefix(elem, name)
+		}
+		chType += elem + ", "
 	}
 	return chType[:len(chType)-2] + ")"
 }

@@ -35,7 +35,10 @@ type Dynamic struct {
 	appendRows  []int
 	columnsType [][]byte
 	// columnsRead          map[string]ColumnCore
-	sharedVariant    *SharedVariant
+	sharedVariant *SharedVariant
+	// asShared has the members whose values WriteTo sends as shared ones; it is
+	// empty when there are none.
+	asShared         []bool
 	bitmapDeleteKeep bitmap.Bitmap
 	// sent are the members of the last header written for the block read.
 	sent []ColumnCore
@@ -487,7 +490,83 @@ func (c *Dynamic) ValidateInsert() error {
 		return c.appendErr
 	}
 	if !c.withDynamicColumn {
-		return c.variant.ValidateInsert()
+		if err := c.variant.ValidateInsert(); err != nil {
+			return err
+		}
+	}
+	return c.checkOrder()
+}
+
+// checkOrder returns an error for a member that no server version is known to
+// read right. The types of appended values are all plain.
+func (c *Dynamic) checkOrder() error {
+	if c.withDynamicColumn && !c.readMode {
+		return nil
+	}
+	for i, col := range c.variant.columns {
+		if _, ok := col.(*SharedVariant); ok {
+			continue
+		}
+		if name := []byte(c.variant.memberName(i)); !c.isRead(i) && helper.VariantOrderVaries(name) {
+			return errVariantOrder(name)
+		}
+	}
+	for i, shared := range c.membersAsShared() {
+		if shared {
+			if _, err := binaryTypeOf(c.variant.columns[i]); err != nil {
+				return fmt.Errorf("dynamic: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// isRead reports whether member i is as a server wrote it, in the order of its
+// version.
+func (c *Dynamic) isRead(i int) bool {
+	return i < len(c.variant.names) && c.variant.names[i] != nil
+}
+
+func errVariantOrder(chType []byte) error {
+	//nolint:err113
+	return fmt.Errorf("%s has a Variant whose types the server versions order differently", chType)
+}
+
+// membersAsShared returns which members to send as shared values, which have no
+// order: those with a name that some server versions quote, if that makes the
+// order of the members depend on the version. It returns nil if there are none.
+func (c *Dynamic) membersAsShared() []bool {
+	var varying []bool
+	members := c.variant.columns
+	names := make([][][]byte, len(members))
+	for i := range members {
+		name := []byte(c.variant.memberName(i))
+		if names[i] = helper.TypeNames(name); names[i] != nil {
+			if c.isRead(i) && helper.VariantOrderVaries(name) {
+				return nil // right only for the server it is from, as it is
+			}
+			if varying == nil {
+				varying = make([]bool, len(members))
+			}
+			varying[i] = true
+		}
+	}
+	if varying == nil {
+		return nil
+	}
+	nameIn := func(i, version int) string {
+		if names[i] != nil {
+			return string(names[i][version])
+		}
+		return c.variant.memberName(i)
+	}
+	i := slices.Index(varying, true)
+	for version := range names[i] {
+		for i := range members[1:] {
+			if nameIn(i, version) > nameIn(i+1, version) {
+				return varying
+			}
+		}
 	}
 	return nil
 }
@@ -511,6 +590,9 @@ func (c *Dynamic) WriteTo(w io.Writer) (int64, error) {
 		//nolint:err113
 		return 0, errors.New("dynamic: the rows changed after the header was written")
 	}
+	if len(c.asShared) > 0 {
+		return c.writeAsShared(w)
+	}
 	return c.variant.WriteTo(w)
 }
 
@@ -524,6 +606,55 @@ func (c *Dynamic) headerHasRows() bool {
 			}
 			return d == col.getLocationInParent()
 		})
+}
+
+// writeAsShared writes the rows with the members in asShared as shared values.
+func (c *Dynamic) writeAsShared(w io.Writer) (int64, error) {
+	columns := make([]ColumnCore, 0, len(c.variant.columns))
+	newIndex := make([]uint8, len(c.variant.columns))
+	values := NewSharedVariant()
+	var toShared uint8
+	for i, col := range c.variant.columns {
+		if c.asShared[i] {
+			continue
+		}
+		newIndex[i] = uint8(len(columns))
+		if _, ok := col.(*SharedVariant); ok {
+			toShared, col = newIndex[i], values
+		}
+		columns = append(columns, col)
+	}
+	discriminators := New[uint8]()
+	discriminators.SetWriteBufferSize(c.NumRow())
+	types := make(map[ColumnCore][]byte)
+	var buf []byte
+	for row, d := range c.variant.discriminators.values {
+		switch {
+		case d == 255:
+		case c.asShared[d] || newIndex[d] == toShared:
+			var err error
+			if buf, err = c.appendShared(buf[:0], row, types); err != nil {
+				return 0, fmt.Errorf("dynamic: %w", err)
+			}
+			if err := c.checkShared(buf, row, types); err != nil {
+				return 0, fmt.Errorf("dynamic: %w", err)
+			}
+			values.AppendBytes(buf)
+			d = toShared
+		default:
+			d = newIndex[d]
+		}
+		discriminators.Append(d)
+	}
+	var n int64
+	for _, col := range append([]ColumnCore{discriminators}, columns...) {
+		nw, err := col.WriteTo(w)
+		n += nw
+		if err != nil {
+			return n, fmt.Errorf("dynamic: write: %w", err)
+		}
+	}
+	return n, nil
 }
 
 // HeaderWriter writes header data to writer
@@ -549,8 +680,19 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 		c.sent = append(c.sent, c.variant.columns...)
 	}
 
+	c.asShared = nil
+	if !c.withDynamicColumn || c.readMode {
+		c.asShared = c.membersAsShared()
+	}
+	skipped := func(i int) bool { return len(c.asShared) > 0 && c.asShared[i] }
+
 	// -1 because of shared variant
 	total := uint64(len(c.variant.columns)) - 1
+	for _, shared := range c.asShared {
+		if shared {
+			total--
+		}
+	}
 	if w.OldDynamic() {
 		w.Uint64(1)
 		w.Uvarint(total) // max_types: as the server does, the number of types
@@ -560,12 +702,12 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 	w.Uvarint(total)
 
 	for i, col := range c.variant.columns {
-		if _, ok := col.(*SharedVariant); ok {
+		if _, ok := col.(*SharedVariant); ok || skipped(i) {
 			continue
 		}
 		w.String(c.variant.memberName(i))
 	}
-	c.variant.HeaderWriter(w)
+	c.variant.writeHeader(w, skipped)
 }
 
 // Remove inserted value from index

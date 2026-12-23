@@ -27,6 +27,15 @@ func typeForBinary(col ColumnCore) []byte {
 	return helper.ServerType([]byte(col.FullType()))
 }
 
+// binaryTypeOf returns the binary encoding of the type of a member column.
+func binaryTypeOf(col ColumnCore) ([]byte, error) {
+	t := typeForBinary(col)
+	if helper.VariantOrderVaries(t) {
+		return nil, errVariantOrder(t)
+	}
+	return appendBinaryType(nil, t)
+}
+
 func appendBinaryString[S ~string | ~[]byte](b []byte, s S) []byte {
 	return append(binary.AppendUvarint(b, uint64(len(s))), s...)
 }
@@ -485,7 +494,7 @@ func (c *Dynamic) appendShared(b []byte, row int, types map[ColumnCore][]byte) (
 	t, ok := types[col]
 	if !ok {
 		var err error
-		if t, err = appendBinaryType(nil, typeForBinary(col)); err != nil {
+		if t, err = binaryTypeOf(col); err != nil {
 			return nil, err
 		}
 		types[col] = t

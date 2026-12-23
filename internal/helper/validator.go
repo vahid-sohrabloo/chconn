@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 func IsEnum8(chType []byte) bool {
@@ -259,74 +260,170 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 	return append(columns, colData), nil
 }
 
-// The server writes a name that is plain without quotes, but for some words:
-// which ones depends on its version.
+// The server writes a name that is plain without quotes, but for some words.
+var plainName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
+
+// nameStyle is how the names in a type are written.
+type nameStyle struct {
+	reserved *regexp.Regexp // the plain names in quotes
+	skip     bool           // whether skip is too, as a typed path of a JSON
+	add      bool           // add quotes that are missing
+	keep     bool           // keep the order of the types of a Variant
+}
+
 var (
-	plainName    = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
-	reservedName = regexp.MustCompile("(?i)^(all|distinct|from|null|select|table|values)$")
+	styleGiven = nameStyle{reserved: regexp.MustCompile("(?i)^(all|distinct|from|null|select|table|values)$"), skip: true}
+	// versionStyles are those of ClickHouse 24.8, 25.8, 26.3 and 26.8.
+	versionStyles = [...]nameStyle{
+		{reserved: regexp.MustCompile("(?i)^(all|distinct|null|table)$"), add: true},
+		{reserved: regexp.MustCompile("(?i)^(all|distinct|null|table)$"), skip: true, add: true},
+		{reserved: regexp.MustCompile("(?i)^(all|distinct|null|select|table)$"), skip: true, add: true},
+		{reserved: styleGiven.reserved, skip: true, add: true},
+	}
+	varyingName = regexp.MustCompile(`(?i)\b(from|select|skip|values)\b`)
 )
+
+func (s *nameStyle) quotes(name []byte, jsonPath bool) bool {
+	return s.reserved.Match(name) || s.skip && jsonPath && bytes.EqualFold(name, []byte("skip"))
+}
+
+// QuoteName returns the name of an element of a Tuple as it is in a type.
+func QuoteName(name string) string {
+	quoted := len(name) > 1 && name[0] == '`' && name[len(name)-1] == '`' // by the caller
+	if quoted || plainName.MatchString(name) && !styleGiven.reserved.MatchString(name) {
+		return name
+	}
+	return "`" + strings.NewReplacer("\\", "\\\\", "`", "\\`").Replace(name) + "`"
+}
 
 // ServerType returns the type b as the server writes it: one space after each
 // comma and around the = of an Enum, no quotes around a plain name, the types
 // of a Variant by name, the values of an Enum by number. What a server wrote
 // stays as it is.
 func ServerType(b []byte) []byte {
-	types, rest := serverTypes(b)
+	if bytes.IndexByte(b, '(') < 0 {
+		return b
+	}
+	return styleGiven.write(b)
+}
+
+// TypeNames returns the names that the server versions give the type b, one for
+// each way of writing names, or nil if it is the same for all.
+func TypeNames(b []byte) [][]byte {
+	if bytes.IndexByte(b, '(') < 0 || !varyingName.Match(b) {
+		return nil
+	}
+	names := make([][]byte, len(versionStyles))
+	same := true
+	for i := range versionStyles {
+		names[i] = versionStyles[i].write(b)
+		same = same && bytes.Equal(names[i], names[0])
+	}
+	if same {
+		return nil
+	}
+	return names
+}
+
+// VariantOrderVaries reports whether b has a Variant whose types the server
+// versions put in different orders.
+func VariantOrderVaries(b []byte) bool {
+	names := TypeNames(b)
+	if names == nil {
+		return false
+	}
+	// The same quotes for all, so that only the order can differ.
+	inOrder := versionStyles[0]
+	inOrder.keep = true
+	first := inOrder.write(names[0])
+	return slices.ContainsFunc(names[1:], func(name []byte) bool { return !bytes.Equal(inOrder.write(name), first) })
+}
+
+func (s *nameStyle) write(b []byte) []byte {
+	types, rest := s.types(b, "")
 	if len(rest) != 0 {
 		return b
 	}
 	return bytes.Join(types, []byte(", "))
 }
 
-// serverTypes returns the types in b up to the parenthesis that closes them,
-// and what is left from there.
-func serverTypes(b []byte) (types [][]byte, rest []byte) {
+// types returns the types in b, the parameters of the type parent, up to the
+// parenthesis that closes them, and what is left from there.
+//
+//nolint:gocyclo
+func (s *nameStyle) types(b []byte, parent string) (types [][]byte, rest []byte) {
+	isJSON := parent == "JSON"
+	named := s.add && (isJSON || parent == "Tuple" || parent == "Nested")
 	var t []byte
 	word := 0 // where the last word of t starts
+	end := func() []byte {
+		if path, ok := bytes.CutPrefix(t, []byte("SKIP ")); ok && s.add && isJSON && s.quotes(path, false) {
+			return fmt.Appendf(nil, "SKIP `%s`", path)
+		}
+		return t
+	}
 	for len(b) > 0 {
 		n := 1
 		switch b[0] {
 		case '\'', '`':
-			for n < len(b) && b[n] != b[0] {
-				if b[n] == '\\' {
-					n++
-				}
-				n++
-			}
-			n = min(n+1, len(b))
-			if name := bytes.Trim(b[:n], "`"); len(name) == n-2 && plainName.Match(name) && !reservedName.Match(name) {
+			n = quotedLen(b)
+			name := bytes.Trim(b[:n], "`")
+			if len(name) == n-2 && plainName.Match(name) && !s.quotes(name, isJSON && len(t) == 0) {
 				t, b = append(t, name...), b[n:]
 				continue
 			}
 		case ' ':
+			if named && word == 0 && s.quotes(t, isJSON) && (!isJSON || string(t) != "SKIP") {
+				t = fmt.Appendf(nil, "`%s`", t)
+			}
 			word = len(t) + 1
 		case ',':
-			types, t, word = append(types, t), nil, 0
+			types, t, word = append(types, end()), nil, 0
 			b = bytes.TrimLeft(b[1:], " ")
 			continue
 		case ')':
-			return append(types, t), b
+			return append(types, end()), b
 		case '(':
 			var args [][]byte
-			args, b = serverTypes(b[1:])
-			switch string(t[word:]) {
-			case "Variant":
-				slices.SortFunc(args, bytes.Compare)
-			case "Enum8", "Enum16":
-				for i, arg := range args {
-					if name, value, ok := bytes.CutLast(arg, []byte("=")); ok {
-						args[i] = fmt.Appendf(nil, "%s = %s", bytes.TrimSpace(name), bytes.TrimSpace(value))
-					}
-				}
-				slices.SortStableFunc(args, func(x, y []byte) int { return enumValue(x) - enumValue(y) })
-			}
+			outer := string(t[word:])
+			args, b = s.types(b[1:], outer)
+			s.sortParams(outer, args)
 			t = append(append(t, '('), bytes.Join(args, []byte(", "))...)
 			n = min(1, len(b)) // the closing parenthesis
 		}
 		t = append(t, b[:n]...)
 		b = b[n:]
 	}
-	return append(types, t), nil
+	return append(types, end()), nil
+}
+
+// quotedLen returns the length of the name in quotes that b starts with.
+func quotedLen(b []byte) int {
+	n := 1
+	for n < len(b) && b[n] != b[0] {
+		if b[n] == '\\' {
+			n++
+		}
+		n++
+	}
+	return min(n+1, len(b))
+}
+
+// sortParams puts the parameters of a Variant or an Enum in the server's order.
+func (s *nameStyle) sortParams(outer string, params [][]byte) {
+	switch outer {
+	case "Variant":
+		if !s.keep {
+			slices.SortFunc(params, bytes.Compare)
+		}
+	case "Enum8", "Enum16":
+		for i, param := range params {
+			if name, value, ok := bytes.CutLast(param, []byte("=")); ok {
+				params[i] = fmt.Appendf(nil, "%s = %s", bytes.TrimSpace(name), bytes.TrimSpace(value))
+			}
+		}
+		slices.SortStableFunc(params, func(x, y []byte) int { return enumValue(x) - enumValue(y) })
+	}
 }
 
 func enumValue(item []byte) int {
