@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +28,8 @@ type Variant struct {
 	discriminatorCounts [256]int
 	// batchSubRow[i] is the row of parent row i inside its member column, during a batch delete.
 	batchSubRow []int
+	// membersErr is for members the server does not allow.
+	membersErr error
 	// oneTime is reused for a value that is a time.Time.
 	oneTime [1]time.Time
 }
@@ -45,7 +48,10 @@ func newVariant(columns []ColumnCore, names [][]byte) *Variant {
 		names:          names,
 		discriminators: New[uint8](),
 	}
-	v.reorderColumn()
+	v.membersErr = variantMembersErr(columns)
+	if len(columns) <= maxVariantMembers {
+		v.reorderColumn()
+	}
 
 	return v
 }
@@ -294,13 +300,14 @@ func timeScoreOf(col ColumnCore, times []time.Time) timeScore {
 	if s, ok := col.(timeScorer); ok {
 		return s.timeScore(times)
 	}
-	return timeScore{}
+	return timeScore{inRange: -1} // after every column of times
 }
 
 // timeScore is how much a column keeps of some times, the most important first.
 type timeScore struct {
 	inRange   int // how many are in the range of the column
 	exact     int // how many it keeps as they are
+	zero      int // how many are read as no time
 	precision int // of the column
 }
 
@@ -308,11 +315,15 @@ func (s timeScore) better(o timeScore) bool {
 	return cmp.Or(
 		cmp.Compare(s.inRange, o.inRange),
 		cmp.Compare(s.exact, o.exact),
+		cmp.Compare(o.zero, s.zero),
 		cmp.Compare(s.precision, o.precision),
 	) > 0
 }
 
 func (c *Variant) AppendAny(value any) error {
+	if c.membersErr != nil {
+		return c.membersErr
+	}
 	if value == nil {
 		c.AppendNil()
 		return nil
@@ -324,33 +335,203 @@ func (c *Variant) AppendAny(value any) error {
 		times = c.oneTime[:]
 	case []time.Time:
 		times = v
-	case []*time.Time:
-		times = make([]time.Time, 0, len(v))
-		for _, t := range v {
-			if t != nil {
-				times = append(times, *t)
-			}
+	default:
+		var ok bool
+		if times, ok = appendTimes(nil, value, 3); !ok {
+			times, _ = appendTimes(nil, value, c.arrayLevels())
 		}
 	}
 	if len(times) > 0 {
 		if col := c.memberForTimes(value, times); col != nil {
-			return col.AppendAny(value)
+			return c.appendTo(col, value)
 		}
 	}
 	// A member of the value's own Go type comes first: Date and Decimal members
 	// also accept an int64, which belongs in an Int64 member.
 	for _, col := range c.columns {
 		if takesExactly(col, value) {
-			return col.AppendAny(value)
+			return c.appendTo(col, value)
 		}
 	}
 	for _, col := range c.columns {
 		if col.canAppend(value) {
-			return col.AppendAny(value)
+			return c.appendTo(col, value)
 		}
 	}
 
+	if col, _ := c.fixedStringFor(value); col != nil {
+		return c.appendTo(col, value)
+	}
+	if n, ok := stringLen(value); ok {
+		return fmt.Errorf("cannot append a string of %d bytes to Variant column: it has no String, and no FixedString of that size", n)
+	}
+
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
+}
+
+// arrayLevels returns the levels of Array of the member that has most.
+func (c *Variant) arrayLevels() int {
+	levels := 0
+	for _, col := range c.columns {
+		t := col.FullType()
+		t = t[max(strings.Index(t, "Array("), 0):] // a name can come first
+		n := 0
+		for ; strings.HasPrefix(t, "Array("); n++ {
+			t = t[len("Array("):]
+		}
+		levels = max(levels, n)
+	}
+	return levels
+}
+
+// appendTimes appends the times in value: one, or a list of them of that many
+// levels. A list below these, as in one that holds itself, ends the search with
+// ok false.
+func appendTimes(times []time.Time, value any, levels int) (_ []time.Time, ok bool) {
+	switch v := value.(type) {
+	case time.Time:
+		return append(times, v), true
+	case *time.Time:
+		if v != nil {
+			times = append(times, *v)
+		}
+		return times, true
+	case []time.Time:
+		return append(times, v...), true
+	case []any:
+		if levels == 0 {
+			return times, false
+		}
+		for _, item := range v {
+			if times, ok = appendTimes(times, item, levels-1); !ok {
+				return times, false
+			}
+		}
+		return times, true
+	}
+	t := reflect.TypeOf(value)
+	if t == nil || t.Kind() != reflect.Slice || !holdsTimes(t) {
+		return times, true
+	}
+	if levels == 0 {
+		return times, false
+	}
+	v := reflect.ValueOf(value)
+	for i := range v.Len() {
+		if times, ok = appendTimes(times, v.Index(i).Interface(), levels-1); !ok {
+			return times, false
+		}
+	}
+	return times, true
+}
+
+// holdsTimes reports whether a list of type t can hold times or pointers to them.
+// A type can be a list of itself.
+func holdsTimes(t reflect.Type) bool {
+	for range 32 {
+		if t.Kind() == reflect.Slice || t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+	}
+	return t == reflect.TypeFor[time.Time]() || t.Kind() == reflect.Interface
+}
+
+// appendTo appends the value to a member, and a row for it: a Tuple does not
+// add its own.
+func (c *Variant) appendTo(col ColumnCore, value any) error {
+	rows := c.NumRow()
+	if err := col.AppendAny(value); err != nil {
+		return err
+	}
+	if c.NumRow() == rows {
+		c.AppendDiscriminators(col.getLocationInParent())
+	}
+	return nil
+}
+
+// stringLen returns the length of a string that a FixedString can take.
+func stringLen(value any) (n int, ok bool) {
+	switch v := value.(type) {
+	case string:
+		return len(v), true
+	case []byte:
+		return len(v), true
+	case *string:
+		if v != nil {
+			return len(*v), true
+		}
+	case *[]byte:
+		if v != nil {
+			return len(*v), true
+		}
+	}
+	return 0, false
+}
+
+// fixedStringFor returns the member with the shortest FixedString that holds
+// the strings of value, or nil: no member takes such a value by canAppend.
+func (c *Variant) fixedStringFor(value any) (best ColumnCore, size int) {
+	for _, col := range c.columns {
+		if n, ok := fixedStringSize(col, value); ok && (best == nil || n < size) {
+			best, size = col, n
+		}
+	}
+	return best, size
+}
+
+// fixedStringSize says if the column can append value with its strings in
+// FixedStrings, and returns the size of the longest of these.
+func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
+	if col.canAppend(value) {
+		return 0, true
+	}
+	switch c := col.(type) {
+	case *Variant:
+		best, size := c.fixedStringFor(value)
+		return size, best != nil
+	case interface{ fixedSize() int }:
+		switch value.(type) {
+		case *string, *[]byte:
+			if isNilPointer(value) {
+				return 0, col.canAppend(nil)
+			}
+		}
+		n, ok := stringLen(value)
+		return c.fixedSize(), ok && n <= c.fixedSize() && c.fixedSize() > 0
+	case interface{ Column() ColumnCore }: // an Array
+		return fixedStringSizes(value, -1, func(int) ColumnCore { return c.Column() })
+	case *Tuple:
+		return fixedStringSizes(value, len(c.columns), func(i int) ColumnCore { return c.columns[i] })
+	case interface{ Columns() []ColumnCore }: // Tuple1 to Tuple5
+		columns := c.Columns()
+		if len(columns) == 1 {
+			return fixedStringSize(columns[0], value)
+		}
+		if _, ok := value.([]any); ok {
+			return fixedStringSizes(value, len(columns), func(i int) ColumnCore { return columns[i] })
+		}
+	}
+	return 0, false
+}
+
+// fixedStringSizes is fixedStringSize of the items of a slice; it must have
+// length items, unless that is -1.
+func fixedStringSizes(value any, length int, column func(i int) ColumnCore) (size int, ok bool) {
+	items := reflect.ValueOf(value)
+	if items.Kind() != reflect.Slice || length >= 0 && items.Len() != length {
+		return 0, false
+	}
+	if items.Len() == 0 {
+		return fixedStringSize(column(0), reflect.Zero(items.Type().Elem()).Interface())
+	}
+	for i := range items.Len() {
+		n, ok := fixedStringSize(column(i), items.Index(i).Interface())
+		if !ok {
+			return 0, false
+		}
+		size = max(size, n)
+	}
+	return size, true
 }
 
 // AppendMulti append multiple value to the column
@@ -473,6 +654,9 @@ func (c *Variant) ValidateInsert() error {
 	if c.appendErr != nil {
 		return c.appendErr
 	}
+	if c.membersErr != nil {
+		return c.membersErr
+	}
 	var columnsRowNumber int
 	for _, col := range c.columns {
 		columnsRowNumber += col.NumRow()
@@ -495,6 +679,23 @@ func (c *Variant) ValidateInsert() error {
 				chconnType: c.chconnType(),
 				goToChType: c.structType(),
 			}
+		}
+	}
+	return nil
+}
+
+// maxVariantMembers is the server's limit: discriminator 255 is NULL.
+const maxVariantMembers = 255
+
+// variantMembersErr returns an error for members the server does not allow.
+func variantMembersErr(columns []ColumnCore) error {
+	if len(columns) > maxVariantMembers {
+		return fmt.Errorf("a Variant or Dynamic of %d types: at most %d are allowed", len(columns), maxVariantMembers)
+	}
+	for _, col := range columns {
+		switch col.(type) {
+		case *Variant, *Dynamic:
+			return fmt.Errorf("%s is not allowed in a Variant or Dynamic: add its types to it instead", col.chconnType())
 		}
 	}
 	return nil

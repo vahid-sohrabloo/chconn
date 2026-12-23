@@ -199,6 +199,9 @@ func (c *Date[T]) timeScore(times []time.Time) timeScore {
 		if lost == 0 {
 			score.exact++
 		}
+		if held.IsZero() && !t.IsZero() {
+			score.zero++ // any other column keeps more
+		}
 	}
 	return score
 }

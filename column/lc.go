@@ -126,17 +126,60 @@ func (c *LowCardinality[T]) addLastDictRow() uint32 {
 	last := c.dictColumn.NumRow() - 1
 	// The map key is the stored value, not the input: the input can alias a caller buffer.
 	stored := c.dictColumn.Row(last)
-	if key, ok := c.dict[stored]; ok {
+	// A value that was cut stays, for its error, and no other value gets its key.
+	fixed := c.fixedDict()
+	refused := fixed != nil && fixed.lastTooLong()
+	known, ok := c.dict[stored]
+	if ok && !refused {
 		c.dictColumn.Remove(last)
-		return key
+		return known
 	}
 	key := uint32(last)
 	if c.nullable {
 		key--
 	}
 	c.readDict = append(c.readDict, stored)
-	c.dict[stored] = key
+	if !refused {
+		c.dict[stored] = key
+	}
 	return key
+}
+
+// fixedDict returns the dictionary if it is a FixedString, or nil.
+func (c *LowCardinality[T]) fixedDict() *FixedString {
+	if f, ok := c.dictColumn.(interface{ fixedString() *FixedString }); ok {
+		return f.fixedString()
+	}
+	return nil
+}
+
+// dropRefused drops the errors of the dictionary values that no row has: that of
+// a row that was removed must not refuse the others. The last values go, too; no
+// other row can get the key of one.
+func (c *LowCardinality[T]) dropRefused() {
+	fixed := c.fixedDict()
+	if fixed == nil || len(fixed.tooLong) == 0 {
+		return
+	}
+	used := make(map[int]bool, len(fixed.tooLong))
+	for _, v := range fixed.tooLong {
+		used[v.row] = false
+	}
+	for _, key := range c.keys {
+		if _, ok := used[int(key)]; ok {
+			used[int(key)] = true
+		}
+	}
+	last := fixed.numRow
+	for _, v := range slices.Backward(fixed.tooLong) {
+		if v.row != last-1 || used[v.row] {
+			break
+		}
+		last--
+	}
+	c.readDict = c.readDict[:len(c.readDict)-(fixed.numRow-last)]
+	c.dictColumn.Remove(last)
+	fixed.tooLong = slices.DeleteFunc(fixed.tooLong, func(v tooLongValue) bool { return !used[v.row] })
 }
 
 // Set value at given row
@@ -153,6 +196,14 @@ func (c *LowCardinality[T]) SetAt(row int, v T) {
 
 func (c *LowCardinality[T]) canAppend(value any) bool {
 	return c.dictColumn.canAppend(value)
+}
+
+// fixedSize returns the size of a FixedString dictionary, 0 for another.
+func (c *LowCardinality[T]) fixedSize() int {
+	if f, ok := c.dictColumn.(interface{ fixedSize() int }); ok {
+		return f.fixedSize()
+	}
+	return 0
 }
 
 // appendsExactly reports a value of the column's own Go type that its
@@ -204,6 +255,7 @@ func (c *LowCardinality[T]) Remove(n int) {
 	}
 	c.keys = c.keys[:n]
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 func (c *LowCardinality[T]) Delete(start, end int) {
@@ -218,6 +270,7 @@ func (c *LowCardinality[T]) Delete(start, end int) {
 	}
 	c.keys = slices.Delete(c.keys, start, end)
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 func (c *LowCardinality[T]) DeleteFunc(del func(row int) bool) {
@@ -234,6 +287,7 @@ func (c *LowCardinality[T]) DeleteFunc(del func(row int) bool) {
 	clear(c.keys[i:]) // zero/nil out the obsolete elements, for GC
 	c.keys = c.keys[:i]
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 func (c *LowCardinality[T]) startBatchDelete() {
@@ -251,6 +305,7 @@ func (c *LowCardinality[T]) endBatchDelete() {
 	clear(c.keys[c.indexRemoveKeepIndex:]) // zero/nil out the obsolete elements, for GC
 	c.keys = c.keys[:c.indexRemoveKeepIndex]
 	c.numRow = len(c.keys)
+	c.dropRefused()
 }
 
 // Dicts get dictionary data
@@ -315,6 +370,7 @@ func (c *LowCardinality[T]) gather(idx []int) {
 	}
 	c.keys = keys
 	c.numRow = len(idx)
+	c.dropRefused()
 }
 
 // ReadRaw read raw data from the reader. it runs automatically
@@ -487,7 +543,20 @@ func (c *LowCardinality[T]) SetColumnHeader(ch ColumnHeader) error {
 }
 
 func (c *LowCardinality[T]) ValidateInsert() error {
-	return c.dictColumn.ValidateInsert()
+	fixed := c.fixedDict()
+	if fixed == nil || len(fixed.tooLong) == 0 {
+		return c.dictColumn.ValidateInsert()
+	}
+	sizes := make(map[int]int, len(fixed.tooLong))
+	for _, v := range fixed.tooLong {
+		sizes[v.row] = v.size
+	}
+	for row, key := range c.keys {
+		if size, ok := sizes[int(key)]; ok {
+			return fixed.tooLongErr(tooLongValue{row: row, size: size})
+		}
+	}
+	return nil
 }
 
 // WriteTo write data to ClickHouse.

@@ -554,6 +554,9 @@ func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore,
 	case reflect.String:
 		return NewString().Elem(arrayLevel, nullable, false), nil
 	case reflect.Slice:
+		if arrayLevel == 3 {
+			return nil, fmt.Errorf("max array level is 3")
+		}
 		return type2Column(rtype.Elem(), arrayLevel+1, false)
 	case reflect.Pointer:
 		return type2Column(rtype.Elem(), arrayLevel, true)
@@ -870,6 +873,9 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			}
 		}
 
+		if err := variantMembersErr(columns); err != nil {
+			return nil, err
+		}
 		c := newVariant(columns, names).Elem(arrayLevel)
 		c.SetType(chType)
 		return c, nil
