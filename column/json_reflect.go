@@ -721,11 +721,7 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 		start = c.offsetColumn.Row(row - 1)
 	}
 	info := getStructFieldInfo(dest.Type())
-	for _, idx := range info.fields {
-		if err := scanNoValue(dest.FieldByIndex(idx)); err != nil {
-			return err
-		}
-	}
+	var filled []string // the keys that have a field or an object
 	for i := int(start); i < int(c.offsetColumn.Row(row)); i++ {
 		var key string
 		if err := c.keyColumn.Scan(i, &key); err != nil {
@@ -733,16 +729,26 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 		}
 		var err error
 		if idx, ok := info.fields[key]; ok {
+			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
 		} else if idx, ok := info.objects[key]; ok {
 			var object ColumnCore
 			var objectRow int
 			if object, objectRow, err = objectColumn(c.valueColumn, i); object != nil {
+				filled = append(filled, key)
 				err = scanObject(object, objectRow, dest.FieldByIndex(idx))
 			}
 		}
 		if err != nil {
 			return fmt.Errorf("scan value of key %q: %w", key, err)
+		}
+	}
+	for path, idx := range info.fields {
+		if slices.ContainsFunc(filled, func(key string) bool { return path == key || strings.HasPrefix(path, key+".") }) {
+			continue
+		}
+		if err := scanNoValue(dest.FieldByIndex(idx)); err != nil {
+			return err
 		}
 	}
 	return nil

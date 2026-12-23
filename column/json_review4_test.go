@@ -92,3 +92,30 @@ func TestJSONScanMapIntoStruct(t *testing.T) {
 		require.ErrorContains(t, col.Scan(0, new(pointer)), `"j"`, chType)
 	}
 }
+
+// A Scanner that refuses a NULL is not given one for a key that is there.
+func TestJSONScanMapIntoScannerWithoutNull(t *testing.T) {
+	type inner struct {
+		A noNullScanner `json:"a"`
+	}
+	type outer struct {
+		K inner `json:"k"`
+	}
+	col := typedJSON(t, "JSON(j Map(String, String))")
+	require.NoError(t, col.AppendAny(map[string]any{"j": map[string]string{"a": "x"}}))
+	require.NoError(t, col.AppendAny(map[string]any{"j": map[string]string{"b": "x"}}))
+	var got struct {
+		J inner `json:"j"`
+	}
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, "x", got.J.A.value)
+	require.ErrorContains(t, col.Scan(1, &got), "no NULL")
+
+	col = typedJSON(t, "JSON(j Map(String, Map(String, String)))")
+	require.NoError(t, col.AppendAny(map[string]any{"j": map[string]map[string]string{"k": {"a": "x"}}}))
+	var deep struct {
+		J outer `json:"j"`
+	}
+	require.NoError(t, col.Scan(0, &deep))
+	require.Equal(t, "x", deep.J.K.A.value)
+}
