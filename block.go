@@ -262,7 +262,7 @@ func (b *block) writeColumnsBuffer(columns ...column.ColumnCore) error {
 		}
 		b.headerWriter.Reset()
 		b.headerWriter.ByteString(column.Name)
-		b.headerWriter.ByteString(column.ChType)
+		b.headerWriter.ByteString(helper.QuoteSkips(column.ChType))
 
 		if b.c.serverInfo.Revision >= helper.DbmsMinProtocolWithCustomSerialization {
 			b.headerWriter.Uint8(0)

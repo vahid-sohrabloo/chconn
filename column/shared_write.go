@@ -19,12 +19,21 @@ const (
 )
 
 // typeForBinary returns the type of a member column of a Dynamic: the server's
-// own name for it when the column was read.
+// name for it, whose order the Variants and Enums in it have.
 func typeForBinary(col ColumnCore) []byte {
 	if t := col.Type(); len(t) > 0 {
-		return t
+		return helper.ServerType(t)
 	}
-	return []byte(col.FullType())
+	return helper.ServerType([]byte(col.FullType()))
+}
+
+// binaryTypeOf returns the binary encoding of the type of a member column.
+func binaryTypeOf(col ColumnCore) ([]byte, error) {
+	t := typeForBinary(col)
+	if helper.VariantOrderVaries(t) {
+		return nil, errVariantOrder(t)
+	}
+	return appendBinaryType(nil, t)
 }
 
 func appendBinaryString[S ~string | ~[]byte](b []byte, s S) []byte {
@@ -103,7 +112,8 @@ func appendNestedType(b, chType []byte, depth int) ([]byte, error) {
 		return n, nil
 	}
 	switch {
-	case helper.IsPoint(chType), helper.IsRing(chType), helper.IsPolygon(chType), helper.IsMultiPolygon(chType):
+	case helper.IsPoint(chType), helper.IsRing(chType), helper.IsLineString(chType), helper.IsPolygon(chType),
+		helper.IsMultiLineString(chType), helper.IsMultiPolygon(chType):
 		return appendBinaryString(append(b, byte(helper.BinaryTypeIndexCustom)), chType), nil
 	case helper.IsDateTimeWithParam(chType):
 		zone, _, err := cutQuoted(params)
@@ -285,7 +295,7 @@ func appendBinaryJSONType(b, chType []byte, depth int) ([]byte, error) {
 					return nil, fmt.Errorf("invalid max_dynamic_types value %q: %w", val, err)
 				}
 			}
-			if string(e.Name) != "SKIP" {
+			if !helper.IsJSONSkip(e) {
 				continue
 			}
 			if re, ok := bytes.CutPrefix(e.ChType, []byte("REGEXP ")); ok {
@@ -479,12 +489,14 @@ func (c *Dynamic) appendShared(b []byte, row int, types map[ColumnCore][]byte) (
 		return b, nil
 	}
 	if s, ok := col.(*SharedVariant); ok {
+		// Passed on unchecked: a Variant inside has the order of the server it is
+		// from, and another version may read its value as of another type.
 		return append(b, s.rowBytes(colRow)...), nil
 	}
 	t, ok := types[col]
 	if !ok {
 		var err error
-		if t, err = appendBinaryType(nil, typeForBinary(col)); err != nil {
+		if t, err = binaryTypeOf(col); err != nil {
 			return nil, err
 		}
 		types[col] = t
@@ -503,7 +515,7 @@ func (c *Dynamic) checkShared(data []byte, row int, types map[ColumnCore][]byte)
 	if !ok || len(data) < sharedMaxEmptyElements/sharedMaxDepth && !bytes.ContainsAny(t, "\x00\x2b\x30") {
 		return nil
 	}
-	r := newSharedReader(data, nil)
+	r := newSharedReader(data, nil, nil)
 	if vt, err := r.readType(1); err == nil {
 		_ = r.skipValue(&vt)
 	}

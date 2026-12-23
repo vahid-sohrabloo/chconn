@@ -392,6 +392,22 @@ func TestColMapping_Point(t *testing.T) {
 		assert.Equal(t, "column.NewPoint().Array().Array()", info.constructor)
 	})
 
+	t.Run("lines", func(t *testing.T) {
+		info, err := colMapping("[]types.Point", "LineString")
+		require.NoError(t, err)
+		assert.Equal(t, "column.NewPoint().Array()", info.constructor)
+		info, err = colMapping("[][]types.Point", "MultiLineString")
+		require.NoError(t, err)
+		assert.Equal(t, "column.NewPoint().Array().Array()", info.constructor)
+	})
+
+	t.Run("too deep", func(t *testing.T) {
+		for _, chType := range []string{"Array(Array(MultiLineString))", "Array(Array(Array(LineString)))", "Array(MultiPolygon)"} {
+			_, err := colMapping("[][][][]types.Point", chType)
+			require.ErrorContains(t, err, "three levels", chType)
+		}
+	})
+
 	t.Run("[][][]types.Point/MultiPolygon", func(t *testing.T) {
 		info, err := colMapping("[][][]types.Point", "MultiPolygon")
 		require.NoError(t, err)

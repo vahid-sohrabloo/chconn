@@ -356,9 +356,9 @@ func (c *ArrayBase) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 	switch {
-	case helper.IsRing(chType):
+	case helper.IsRing(chType), helper.IsLineString(chType):
 		chType = helper.RingMainTypeStr
-	case helper.IsPolygon(chType):
+	case helper.IsPolygon(chType), helper.IsMultiLineString(chType):
 		chType = helper.PolygonMainTypeStr
 	case helper.IsMultiPolygon(chType):
 		chType = helper.MultiPolygonMainTypeStr
