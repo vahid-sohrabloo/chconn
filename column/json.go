@@ -68,6 +68,9 @@ type JSON struct {
 	// sent are the dynamic paths of the last header written.
 	sent []string
 
+	// pathsRead is how many of the dynamic paths came with the shared data.
+	pathsRead int
+
 	// pathLimit is the max_dynamic_paths of the type limitOf.
 	pathLimit int
 	limitOf   []byte
@@ -226,7 +229,7 @@ func (c *JSON) takeTypedPaths() {
 		c.typedPathIndex[path] = i
 	}
 	clear(c.dynamicPathIndex)
-	c.dynamicPaths = c.dynamicPaths[:0]
+	c.dynamicPaths, c.pathsRead = c.dynamicPaths[:0], 0
 	c.dynamicColumns = c.dynamicColumns[:0]
 }
 
@@ -300,7 +303,7 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 	for k := range c.dynamicPathIndex {
 		delete(c.dynamicPathIndex, k)
 	}
-	c.dynamicPaths = c.dynamicPaths[:0]
+	c.dynamicPaths, c.pathsRead = c.dynamicPaths[:0], 0
 	for _, col := range c.dynamicColumns {
 		col.Reset()
 	}
@@ -353,6 +356,7 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 		return fmt.Errorf("json: read shared data header: %w", err)
 	}
 	c.sharedData = sharedDataCol
+	c.pathsRead = len(c.dynamicPaths)
 
 	return nil
 }
@@ -640,7 +644,7 @@ func (c *JSON) ensureObjectMode() error {
 		col.Reset()
 	}
 	clear(c.dynamicPathIndex)
-	c.dynamicPaths = c.dynamicPaths[:0]
+	c.dynamicPaths, c.pathsRead = c.dynamicPaths[:0], 0
 	c.dynamicColumns = c.dynamicColumns[:0]
 	c.sharedData = nil
 	return nil
@@ -886,14 +890,17 @@ func (c *JSON) splitDynamicPaths(buf []int) (dynamic, moved []int, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// The paths read with the shared data are not in it.
 	var inShared map[int]bool
-	if c.sharedData != nil && c.sharedData.(interface{ base() *MapBase }).base().keyColumn.NumRow() > 0 {
-		inShared = make(map[int]bool)
-		for row := range c.rows {
-			for path := range c.sharedPaths(row) {
-				if i, ok := c.dynamicPathIndex[path]; ok {
-					inShared[i] = true
+	if c.sharedData != nil && len(c.dynamicPaths) > c.pathsRead {
+		keys := c.sharedData.(interface{ base() *MapBase }).base().keyColumn
+		rowBytes := keys.(interface{ RowBytes(row int) []byte }).RowBytes
+		for k := range keys.NumRow() {
+			if i, ok := c.dynamicPathIndex[string(rowBytes(k))]; ok {
+				if inShared == nil {
+					inShared = make(map[int]bool)
 				}
+				inShared[i] = true
 			}
 		}
 	}

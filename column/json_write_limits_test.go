@@ -167,3 +167,17 @@ func TestJSONWriteAfterRowsChanged(t *testing.T) {
 	require.NoError(t, out.ReadRaw(1))
 	assert.Equal(t, j.Data(), out.Data())
 }
+
+// A path appended to a column that was read is not sent as a dynamic one when
+// the shared data of its rows has it.
+func TestJSONAppendPathOfSharedData(t *testing.T) {
+	const typ = "JSON(max_dynamic_paths=1)"
+	j := jsonOfType(t, typ)
+	roundTripDynamicJSON(t, jsonOfType(t, typ, map[string]any{"a": int64(1)}, map[string]any{"b": int64(2)}), j)
+	require.Equal(t, 1, j.sharedPathCount(1))
+	require.NoError(t, j.AppendAny(map[string]any{"b": int64(3), "c": int64(4)}))
+	out := jsonOfType(t, typ)
+	roundTripDynamicJSON(t, j, out)
+	assert.Equal(t, []string{"a"}, out.dynamicPaths)
+	assert.Equal(t, j.Data(), out.Data())
+}
