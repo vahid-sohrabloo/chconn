@@ -3,7 +3,6 @@ package column
 import (
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -127,9 +126,11 @@ func (c *LowCardinality[T]) addLastDictRow() uint32 {
 	last := c.dictColumn.NumRow() - 1
 	// The map key is the stored value, not the input: the input can alias a caller buffer.
 	stored := c.dictColumn.Row(last)
+	// A value that was cut stays, for its error, and no other value gets its key.
+	fixed, isFixed := any(c.dictColumn).(*FixedString)
+	refused := isFixed && fixed.lastTooLong()
 	known, ok := c.dict[stored]
-	// With an error the row stays: it can be the one the error is of.
-	if ok && c.dictColumn.ValidateInsert() == nil {
+	if ok && !refused {
 		c.dictColumn.Remove(last)
 		return known
 	}
@@ -138,29 +139,34 @@ func (c *LowCardinality[T]) addLastDictRow() uint32 {
 		key--
 	}
 	c.readDict = append(c.readDict, stored)
-	if !ok {
+	if !refused {
 		c.dict[stored] = key
 	}
 	return key
 }
 
-// dropRefused removes the last values of the dictionary that no row has, if it
-// has an error: that of a row that was removed must not refuse the others.
+// dropRefused drops the errors of the dictionary values that no row has: that of
+// a row that was removed must not refuse the others. The last values go, too; no
+// other row can get the key of one.
 func (c *LowCardinality[T]) dropRefused() {
-	if c.dictColumn.ValidateInsert() == nil {
+	fixed, ok := any(c.dictColumn).(*FixedString)
+	if !ok || len(fixed.tooLong) == 0 {
 		return
 	}
-	var first uint32 // the dictionary row of the first value
-	if c.nullable {
-		first = 1
+	used := make(map[int]bool, len(fixed.tooLong))
+	for _, v := range fixed.tooLong {
+		used[v.row] = false
 	}
-	used := first
 	for _, key := range c.keys {
-		used = max(used, key+1)
+		if _, ok := used[int(key)]; ok {
+			used[int(key)] = true
+		}
 	}
-	c.dictColumn.Remove(int(used))
-	c.readDict = c.readDict[:used]
-	maps.DeleteFunc(c.dict, func(_ T, key uint32) bool { return key >= used-first })
+	for fixed.lastTooLong() && !used[fixed.numRow-1] {
+		fixed.Remove(fixed.numRow - 1)
+		c.readDict = c.readDict[:len(c.readDict)-1]
+	}
+	fixed.tooLong = slices.DeleteFunc(fixed.tooLong, func(v tooLongValue) bool { return !used[v.row] })
 }
 
 // Set value at given row

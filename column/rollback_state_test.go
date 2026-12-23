@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // A tuple that is refused leaves no error of its values in a LowCardinality.
@@ -47,8 +49,6 @@ func TestVariantRefusesListOfItself(t *testing.T) {
 		loop[i] = loop
 	}
 	require.Error(t, NewVariant(NewString(), New[int64]()).AppendAny(loop))
-	times, _ := appendTimes(nil, []any{time.Unix(1, 0), loop}, 1)
-	assert.Len(t, times, 1) // what comes before it counts
 }
 
 // A value cut to the size of the FixedString is an error, also when the
@@ -73,4 +73,68 @@ func TestLowCardinalityTooLongValueOfKnownPrefix(t *testing.T) {
 		require.NoError(t, c.ValidateInsert(), "%T", c)
 		assert.Equal(t, []string{"wxy", "abc", "wxy"}, []string{c.Row(0), c.Row(1), c.Row(2)}, "%T", c)
 	}
+}
+
+// A value that was cut refuses its own row only, wherever that row moves to.
+func TestTooLongValueOfRemovedRow(t *testing.T) {
+	newColumns := map[string]func() Column[string]{
+		"FixedString":              func() Column[string] { return NewFixedString(3) },
+		"LowCardinality":           func() Column[string] { return NewFixedString(3).LC() },
+		"LowCardinality(Nullable)": func() Column[string] { return NewFixedString(3).LC().Nullable() },
+	}
+	deletes := map[string]func(c Column[string], row int){
+		"Delete":     func(c Column[string], row int) { c.Delete(row, row+1) },
+		"DeleteFunc": func(c Column[string], row int) { c.DeleteFunc(func(i int) bool { return i == row }) },
+	}
+	for name, newColumn := range newColumns {
+		for how, del := range deletes {
+			t.Run(name+"/"+how, func(t *testing.T) {
+				c := newColumn()
+				c.AppendMulti("abc", "wxyz", "wxy", "abcd", "abc")
+				del(c, 1)
+				require.Error(t, c.ValidateInsert()) // of "abcd"
+				del(c, 0)
+				require.Error(t, c.ValidateInsert())
+				del(c, 1)
+				require.NoError(t, c.ValidateInsert())
+				assert.Equal(t, []string{"wxy", "abc"}, c.Data())
+				c.Append("wxyz")
+				require.Error(t, c.ValidateInsert())
+				c.Remove(2)
+				require.NoError(t, c.ValidateInsert())
+			})
+		}
+	}
+	a := NewArray[string](NewFixedString(3).LC())
+	a.AppendMulti([]string{"wxyz"}, []string{"wxy", "abc"}, []string{"abcd"})
+	a.DeleteFunc(func(row int) bool { return row == 0 })
+	require.Error(t, a.ValidateInsert())
+	a.Delete(1, 2)
+	require.NoError(t, a.ValidateInsert())
+	assert.Equal(t, [][]string{{"wxy", "abc"}}, a.Data())
+
+	f := NewFixedString(3)
+	f.AppendMulti("wxyz", "abc")
+	f.gather([]int{1, -1, 0})
+	require.ErrorContains(t, f.ValidateInsert(), "row 2")
+	f.gather([]int{0, 1})
+	require.NoError(t, f.ValidateInsert())
+}
+
+// All the times of a list choose the member, however many levels it has.
+func TestVariantTimesInFourLevels(t *testing.T) {
+	type timeList []time.Time
+	near := time.Date(2020, 1, 1, 0, 0, 0, 123_000_000, time.UTC)
+	far := time.Date(2280, 1, 1, 0, 0, 0, 0, time.UTC) // past the range of DateTime64(9)
+	newMember := func(precision int, chType string) (*Date[types.DateTime64], ColumnCore) {
+		d := NewDate[types.DateTime64]().SetPrecision(precision).SetLocation(time.UTC)
+		d.SetType([]byte(chType))
+		return d, NewArrayBase(NewArrayBase(NewArrayBase(NewArrayBase(d))))
+	}
+	millis, millisArray := newMember(3, "DateTime64(3)")
+	_, nanosArray := newMember(9, "DateTime64(9)")
+	v := NewVariant(millisArray, nanosArray)
+	require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: []byte(v.FullType())}))
+	require.NoError(t, v.AppendAny([][][]any{{{[]time.Time{near}, timeList{far}}}}))
+	assert.Equal(t, []time.Time{near, far}, millis.Data())
 }

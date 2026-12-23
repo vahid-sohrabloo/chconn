@@ -336,7 +336,10 @@ func (c *Variant) AppendAny(value any) error {
 	case []time.Time:
 		times = v
 	default:
-		times, _ = appendTimes(nil, value, 1)
+		var ok bool
+		if times, ok = appendTimes(nil, value, 3); !ok {
+			times, _ = appendTimes(nil, value, c.arrayLevels())
+		}
 	}
 	if len(times) > 0 {
 		if col := c.memberForTimes(value, times); col != nil {
@@ -366,10 +369,23 @@ func (c *Variant) AppendAny(value any) error {
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
 }
 
-// appendTimes appends the times in value: one, or a list or a list of lists of
-// them. A Go type of an Array has at most 3 levels: a list below them, as in one
-// that holds itself, ends the search with ok false.
-func appendTimes(times []time.Time, value any, level int) (_ []time.Time, ok bool) {
+// arrayLevels returns how many levels of Array a member has at most.
+func (c *Variant) arrayLevels() int {
+	levels := 0
+	for _, col := range c.columns {
+		n := 0
+		for t := col.FullType(); strings.HasPrefix(t, "Array("); n++ {
+			t = t[len("Array("):]
+		}
+		levels = max(levels, n)
+	}
+	return levels
+}
+
+// appendTimes appends the times in value: one, or a list of them of that many
+// levels. A list below these, as in one that holds itself, ends the search with
+// ok false.
+func appendTimes(times []time.Time, value any, levels int) (_ []time.Time, ok bool) {
 	switch v := value.(type) {
 	case time.Time:
 		return append(times, v), true
@@ -381,11 +397,11 @@ func appendTimes(times []time.Time, value any, level int) (_ []time.Time, ok boo
 	case []time.Time:
 		return append(times, v...), true
 	case []any:
-		if level > 3 {
+		if levels == 0 {
 			return times, false
 		}
 		for _, item := range v {
-			if times, ok = appendTimes(times, item, level+1); !ok {
+			if times, ok = appendTimes(times, item, levels-1); !ok {
 				return times, false
 			}
 		}
@@ -395,22 +411,22 @@ func appendTimes(times []time.Time, value any, level int) (_ []time.Time, ok boo
 	if t == nil || t.Kind() != reflect.Slice || !holdsTimes(t) {
 		return times, true
 	}
-	if level > 3 {
+	if levels == 0 {
 		return times, false
 	}
 	v := reflect.ValueOf(value)
 	for i := range v.Len() {
-		if times, ok = appendTimes(times, v.Index(i).Interface(), level+1); !ok {
+		if times, ok = appendTimes(times, v.Index(i).Interface(), levels-1); !ok {
 			return times, false
 		}
 	}
 	return times, true
 }
 
-// holdsTimes reports whether a list of type t, of at most 3 levels, can hold
-// times or pointers to them. A type can be a list of itself.
+// holdsTimes reports whether a list of type t can hold times or pointers to them.
+// A type can be a list of itself.
 func holdsTimes(t reflect.Type) bool {
-	for range 4 {
+	for range 32 {
 		if t.Kind() == reflect.Slice || t.Kind() == reflect.Pointer {
 			t = t.Elem()
 		}

@@ -537,7 +537,7 @@ type pointerValuer struct{ n int64 }
 
 func (v *pointerValuer) Value() (driver.Value, error) { return v.n, nil }
 
-// Once rows moved, the error of a value that was cut stays until all are gone.
+// The error of a value that was cut moves with its row.
 func TestFixedStringErrorAfterDelete(t *testing.T) {
 	for name, del := range map[string]func(c *FixedString){
 		"Delete":     func(c *FixedString) { c.Delete(0, 1) },
@@ -553,7 +553,7 @@ func TestFixedStringErrorAfterDelete(t *testing.T) {
 		c.AppendMulti("x", "long", "z")
 		del(c)
 		c.Remove(1)
-		require.Error(t, c.AppendErr(), name)
+		require.ErrorContains(t, c.AppendErr(), "row 0", name)
 		c.Remove(0)
 		require.NoError(t, c.AppendErr(), name)
 	}
