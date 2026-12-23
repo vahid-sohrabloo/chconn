@@ -32,7 +32,7 @@ func TestDynamicAndJSONVersionForServer(t *testing.T) {
 	j := NewJSON()
 	require.NoError(t, j.AppendAny(map[string]any{"a": int64(1), "b": "x"}))
 	assert.Equal(t, []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 2}, first(nil, j))
-	for _, version := range []uint64{jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion, jsonObjectV3SerializationVersion} {
+	for _, version := range []uint64{jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion} {
 		j.serializationVersion = version
 		assert.Equal(t, []byte{0, 0, 0, 0, 0, 0, 0, 0, 2, 2}, first(old, j), "max_dynamic_paths, paths")
 		assert.Equal(t, byte(version), first(current, j)[0])

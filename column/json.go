@@ -22,12 +22,11 @@ const (
 	// STRING=1: string mode
 	// V2=2: object mode without max_dynamic_paths
 	// FLATTENED=3: flattened mode
-	// V3=4: object mode with shared data
+	// V3=4: only in the parts of a MergeTree table, not supported
 	jsonObjectV1SerializationVersion  = uint64(0)
 	jsonStringSerializationVersion    = uint64(1)
 	jsonObjectV2SerializationVersion  = uint64(2)
 	jsonFlattenedSerializationVersion = uint64(3)
-	jsonObjectV3SerializationVersion  = uint64(4)
 	jsonUnsetSerializationVersion     = ^uint64(0)
 )
 
@@ -252,8 +251,7 @@ func (c *JSON) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo)
 	switch version {
 	case jsonStringSerializationVersion:
 		return c.jsonStrings.ReadHeader(r, serverInfo)
-	case jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion,
-		jsonObjectV3SerializationVersion:
+	case jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion:
 		return c.decodeObjectHeader(r, serverInfo)
 	default:
 		return fmt.Errorf("json: unsupported serialization version %d", version)
@@ -263,7 +261,6 @@ func (c *JSON) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo)
 // maxJSONDynamicPaths is the server's hard limit on max_dynamic_paths.
 const maxJSONDynamicPaths = 10000
 
-//nolint:gocyclo
 func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
 	// V1 (version 0) has an extra max_dynamic_paths field before the path count
 	if c.serializationVersion == jsonObjectV1SerializationVersion {
@@ -272,18 +269,6 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 			return fmt.Errorf("json: read max_dynamic_paths: %w", err)
 		}
 		c.maxDynamicPaths = maxDynPaths
-	}
-
-	// V3 (version 4) has shared data version and a statistics flag
-	if c.serializationVersion == jsonObjectV3SerializationVersion {
-		// Read shared data serialization version (uint64)
-		if _, err := r.Uint64(); err != nil {
-			return fmt.Errorf("json: read shared data version: %w", err)
-		}
-		// Read statistics flag (bool as uint8)
-		if _, err := r.ReadByte(); err != nil {
-			return fmt.Errorf("json: read statistics flag: %w", err)
-		}
 	}
 
 	// Read number of dynamic paths
@@ -1053,10 +1038,6 @@ func (c *JSON) HeaderWriter(w *readerwriter.Writer) {
 		if version == jsonObjectV1SerializationVersion {
 			w.Uvarint(maxPaths)
 		}
-		if version == jsonObjectV3SerializationVersion {
-			w.Uint64(0)
-			w.Uint8(0)
-		}
 		w.Uvarint(uint64(len(c.write.dynamic)))
 		for _, i := range c.write.dynamic {
 			w.String(c.dynamicPaths[i])
@@ -1371,7 +1352,7 @@ func (c *JSON) isStringSerialization() bool {
 
 func (c *JSON) isObjectSerialization() bool {
 	switch c.serializationVersion {
-	case jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion, jsonObjectV3SerializationVersion:
+	case jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion:
 		return true
 	}
 	return false
