@@ -2,6 +2,7 @@ package column
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"math"
 	"strings"
@@ -199,6 +200,29 @@ func TestLowCardinalityRemoveReadTwice(t *testing.T) {
 			_, data = columnData(t, read)
 			assert.Equal(t, size-1, lcDictSize(data), "%s without row %d", chType, removed)
 		}
+	}
+}
+
+// Nor is a NaN that was read, which would hide that the dictionary has a value twice.
+func TestLowCardinalityRemoveReadNaNLookup(t *testing.T) {
+	for _, chType := range []string{"LowCardinality(Float64)", "LowCardinality(Nullable(Float64))"} {
+		col := kindsColumn(t, kindsCase{chType: chType}, []any{1.0, 2.0, math.NaN()})
+		prefix, data := columnData(t, col)
+		float := func(v float64) []byte { return binary.LittleEndian.AppendUint64(nil, math.Float64bits(v)) }
+		data = bytes.Replace(data, float(2), float(1), 1)
+		read, err := readKindsColumn(chType, ColumnHeader{}, 3, append(prefix, data...))
+		require.NoError(t, err)
+
+		read.Remove(2)
+		_, data = columnData(t, read)
+		size := lcDictSize(data)
+		read.Remove(1)
+		_, data = columnData(t, read)
+		assert.Equal(t, size-1, lcDictSize(data))
+		require.NoError(t, read.AppendAny(1.0))
+		requireRows(t, kindsColumn(t, kindsCase{chType: chType}, []any{1.0, 1.0}), read)
+		_, data = columnData(t, read)
+		assert.Equal(t, size-1, lcDictSize(data), chType)
 	}
 }
 

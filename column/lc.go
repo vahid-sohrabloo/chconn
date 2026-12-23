@@ -517,14 +517,12 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 		c.keys = c.keys[:0]
 	}
 	c.readDict = c.dictColumn.Read(c.readDict)
-	for i, value := range c.readDict {
-		if c.nullable {
-			// Key 0 is NULL; non-null map keys are offset by Append.
-			if i == 0 {
-				continue
-			}
-			c.dict[value] = uint32(i - 1)
-		} else {
+	mapOffset := 0
+	if c.nullable {
+		mapOffset = 1 // Key 0 is NULL; non-null map keys are offset by Append.
+	}
+	for i, value := range c.readDict[min(mapOffset, len(c.readDict)):] {
+		if value == value { //nolint:gocritic // a NaN could not be deleted
 			c.dict[value] = uint32(i)
 		}
 	}
