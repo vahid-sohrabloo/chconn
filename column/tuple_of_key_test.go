@@ -152,6 +152,12 @@ func TestTupleOfMapKeys(t *testing.T) {
 	testTupleOfKey(t, "one list", "Tuple(Array(String))", func() []ColumnCore {
 		return []ColumnCore{NewString().Array()}
 	}, one{[]string{"a", "b"}}, one{nil})
+	type listOfPtr struct {
+		L []ptr
+	}
+	testTupleOfKey(t, "list of tuple with nullable", "Tuple(Array(Tuple(Int64, Nullable(String))))", func() []ColumnCore {
+		return []ColumnCore{NewTupleOf[ptr](pc()...).Array()}
+	}, listOfPtr{[]ptr{{1, new("a")}, {2, nil}}}, listOfPtr{nil})
 	type date struct {
 		D types.Point
 	}

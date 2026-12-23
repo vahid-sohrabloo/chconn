@@ -213,9 +213,7 @@ func (f *tupleField) setChecks(t reflect.Type) {
 			f.refusers = append(f.refusers, c)
 		}
 	}
-	if !f.takesAny || f.custom {
-		f.inspect(f.col)
-	}
+	f.inspect(f.col)
 	if f.custom {
 		f.hasSize = false // what is inside can get other values than the field has
 		return
@@ -228,8 +226,16 @@ func (f *tupleField) setChecks(t reflect.Type) {
 // inspect finds the refusers and FixedStrings in col.
 func (f *tupleField) inspect(col ColumnCore) {
 	switch c := col.(type) {
-	case *Variant, *Dynamic, *JSON:
-		f.refusers = append(f.refusers, col.(refuser))
+	case *Variant:
+		f.refusers = append(f.refusers, c)
+		f.inspectAll(c.columns...)
+	case *Dynamic:
+		f.refusers = append(f.refusers, c)
+		if !c.withDynamicColumn {
+			f.inspectAll(c.variant.columns...)
+		}
+	case *JSON:
+		f.refusers = append(f.refusers, c)
 	case interface{ refusesValues() bool }:
 		if c.refusesValues() {
 			f.refusers = append(f.refusers, col.(refuser))
@@ -433,6 +439,9 @@ func (f *tupleField) appendChecked(p unsafe.Pointer) error {
 			return err
 		}
 		rows := f.col.NumRow()
+		if f.takesAny && !f.custom {
+			return f.undoRefused(rows, f.appendAnyField(p))
+		}
 		f.appendField(p)
 		return f.undoRefused(rows, nil)
 	case f.takesAny:
@@ -486,7 +495,17 @@ func (c *TupleOf[T]) canAppend(value any) bool {
 	if _, ok, isRow := c.fixedStringSize(value); isRow {
 		return ok
 	}
-	return c.broken == nil && c.Tuple.canAppend(value)
+	if c.broken != nil || !c.Tuple.canAppend(value) {
+		return false
+	}
+	items := reflect.ValueOf(value)
+	for i, col := range c.columns {
+		// A Map takes one of its own type without a look at the strings in it.
+		if n, ok := fixedStringSize(col, items.Index(i).Interface()); n > 0 || !ok && !holdsCustomColumn(col) {
+			return false
+		}
+	}
+	return true
 }
 
 // appendsExactly reports a T or *T: other columns, such as JSON, take any struct.

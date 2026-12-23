@@ -123,7 +123,7 @@ func listKey(val reflect.Value) any {
 	key := reflect.New(reflect.ArrayOf(val.Len(), item)).Elem()
 	if item == elem {
 		reflect.Copy(key, val)
-		if key.Comparable() {
+		if key.Comparable() && (!canHoldPointer(elem) || !hasPointer(key)) {
 			return key.Interface()
 		}
 		key = reflect.New(reflect.ArrayOf(val.Len(), wrapped(anyType))).Elem()

@@ -141,3 +141,55 @@ func TestTupleOfScanAny(t *testing.T) {
 	require.ErrorContains(t, c.Scan(1, &got), "tuple: scan In: tuple: scan Price: ")
 	require.Equal(t, row{ID: 9}, got)
 }
+
+// A column inside that of an any field can refuse a value without an error.
+func TestTupleOfAnyFieldRefusedInside(t *testing.T) {
+	type row struct {
+		ID    int64
+		Value any
+	}
+	for name, tt := range map[string]struct {
+		col       ColumnCore
+		good, bad any
+	}{
+		"Array2": {NewArrayBase(NewVariant(NewString()).Array()), [][]any{{"a"}}, [][]any{{1}}},
+		"Variant": {
+			NewVariant(New[int64](), NewMap[string, any](NewString(), NewDynamic(NewString()))),
+			map[string]any{"k": "a"}, map[string]any{"k": 1},
+		},
+		"Dynamic": {
+			NewDynamic(New[int64](), NewMap[string, any](NewString(), NewVariant(NewString()))),
+			map[string]any{"k": "a"}, map[string]any{"k": 1},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := NewTupleOf[row](New[int64](), tt.col)
+			require.NoError(t, c.AppendAny(row{1, tt.good}))
+			require.Error(t, c.AppendAny(row{2, tt.bad}))
+			require.Error(t, c.AppendAny([]any{int64(2), tt.bad}))
+			require.NoError(t, c.AppendAny([]any{int64(3), tt.good}))
+			require.Equal(t, 2, c.NumRow())
+			require.Equal(t, 2, tt.col.NumRow())
+			require.NoError(t, c.ValidateInsert())
+			require.Equal(t, c.Row(0).Value, c.Row(1).Value)
+		})
+	}
+}
+
+// A list goes to the tuple whose FixedStrings hold the strings in its maps.
+func TestTupleOfListWithMapSizes(t *testing.T) {
+	type row struct{ M map[string]string }
+	newTuple := func(size int) *TupleOf[row] {
+		return NewTupleOf[row](NewMap[string, string](NewString(), NewFixedString(size)))
+	}
+	c10, c2, c4 := newTuple(10), newTuple(2), newTuple(4)
+	c := NewVariant(c10, c2, c4)
+	for _, s := range []string{"a", "abc", "abcde"} {
+		require.NoError(t, c.AppendAny([]any{map[string]string{"k": s}}))
+	}
+	require.Error(t, c.AppendAny([]any{map[string]string{"k": "12345678901"}}))
+	require.NoError(t, c.ValidateInsert())
+	for _, col := range []*TupleOf[row]{c10, c2, c4} {
+		require.Equal(t, 1, col.NumRow())
+	}
+}
