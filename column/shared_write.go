@@ -492,17 +492,85 @@ func (c *Dynamic) appendShared(b []byte, row int, types map[ColumnCore][]byte) (
 	return col.appendRowBinary(append(b, t...), colRow)
 }
 
-// checkBinaryTypes returns an error when a value is of a type that has no
-// binary encoding.
-func (c *Dynamic) checkBinaryTypes() error {
-	seen := make(map[ColumnCore]bool)
-	for row := range c.NumRow() {
-		col, _ := c.member(row)
-		if _, ok := col.(*SharedVariant); ok || col == nil || seen[col] {
-			continue
+// checkShared returns an error when sharedReader has a limit that data is past:
+// the row's value as appendShared made it with types. A value that was read
+// from shared data stays as it is.
+func (c *Dynamic) checkShared(data []byte, row int, types map[ColumnCore][]byte) error {
+	col, _ := c.member(row)
+	t, ok := types[col]
+	// Only elements of no bytes (Nothing), types in the value (of a Dynamic or
+	// JSON), or very many elements can be past one.
+	if !ok || len(data) < sharedMaxEmptyElements/sharedMaxDepth && !bytes.ContainsAny(t, "\x00\x2b\x30") {
+		return nil
+	}
+	r := newSharedReader(data, nil)
+	if vt, err := r.readType(1); err == nil {
+		_ = r.skipValue(&vt)
+	}
+	return r.limitErr
+}
+
+// skipValue is readValue without making the value: it only spends from the
+// budget.
+func (r *sharedReader) skipValue(t *sharedType) error {
+	if err := r.spend(); err != nil {
+		return err
+	}
+	if n := t.fixedSize(); n > 0 {
+		_, err := r.take(n)
+		return err
+	}
+	switch t.idx {
+	case helper.BinaryTypeIndexString:
+		_, err := r.bytes()
+		return err
+	case helper.BinaryTypeIndexArray, helper.BinaryTypeIndexMap:
+		return r.skipList(t.elems)
+	case helper.BinaryTypeIndexUnnamedTuple, helper.BinaryTypeIndexNamedTuple:
+		return r.skipValues(t.elems)
+	case helper.BinaryTypeIndexNullable:
+		if isNull, err := r.u8(); err != nil || isNull != 0 {
+			return err
 		}
-		seen[col] = true
-		if _, err := appendBinaryType(nil, typeForBinary(col)); err != nil {
+		return r.skipValue(&t.elems[0])
+	case helper.BinaryTypeIndexLowCardinality:
+		return r.skipValue(&t.elems[0])
+	case helper.BinaryTypeIndexVariant:
+		d, err := r.u8()
+		if err != nil || int(d) >= len(t.elems) {
+			return err // 255 is NULL
+		}
+		return r.skipValue(&t.elems[d])
+	case helper.BinaryTypeIndexJSON:
+		return r.eachJSONPath(t, func(_ string, t *sharedType) error { return r.skipValue(t) })
+	case helper.BinaryTypeIndexDynamic:
+		return r.dynamicValue(r.skipValue)
+	}
+	return nil
+}
+
+// skipList skips an Array or Map: a count, then the elems of each element.
+func (r *sharedReader) skipList(elems []sharedType) error {
+	n, err := r.count(elems...)
+	if err != nil {
+		return err
+	}
+	if size := elems[0].fixedSize(); size > 0 && len(elems) == 1 && n <= len(r.data)/size {
+		r.budget -= n // count checked it
+		_, err := r.take(n * size)
+		return err
+	}
+	for range n {
+		if err := r.skipValues(elems); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *sharedReader) skipValues(types []sharedType) error {
+	for i := range types {
+		if err := r.skipValue(&types[i]); err != nil {
 			return err
 		}
 	}
