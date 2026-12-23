@@ -306,6 +306,7 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 			if split {
 				continue
 			}
+			val = c.addressed(fv, path)
 		}
 		if zero && !c.takesZero(path, val) {
 			continue
@@ -315,6 +316,15 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 		}
 	}
 	return nil
+}
+
+// addressed returns the value of fv for path. A struct at a typed path is a pointer
+// to it, as Value can be a method of a field's pointer.
+func (c *JSON) addressed(fv reflect.Value, path string) any {
+	if _, typed := c.typedPathIndex[path]; typed && fv.CanAddr() && isObjectType(fv.Type()) {
+		return fv.Addr().Interface()
+	}
+	return fv.Interface()
 }
 
 // hasPathsBelow reports whether the paths below path are those of an object of
@@ -463,7 +473,22 @@ func scanNoValue(field reflect.Value) error {
 // as time.Duration, takes the value of the column that AppendAny makes for it.
 func scanField(col ColumnCore, row int, dest reflect.Value) error {
 	err := col.Scan(row, dest.Addr().Interface())
-	if err == nil || !errors.As(err, new(ErrScanType)) {
+	if err == nil {
+		return nil
+	}
+	if dest.Kind() == reflect.Pointer && isObjectType(dest.Type().Elem()) {
+		object, objectRow, _ := objectColumn(col, row)
+		if _, ok := object.(interface{ base() *MapBase }); !ok {
+			return err
+		}
+		value := reflect.New(dest.Type().Elem())
+		if err := scanObject(object, objectRow, value.Elem()); err != nil {
+			return err
+		}
+		dest.Set(value)
+		return nil
+	}
+	if !errors.As(err, new(ErrScanType)) {
 		return err
 	}
 	t := dest.Type()
@@ -673,7 +698,7 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 			return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
 		if col != nil {
-			if err := col.Scan(colRow, dest.FieldByIndex(idx).Addr().Interface()); err != nil {
+			if err := scanObject(col, colRow, dest.FieldByIndex(idx)); err != nil {
 				return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
 			}
 			objects = append(objects, idx)
@@ -685,12 +710,50 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 	return objects, whole, nil
 }
 
+// scanObject fills the struct dest from a row of an objectColumn.
+func scanObject(col ColumnCore, row int, dest reflect.Value) error {
+	m, ok := col.(interface{ base() *MapBase })
+	if !ok {
+		return col.Scan(row, dest.Addr().Interface())
+	}
+	c, start := m.base(), uint64(0)
+	if row > 0 {
+		start = c.offsetColumn.Row(row - 1)
+	}
+	info := getStructFieldInfo(dest.Type())
+	for _, idx := range info.fields {
+		if err := scanNoValue(dest.FieldByIndex(idx)); err != nil {
+			return err
+		}
+	}
+	for i := int(start); i < int(c.offsetColumn.Row(row)); i++ {
+		var key string
+		if err := c.keyColumn.Scan(i, &key); err != nil {
+			return fmt.Errorf("scan key: %w", err)
+		}
+		var err error
+		if idx, ok := info.fields[key]; ok {
+			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
+		} else if idx, ok := info.objects[key]; ok {
+			var object ColumnCore
+			var objectRow int
+			if object, objectRow, err = objectColumn(c.valueColumn, i); object != nil {
+				err = scanObject(object, objectRow, dest.FieldByIndex(idx))
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("scan value of key %q: %w", key, err)
+		}
+	}
+	return nil
+}
+
 // objectColumn returns the column that has the object of the row of col, and its
 // row there, or nil when the row is not an object.
 func objectColumn(col ColumnCore, row int) (object ColumnCore, objectRow int, err error) {
 	switch c := col.(type) {
-	case *JSON:
-		return c, row, nil
+	case *JSON, interface{ base() *MapBase }:
+		return col, row, nil
 	case *SharedVariant:
 		v, err := c.rowValue(row)
 		if _, ok := v.(map[string]any); !ok {
