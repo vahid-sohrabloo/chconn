@@ -83,7 +83,7 @@ func (c *ArrayBase) AppendAny(value any) error {
 	return nil
 }
 
-func (c *ArrayBase) timeRank(times valueTimes, side string) int {
+func (c *ArrayBase) timeRank(times valueTimes, side string) int64 {
 	return timeRankOf(c.dataColumn, times, side)
 }
 

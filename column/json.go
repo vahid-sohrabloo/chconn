@@ -652,9 +652,11 @@ func (c *JSON) rowObject(row int) (map[string]any, error) {
 		leaves = append(leaves, jsonLeaf{path, keys.split(path), val})
 	}
 	obj := jsonRow(leaves)
-	clear(leaves)
-	*pooled = leaves
-	jsonLeaves.Put(pooled)
+	if cap(leaves) <= 1024 { // one long row is not worth keeping
+		clear(leaves)
+		*pooled = leaves
+		jsonLeaves.Put(pooled)
+	}
 	return obj, firstErr
 }
 

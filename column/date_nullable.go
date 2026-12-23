@@ -150,7 +150,7 @@ func (c *DateNullable[T]) Append(v time.Time) {
 	c.dataColumn.Append(v)
 }
 
-func (c *DateNullable[T]) timeRank(times valueTimes, side string) int {
+func (c *DateNullable[T]) timeRank(times valueTimes, side string) int64 {
 	return timeRankOf(c.dataColumn, times, side)
 }
 

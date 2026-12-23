@@ -260,7 +260,7 @@ func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) boo
 		defer c.timesOf(nil) // v is the caller's
 	default:
 		times = make(valueTimes)
-		times.add("", reflect.ValueOf(value), make(map[unsafe.Pointer]bool))
+		times.add("", reflect.ValueOf(value), make(map[timesAt]bool))
 		if len(times) == 0 {
 			return best
 		}
@@ -287,10 +287,10 @@ type timeRanker interface {
 	// timeRank orders columns by how much they keep of the times at side of a
 	// value; 0 is no time column, or no times. Ranks can be added. For nil
 	// times it only tells whether there is a time column.
-	timeRank(times valueTimes, side string) int
+	timeRank(times valueTimes, side string) int64
 }
 
-func timeRankOf(col ColumnCore, times valueTimes, side string) int {
+func timeRankOf(col ColumnCore, times valueTimes, side string) int64 {
 	if r, ok := col.(timeRanker); ok {
 		return r.timeRank(times, side)
 	}
@@ -301,10 +301,25 @@ func timeRankOf(col ColumnCore, times valueTimes, side string) int {
 // for the keys of a map, "vk" for the keys of a map that is a value of a map.
 type valueTimes map[string][]time.Time
 
+// timesAt is a pointer, a map or a slice in a value.
+type timesAt struct {
+	t reflect.Type
+	p unsafe.Pointer
+	n int
+}
+
+func (t valueTimes) count() int {
+	n := 0
+	for _, times := range t {
+		n += len(times)
+	}
+	return n
+}
+
 // add adds the times in v: a time.Time, or slices, arrays, maps and pointers of
-// them. open holds what v is inside of, so that a value that contains itself
-// has an end.
-func (t valueTimes) add(side string, v reflect.Value, open map[unsafe.Pointer]bool) {
+// them. seen holds what v is inside of, so that a value that contains itself
+// has an end, and the parts without times, which are walked only once.
+func (t valueTimes) add(side string, v reflect.Value, seen map[timesAt]bool) {
 	switch v.Kind() {
 	case reflect.Struct:
 		if tm, ok := reflect.TypeAssert[time.Time](v); ok {
@@ -312,34 +327,42 @@ func (t valueTimes) add(side string, v reflect.Value, open map[unsafe.Pointer]bo
 		}
 		return
 	case reflect.Interface:
-		t.add(side, v.Elem(), open)
+		t.add(side, v.Elem(), seen)
 		return
 	case reflect.Array:
 		for i := range v.Len() {
-			t.add(side, v.Index(i), open)
+			t.add(side, v.Index(i), seen)
 		}
 		return
 	case reflect.Pointer, reflect.Map, reflect.Slice:
 	default:
 		return
 	}
-	at := v.UnsafePointer()
-	if v.IsNil() || open[at] || v.Kind() == reflect.Slice && !mayHoldTimes(v.Type().Elem()) {
+	at := timesAt{v.Type(), v.UnsafePointer(), 0}
+	if v.Kind() == reflect.Slice {
+		at.n = v.Len()
+	}
+	if v.IsNil() || seen[at] || v.Kind() == reflect.Slice && !mayHoldTimes(v.Type().Elem()) {
 		return
 	}
-	open[at] = true
-	defer delete(open, at)
+	seen[at] = true
+	before := t.count()
+	defer func() {
+		if t.count() != before {
+			delete(seen, at)
+		}
+	}()
 	switch v.Kind() {
 	case reflect.Pointer:
-		t.add(side, v.Elem(), open)
+		t.add(side, v.Elem(), seen)
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			t.add(side+"k", it.Key(), open)
-			t.add(side+"v", it.Value(), open)
+			t.add(side+"k", it.Key(), seen)
+			t.add(side+"v", it.Value(), seen)
 		}
 	case reflect.Slice:
 		for i := range v.Len() {
-			t.add(side, v.Index(i), open)
+			t.add(side, v.Index(i), seen)
 		}
 	}
 }
