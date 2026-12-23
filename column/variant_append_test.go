@@ -2,6 +2,7 @@ package column
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -106,4 +107,19 @@ func TestVariantInVariant(t *testing.T) {
 	}
 	_, err := ColumnByType([]byte("Variant(Array(Variant(String, UInt8)), JSON)"), 0, false, false, "UTC")
 	require.NoError(t, err)
+}
+
+func TestVariantTimeJustBefore1970(t *testing.T) {
+	for _, ms := range []int64{-1, -400, -500, -999, 0, 400} {
+		want := time.UnixMilli(ms)
+		for _, precision := range []int{0, 1} {
+			ticks := NewDate[types.DateTime64]()
+			ticks.SetPrecision(precision)
+			v := NewVariant(NewDate[types.DateTime](), ticks)
+			require.NoError(t, v.AppendAny(want))
+			var got time.Time
+			require.NoError(t, v.Scan(0, &got))
+			assert.Less(t, got.Sub(want).Abs(), time.Second, "%d ms, precision %d: %s", ms, precision, got)
+		}
+	}
 }
