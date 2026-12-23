@@ -39,6 +39,7 @@ type ColumnCore interface {
 	Scan(row int, dest any) error
 	AppendAny(any) error
 	canAppend(any) bool
+	canRefuse() bool
 	FullType() string
 	Remove(n int)
 	Delete(start, end int)
@@ -301,6 +302,28 @@ func (c *column) preHookAppendMulti(n int) {
 			c.variantParent.AppendDiscriminators(c.LocationInParent)
 		}
 	}
+}
+
+// canRefuse reports whether the column can refuse a value of its Go type, as one
+// of type any. Append keeps the error of that for ValidateInsert.
+func (c *column) canRefuse() bool {
+	return false
+}
+
+// tryAppender is a column for which canRefuse can be true. tryAppend returns the
+// error, and the column is then as it was.
+type tryAppender[T any] interface {
+	tryAppend(v T) error
+}
+
+func tryAppend[T any](c Column[T], v T) error {
+	if c.canRefuse() {
+		if t, ok := c.(tryAppender[T]); ok {
+			return t.tryAppend(v)
+		}
+	}
+	c.Append(v)
+	return nil
 }
 
 func (c *column) AppendErr() error {

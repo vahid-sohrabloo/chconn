@@ -246,6 +246,14 @@ func (c *Variant) Append(v any) {
 	}
 }
 
+func (c *Variant) canRefuse() bool {
+	return true
+}
+
+func (c *Variant) tryAppend(v any) error {
+	return c.AppendAny(v)
+}
+
 func (c *Variant) canAppend(value any) bool {
 	if value == nil {
 		return true

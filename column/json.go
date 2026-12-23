@@ -1334,6 +1334,14 @@ func (c *JSON) writeBinaryDataTo(w *readerwriter.Writer) {
 	w.Uint8(uint8(helper.BinaryTypeIndexJSON))
 }
 
+func (c *JSON) canRefuse() bool {
+	return true
+}
+
+func (c *JSON) tryAppend(v any) error {
+	return c.AppendAny(v)
+}
+
 func (c *JSON) canAppend(value any) bool {
 	switch value.(type) {
 	case *JSONValue, JSONValue, map[string]any:

@@ -266,6 +266,14 @@ func (c *Dynamic) Append(v any) {
 	}
 }
 
+func (c *Dynamic) canRefuse() bool {
+	return true
+}
+
+func (c *Dynamic) tryAppend(v any) error {
+	return c.AppendAny(v)
+}
+
 func (c *Dynamic) canAppend(value any) bool {
 	return true
 }

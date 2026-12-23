@@ -46,6 +46,24 @@ func (c *ArrayBase) AppendLen(v int) {
 	c.preHookAppend()
 }
 
+func (c *ArrayBase) canRefuse() bool {
+	return c.dataColumn.canRefuse()
+}
+
+// appendItems appends one row of the items v, or none when one is refused.
+func appendItems[T any](c *ArrayBase, v []T) error {
+	dataColumn := c.dataColumn.(tryAppender[T])
+	start := c.dataColumn.NumRow()
+	for _, item := range v {
+		if err := dataColumn.tryAppend(item); err != nil {
+			c.dataColumn.Remove(start)
+			return fmt.Errorf("cannot append array item of type %T: %w", item, err)
+		}
+	}
+	c.AppendLen(len(v))
+	return nil
+}
+
 func (c *ArrayBase) canAppend(value any) bool {
 	sliceVal := reflect.ValueOf(value)
 	if sliceVal.Kind() != reflect.Slice {
