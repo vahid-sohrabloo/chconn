@@ -328,3 +328,17 @@ func TestVariantTimesOfAnyShape(t *testing.T) {
 		assert.Equal(t, want, v.columns[v.discriminators.Row(0)].FullType(), "%T", tc.value)
 	}
 }
+
+// A column of times takes a time before one of another kind, also the epoch,
+// which it reads as no time.
+func TestVariantEpochStaysATime(t *testing.T) {
+	for _, value := range []any{time.Unix(0, 0), []time.Time{time.Unix(0, 0)}} {
+		date, json := ColumnCore(NewDate[types.DateTime64]().SetPrecision(3)), ColumnCore(NewJSON())
+		if _, list := value.([]time.Time); list {
+			date, json = NewDate[types.DateTime64]().SetPrecision(3).Array(), NewDynamic().Array()
+		}
+		c := NewVariant(date, json)
+		require.NoError(t, c.AppendAny(value))
+		assert.Equal(t, 1, date.NumRow(), "%T", value)
+	}
+}

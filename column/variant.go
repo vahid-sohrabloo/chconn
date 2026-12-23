@@ -300,7 +300,7 @@ func timeScoreOf(col ColumnCore, times []time.Time) timeScore {
 	if s, ok := col.(timeScorer); ok {
 		return s.timeScore(times)
 	}
-	return timeScore{}
+	return timeScore{inRange: -1} // after every column of times
 }
 
 // timeScore is how much a column keeps of some times, the most important first.
