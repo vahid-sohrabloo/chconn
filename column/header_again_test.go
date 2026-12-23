@@ -214,3 +214,12 @@ func TestDecimalTypeWithoutSpace(t *testing.T) {
 		}
 	}
 }
+
+func TestFixedStringTypeWithSpaces(t *testing.T) {
+	const chType = "FixedString( 3 )"
+	byType, err := ColumnByType([]byte(chType), 0, false, false, "")
+	require.NoError(t, err)
+	for _, col := range []ColumnCore{byType, NewFixedString(3), New[[3]byte]()} {
+		setType(t, col, chType)
+	}
+}

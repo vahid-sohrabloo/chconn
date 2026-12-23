@@ -824,7 +824,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		c.SetType(chType)
 		return c, nil
 	case helper.IsFixedString(chType):
-		strLen, err := strconv.Atoi(string(chType[helper.FixedStringStrLen : len(chType)-1]))
+		strLen, err := strconv.Atoi(string(bytes.TrimSpace(chType[helper.FixedStringStrLen : len(chType)-1])))
 		if err != nil {
 			return nil, fmt.Errorf("invalid fixed string length: %s: %w", string(chType), err)
 		}

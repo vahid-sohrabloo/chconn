@@ -298,7 +298,7 @@ func (c *Base[T]) checkDateTime64(chType []byte) (bool, error) {
 
 func (c *Base[T]) checkFixedString(chType []byte) (bool, error) {
 	if helper.IsFixedString(chType) {
-		size, err := strconv.Atoi(string(chType[helper.FixedStringStrLen : len(chType)-1]))
+		size, err := strconv.Atoi(string(bytes.TrimSpace(chType[helper.FixedStringStrLen : len(chType)-1])))
 		if err != nil {
 			return true, fmt.Errorf("invalid size: %s", err)
 		}
