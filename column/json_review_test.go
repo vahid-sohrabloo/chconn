@@ -1,10 +1,13 @@
 package column
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 )
 
 type pointerCycle *pointerCycle
@@ -41,5 +44,30 @@ func TestJSONPointerCycles(t *testing.T) {
 		} {
 			require.Error(t, col.Scan(0, dest), "%T", dest)
 		}
+	}
+}
+
+// A refused value leaves the types that the header has named.
+func TestDynamicRefusedAfterHeader(t *testing.T) {
+	for _, read := range []bool{true, false} {
+		d := NewDynamic()
+		require.NoError(t, d.AppendAny(int64(11)))
+		if read {
+			dst := NewDynamic()
+			roundTripDynamicJSON(t, d, dst)
+			d = dst
+		}
+		require.NoError(t, d.AppendAny(2.5))
+		d.Delete(1, 2)
+		list := NewArrayBase(d)
+		d.HeaderWriter(readerwriter.NewWriter())
+		refused := []any{"new", func() {}}
+		if read {
+			refused = []any{int64(9), "new", func() {}}
+		}
+		require.Error(t, list.AppendAny(refused))
+		require.Equal(t, 1, d.NumRow())
+		_, err := d.WriteTo(&bytes.Buffer{})
+		require.NoError(t, err, "read %v", read)
 	}
 }

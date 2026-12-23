@@ -616,7 +616,7 @@ func (c *Dynamic) Remove(n int) {
 		c.forgetAppendRows()
 		for rtype, col := range c.columnsAppend {
 			col.Remove(keepCount[col])
-			if keepCount[col] == 0 {
+			if keepCount[col] == 0 && !c.inHeader(col) {
 				delete(c.columnsAppend, rtype) // the header names the types
 			}
 		}
@@ -628,14 +628,22 @@ func (c *Dynamic) Remove(n int) {
 	}
 }
 
+// inHeader reports whether the header that was written last names the type of col.
+func (c *Dynamic) inHeader(col ColumnCore) bool {
+	if c.readMode {
+		return slices.Contains(c.sent, col)
+	}
+	return c.variant != nil && slices.Contains(c.variant.columns, col)
+}
+
 // dropAppendedTypes drops the members that appendRead added and that have no
-// rows now.
+// rows now, but for those the header has.
 func (c *Dynamic) dropAppendedTypes() {
 	oldColumns := c.variant.columns
 	var columns []ColumnCore
 	var names [][]byte
 	for i, col := range oldColumns {
-		if _, ok := col.(*SharedVariant); ok || c.variant.names[i] != nil || col.NumRow() > 0 {
+		if _, ok := col.(*SharedVariant); ok || c.variant.names[i] != nil || col.NumRow() > 0 || c.inHeader(col) {
 			columns, names = append(columns, col), append(names, c.variant.names[i])
 		}
 	}
