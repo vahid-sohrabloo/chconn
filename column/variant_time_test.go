@@ -113,6 +113,19 @@ func TestVariantTimeMember(t *testing.T) {
 	v = NewVariant(NewDate[types.Date]().Array(), seconds)
 	require.NoError(t, v.AppendAny([]time.Time{time.Date(1969, 12, 31, 12, 0, 0, 0, time.UTC), tm}))
 	assert.Equal(t, 1, seconds.NumRow())
+	// The members of LowCardinality too, also beside others.
+	lcTime := NewDate[types.DateTime]().LC()
+	v = NewVariant(NewDate[types.Date]().LC(), lcTime)
+	require.NoError(t, v.AppendAny(tm))
+	assert.Equal(t, 1, lcTime.NumRow())
+	lcTimes := NewDate[types.DateTime]().LC().Nullable().Array()
+	v = NewVariant(NewDate[types.Date]().LC().Nullable().Array(), lcTimes)
+	require.NoError(t, v.AppendAny([]time.Time{tm}))
+	assert.Equal(t, 1, lcTimes.NumRow())
+	plain := NewDate[types.DateTime]()
+	v = NewVariant(NewDate[types.Date]().LC(), plain)
+	require.NoError(t, v.AppendAny(tm))
+	assert.Equal(t, 1, plain.NumRow())
 	// A value of shared parts is not walked where no member holds times.
 	var shared any = 1
 	for range 60 {
@@ -178,4 +191,10 @@ func TestTimeWalk(t *testing.T) {
 	self := map[string]any{"t": tm}
 	self["self"] = named(self)
 	require.True(t, walk(self).endless)
+}
+
+func TestTimeScore(t *testing.T) {
+	require.True(t, timeScore{inRange: 2}.better(timeScore{inRange: 1, exact: 1 << 30, precision: 13}))
+	require.True(t, timeScore{exact: 2}.better(timeScore{exact: 1, precision: 1 << 20}))
+	require.False(t, timeScore{}.better(timeScore{}))
 }

@@ -175,26 +175,23 @@ func (c *Date[T]) canAppend(value any) bool {
 	return false
 }
 
-func (c *Date[T]) timeRank(times valueTimes, side string) int64 {
-	// First how many times are in the range of the column, then how many it
-	// keeps as they are, then its precision, also in a sum of many sides.
-	const inRange, exact = 1 << 38, 1 << 14
+func (c *Date[T]) timeRank(times valueTimes, side string) timeScore {
 	if times == nil {
-		return 1
+		return timeScore{precision: 1}
 	}
 	if len(times[side]) == 0 {
-		return 0
+		return timeScore{}
 	}
 	var zero T
-	rank, cut := int64(1), time.Duration(0) // a date, compared as one
+	score, cut := timeScore{precision: 1}, time.Duration(0) // a date, compared as one
 	switch any(zero).(type) {
 	case types.DateTime64:
 		// Exactly the digits past the precision.
-		rank, cut = int64(4+c.precision), time.Second/time.Duration(math.Pow10(c.precision))
+		score.precision, cut = 4+c.precision, time.Second/time.Duration(math.Pow10(c.precision))
 	case types.DateTime:
-		rank, cut = 3, time.Second
+		score.precision, cut = 3, time.Second
 	case types.Date32:
-		rank = 2
+		score.precision = 2
 	}
 	for _, t := range times[side] {
 		// Out of range, a value is the nearest one the type has. As it is
@@ -202,13 +199,13 @@ func (c *Date[T]) timeRank(times valueTimes, side string) int64 {
 		held := zero.FromTime(t, c.precision).ToTime(time.UTC, c.precision)
 		lost := held.Sub(t).Abs()
 		if lost < cut || cut == 0 && sameDate(held, t) {
-			rank += inRange
+			score.inRange++
 		}
 		if lost == 0 {
-			rank += exact
+			score.exact++
 		}
 	}
-	return rank
+	return score
 }
 
 func sameDate(a, b time.Time) bool {

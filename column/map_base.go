@@ -40,8 +40,8 @@ func NewMapBase(
 	return a
 }
 
-func (c *MapBase) timeRank(times valueTimes, side string) int64 {
-	return timeRankOf(c.keyColumn, times, side+"k") + timeRankOf(c.valueColumn, times, side+"v")
+func (c *MapBase) timeRank(times valueTimes, side string) timeScore {
+	return timeRankOf(c.keyColumn, times, side+"k").plus(timeRankOf(c.valueColumn, times, side+"v"))
 }
 
 func (c *MapBase) base() *MapBase {

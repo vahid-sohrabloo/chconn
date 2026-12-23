@@ -1,6 +1,7 @@
 package column
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"reflect"
@@ -244,7 +245,7 @@ func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) boo
 		return nil
 	}
 	best := c.columns[first]
-	if timeRankOf(best, nil, "") == 0 {
+	if timeRankOf(best, nil, "") == (timeScore{}) {
 		return best // no column of times: the times in value do not matter
 	}
 	var times valueTimes
@@ -267,7 +268,7 @@ func (c *Variant) memberFor(value any, takes func(col ColumnCore, value any) boo
 	}
 	bestRank := timeRankOf(best, times, "")
 	for _, col := range c.columns[first+1:] {
-		if r := timeRankOf(col, times, ""); r > bestRank && takes(col, value) {
+		if r := timeRankOf(col, times, ""); r.better(bestRank) && takes(col, value) {
 			best, bestRank = col, r
 		}
 	}
@@ -284,17 +285,32 @@ func (c *Variant) timesOf(v []time.Time) valueTimes {
 
 // timeRanker is a column of dates or times, or one that holds such columns.
 type timeRanker interface {
-	// timeRank orders columns by how much they keep of the times at side of a
-	// value; 0 is no time column, or no times. Ranks can be added. For nil
-	// times it only tells whether there is a time column.
-	timeRank(times valueTimes, side string) int64
+	// timeRank tells how much the column keeps of the times at side of a value;
+	// zero is no time column, or no times. For nil times it only tells whether
+	// there is a time column.
+	timeRank(times valueTimes, side string) timeScore
 }
 
-func timeRankOf(col ColumnCore, times valueTimes, side string) int64 {
+// timeScore is how much a column keeps of some times, the most important first.
+type timeScore struct {
+	inRange   int // how many are in the range of the column
+	exact     int // how many it keeps as they are
+	precision int // of the column
+}
+
+func (s timeScore) plus(o timeScore) timeScore {
+	return timeScore{s.inRange + o.inRange, s.exact + o.exact, s.precision + o.precision}
+}
+
+func (s timeScore) better(o timeScore) bool {
+	return cmp.Or(cmp.Compare(s.inRange, o.inRange), cmp.Compare(s.exact, o.exact), cmp.Compare(s.precision, o.precision)) > 0
+}
+
+func timeRankOf(col ColumnCore, times valueTimes, side string) timeScore {
 	if r, ok := col.(timeRanker); ok {
 		return r.timeRank(times, side)
 	}
-	return 0
+	return timeScore{}
 }
 
 // valueTimes are the times in a value, by the side of the maps they are on: "k"
@@ -312,9 +328,11 @@ type timesAt struct {
 // and pointers of them.
 type timeWalk struct {
 	times valueTimes
-	// seen is true for what the walk is inside of, and false for a part without
-	// times, which is walked only once.
+	// seen is true for what the walk is inside of, and false for a part that
+	// has parts itself and no times, which is walked only once.
 	seen map[timesAt]bool
+	// parts counts the parts walked.
+	parts int
 	// endless is set for a value that contains itself: no column can hold it.
 	endless bool
 }
@@ -359,6 +377,8 @@ func (w *timeWalk) addShared(side string, v reflect.Value) (found bool) {
 		return false
 	}
 	w.seen[at] = true
+	w.parts++
+	parts := w.parts
 	switch v.Kind() {
 	case reflect.Pointer:
 		found = w.add(side, v.Elem())
@@ -372,7 +392,7 @@ func (w *timeWalk) addShared(side string, v reflect.Value) (found bool) {
 			found = w.add(side, v.Index(i)) || found
 		}
 	}
-	if found {
+	if found || w.parts == parts {
 		delete(w.seen, at)
 	} else {
 		w.seen[at] = false
