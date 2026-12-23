@@ -230,8 +230,9 @@ var (
 )
 
 // ServerType returns the type b as the server writes it: one space after each
-// comma, no quotes around a plain name, the types of a Variant by name, the
-// values of an Enum by number. What a server wrote stays as it is.
+// comma and around the = of an Enum, no quotes around a plain name, the types
+// of a Variant by name, the values of an Enum by number. What a server wrote
+// stays as it is.
 func ServerType(b []byte) []byte {
 	types, rest := serverTypes(b)
 	if len(rest) != 0 {
@@ -275,6 +276,11 @@ func serverTypes(b []byte) (types [][]byte, rest []byte) {
 			case "Variant":
 				slices.SortFunc(args, bytes.Compare)
 			case "Enum8", "Enum16":
+				for i, arg := range args {
+					if name, value, ok := bytes.CutLast(arg, []byte("=")); ok {
+						args[i] = fmt.Appendf(nil, "%s = %s", bytes.TrimSpace(name), bytes.TrimSpace(value))
+					}
+				}
 				slices.SortStableFunc(args, func(x, y []byte) int { return enumValue(x) - enumValue(y) })
 			}
 			t = append(append(t, '('), bytes.Join(args, []byte(", "))...)
@@ -287,7 +293,7 @@ func serverTypes(b []byte) (types [][]byte, rest []byte) {
 }
 
 func enumValue(item []byte) int {
-	v, _ := strconv.Atoi(string(bytes.TrimSpace(item[bytes.LastIndexByte(item, '=')+1:])))
+	v, _ := strconv.Atoi(string(item[bytes.LastIndexByte(item, ' ')+1:]))
 	return v
 }
 

@@ -108,6 +108,8 @@ func TestMemberNamesOfVariantType(t *testing.T) {
 		"Variant(Array(Variant(UInt8, Date)), Array(Variant(Int8, UUID)))": "Variant(Array(Variant(Date, UInt8)), Array(Variant(Int8, UUID)))",
 		"Variant(Enum8('a' = 1, 'b' = -2), Enum8('b' = 1, 'a' = -2))":      "Variant(Enum8('a' = -2, 'b' = 1), Enum8('b' = -2, 'a' = 1))",
 		"Variant(Tuple(`a)\\`(` Enum8(')' = 2, '= 9' = 1)), Date)":         "Variant(Date, Tuple(`a)\\`(` Enum8('= 9' = 1, ')' = 2)))",
+		"Variant(Nested(a UInt8), Map(UInt8, String))":                     "Variant(Map(UInt8, String), Nested(a UInt8))",
+		"Variant(Tuple(Enum8('='=1), Date), Tuple(Enum8('=' = 2), Bool))":  "Variant(Tuple(Enum8('=' = 1), Date), Tuple(Enum8('=' = 2), Bool))",
 		"Variant(Tuple(`z` String), Tuple(a UInt8))":                       "Variant(Tuple(a UInt8), Tuple(z String))",
 		"Variant(Tuple(a UInt8), Tuple(`table` UInt8, `1` Int8))":          "Variant(Tuple(`table` UInt8, `1` Int8), Tuple(a UInt8))",
 	} {
