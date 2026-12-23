@@ -369,11 +369,17 @@ func (c *Variant) AppendAny(value any) error {
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
 }
 
-// arrayLevels returns at least the levels of Array of the member that has most.
+// arrayLevels returns the levels of Array of the member that has most.
 func (c *Variant) arrayLevels() int {
 	levels := 0
 	for _, col := range c.columns {
-		levels = max(levels, strings.Count(col.FullType(), "Array("))
+		t := col.FullType()
+		t = t[max(strings.Index(t, "Array("), 0):] // a name can come first
+		n := 0
+		for ; strings.HasPrefix(t, "Array("); n++ {
+			t = t[len("Array("):]
+		}
+		levels = max(levels, n)
 	}
 	return levels
 }

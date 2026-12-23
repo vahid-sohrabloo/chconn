@@ -178,7 +178,7 @@ func (c *LowCardinality[T]) dropRefused() {
 		last--
 	}
 	c.readDict = c.readDict[:len(c.readDict)-(fixed.numRow-last)]
-	fixed.Remove(last)
+	c.dictColumn.Remove(last)
 	fixed.tooLong = slices.DeleteFunc(fixed.tooLong, func(v tooLongValue) bool { return !used[v.row] })
 }
 
