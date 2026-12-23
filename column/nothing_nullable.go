@@ -64,11 +64,11 @@ func (c *NothingNullable) Row(i int) NothingData {
 
 // Append value for insert
 func (c *NothingNullable) RowAny(i int) any {
-	return c.RowP(i)
+	return nil
 }
 
 func (c *NothingNullable) Scan(row int, dest any) error {
-	return nil
+	return scanNull(dest)
 }
 
 // RowP return the value of given row for nullable data

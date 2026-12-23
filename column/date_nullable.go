@@ -85,15 +85,37 @@ func (c *DateNullable[T]) RowAny(i int) any {
 }
 
 func (c *DateNullable[T]) Scan(row int, dest any) error {
+	if c.RowIsNil(row) {
+		// The server may have a value below a NULL.
+		var zero T
+		switch dest := dest.(type) {
+		case *T:
+			*dest = zero
+			return nil
+		case *time.Time:
+			*dest = time.Time{}
+			return nil
+		case **T:
+			if dest == nil {
+				return scanNull(dest)
+			}
+			*dest = nil
+			return nil
+		case **time.Time:
+			if dest == nil {
+				return scanNull(dest)
+			}
+			*dest = nil
+			return nil
+		case *any, sql.Scanner:
+			return scanNull(dest)
+		}
+	}
 	switch dest := dest.(type) {
 	case *T:
 		*dest = c.dataColumn.Base.Row(row)
 		return nil
 	case **T:
-		if c.values[row] == 1 {
-			*dest = nil
-			return nil
-		}
 		val := c.dataColumn.Base.Row(row)
 		*dest = &val
 		return nil
@@ -107,7 +129,7 @@ func (c *DateNullable[T]) Scan(row int, dest any) error {
 		*dest = c.RowP(row)
 		return nil
 	case sql.Scanner:
-		return dest.Scan(c.RowP(row))
+		return dest.Scan(c.Row(row))
 	}
 
 	return ErrScanType{
