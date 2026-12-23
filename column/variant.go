@@ -44,7 +44,7 @@ func newVariant(columns []ColumnCore, names [][]byte) *Variant {
 		panic("Variant must have at least one column")
 	}
 	v := &Variant{
-		columns:        columns,
+		columns:        slices.Clone(columns), // reorderColumn must not change the caller's
 		names:          names,
 		discriminators: New[uint8](),
 	}

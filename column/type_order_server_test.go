@@ -3,7 +3,6 @@ package column_test
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
@@ -94,7 +93,7 @@ func TestMembersMadeByHandOrder(t *testing.T) {
 			if kind == "Dynamic" {
 				c = column.NewDynamic(cols...)
 			} else {
-				c = column.NewVariant(slices.Clone(cols)...) // which orders its columns
+				c = column.NewVariant(cols...)
 				names := make([]string, len(cols))
 				for i, col := range cols {
 					names[i] = col.FullType()
