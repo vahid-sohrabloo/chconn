@@ -348,10 +348,8 @@ func (c *Variant) AppendAny(value any) error {
 	}
 	// A member of the value's own Go type comes first: Date and Decimal members
 	// also accept an int64, which belongs in an Int64 member.
-	for _, col := range c.columns {
-		if takesExactly(col, value) {
-			return c.appendTo(col, value)
-		}
+	if col := c.exactMember(value); col != nil {
+		return c.appendTo(col, value)
 	}
 	for _, col := range c.columns {
 		if col.canAppend(value) {
@@ -367,6 +365,28 @@ func (c *Variant) AppendAny(value any) error {
 	}
 
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
+}
+
+// exactMember returns the member of the value's own Go type, or nil. Of tuples of
+// the same struct it is the one with the shortest FixedStrings.
+func (c *Variant) exactMember(value any) (best ColumnCore) {
+	bestSize := 0
+	for _, col := range c.columns {
+		if !takesExactly(col, value) {
+			continue
+		}
+		size := 0
+		if t, ok := col.(rowSizer); ok {
+			size, _, _ = t.fixedStringSize(value)
+		}
+		if size == 0 {
+			return col
+		}
+		if best == nil || size < bestSize {
+			best, bestSize = col, size
+		}
+	}
+	return best
 }
 
 // arrayLevels returns the levels of Array of the member that has most.
@@ -468,6 +488,12 @@ func stringLen(value any) (n int, ok bool) {
 	return 0, false
 }
 
+// rowSizer is a TupleOf, which has a FixedString size for its struct.
+type rowSizer interface {
+	Columns() []ColumnCore
+	fixedStringSize(value any) (size int, ok, isRow bool)
+}
+
 // fixedStringFor returns the member with the shortest FixedString that holds
 // the strings of value, or nil: no member takes such a value by canAppend.
 func (c *Variant) fixedStringFor(value any) (best ColumnCore, size int) {
@@ -482,6 +508,11 @@ func (c *Variant) fixedStringFor(value any) (best ColumnCore, size int) {
 // fixedStringSize says if the column can append value with its strings in
 // FixedStrings, and returns the size of the longest of these.
 func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
+	if c, isSizer := col.(rowSizer); isSizer {
+		if size, ok, isRow := c.fixedStringSize(value); isRow {
+			return size, ok
+		}
+	}
 	if col.canAppend(value) {
 		return 0, true
 	}
@@ -502,10 +533,12 @@ func fixedStringSize(col ColumnCore, value any) (size int, ok bool) {
 		return fixedStringSizes(value, -1, func(int) ColumnCore { return c.Column() })
 	case *Tuple:
 		return fixedStringSizes(value, len(c.columns), func(i int) ColumnCore { return c.columns[i] })
-	case interface{ Columns() []ColumnCore }: // Tuple1 to Tuple5, TupleOf
+	case rowSizer: // a TupleOf
 		columns := c.Columns()
-		// A Tuple1 takes the value of its column, not a list of one.
-		if _, isTupleOf := col.(interface{ refusesValues() bool }); len(columns) == 1 && !isTupleOf {
+		return fixedStringSizes(value, len(columns), func(i int) ColumnCore { return columns[i] })
+	case interface{ Columns() []ColumnCore }: // Tuple1 to Tuple5
+		columns := c.Columns()
+		if len(columns) == 1 { // a Tuple1 takes the value of its column, not a list of one
 			return fixedStringSize(columns[0], value)
 		}
 		if _, ok := value.([]any); ok {

@@ -331,8 +331,8 @@ nested := column.NewNestedOf[User](column.New[int64](), column.NewString(), colu
 The exported fields and the columns are paired in order, which must be the order of the
 elements in ClickHouse. An insert or select returns an error if an element has the name of
 another field, so two fields of the same type are not swapped unseen. Names are compared
-without case and underscores; the `db` tag gives a field another name, and `db:"-"` leaves it
-out. The older `NewTuple2` to `NewTuple5` do not check the names.
+exactly first, then without case and underscores; the `db` tag gives a field another name,
+and `db:"-"` leaves it out. The older `NewTuple2` to `NewTuple5` do not check the names.
 
 An embedded struct is one field, for one `NewTupleOf` column. If a field does not have the
 type of its column, `NewTupleOf` does not panic: the insert or select returns the error.

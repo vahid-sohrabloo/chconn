@@ -175,3 +175,20 @@ func TestTupleOfStackGrowth(t *testing.T) {
 		require.Equal(t, want, <-got, "depth %d", depth)
 	}
 }
+
+// twice appends every value two times.
+type twice struct{ *column.Base[int8] }
+
+func (c twice) Append(v int8) { c.AppendMulti(v, v) }
+
+func TestTupleOfCustomColumnWithTwoRows(t *testing.T) {
+	type row struct {
+		ID    int64
+		Count int8
+	}
+	id, count := column.New[int64](), twice{column.New[int8]()}
+	c := column.NewTupleOf[row](id, count)
+	require.ErrorContains(t, c.AppendAny(row{1, 1}), "field Count: the column added 2 rows")
+	require.Zero(t, id.NumRow())
+	require.Zero(t, count.NumRow())
+}

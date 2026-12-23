@@ -310,6 +310,10 @@ func (c *column) AppendErr() error {
 	return c.appendErr
 }
 
+func (c *column) clearAppendErr() {
+	c.appendErr = nil
+}
+
 // hasKinds reports whether the column is read in the Sparse or Replicated
 // serialization.
 func (c *column) hasKinds() bool {

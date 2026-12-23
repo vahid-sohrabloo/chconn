@@ -125,6 +125,10 @@ func canAppendZero(c ColumnCore, t reflect.Type) bool {
 	return c.canAppend(reflect.Zero(t).Interface())
 }
 
+func (c *MapBase) keyAndValue() (key, value ColumnCore) {
+	return c.keyColumn, c.valueColumn
+}
+
 func (c *MapBase) AppendAny(value any) error {
 	mapVal := reflect.ValueOf(value)
 	if mapVal.Kind() != reflect.Map {

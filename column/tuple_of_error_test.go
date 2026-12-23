@@ -191,6 +191,8 @@ func TestTupleOfNames(t *testing.T) {
 	}
 	newTagged := func() ColumnCore { return NewTupleOf[tagged](NewString(), NewString()) }
 	newSame := func() ColumnCore { return NewTupleOf[same](NewString(), NewString(), NewString()) }
+	type ids struct{ UserID, User_ID string } //nolint:revive // the names differ in _ only
+	newIDs := func() ColumnCore { return NewTupleOf[ids](NewString(), NewString()) }
 	newAB := func() ColumnCore { return newOrderAB() }
 	for _, tt := range []struct {
 		col    ColumnCore
@@ -202,7 +204,8 @@ func TestTupleOfNames(t *testing.T) {
 		{newAB(), "Tuple(_A String, B_ String)", ""},
 		{newAB(), "Tuple(x String, y String)", ""},
 		{newAB(), "Tuple(x String, b String)", ""},
-		{newAB(), "Tuple(a String, A String)", ""}, // which one is field A?
+		{newAB(), "Tuple(a String, A String)", `element 2 is "A", but field 2 of column.orderAB is B and field 1 is A`},
+		{newAB(), "Tuple(a String, _a String)", `elements 1 "a" and 2 "_a" can both be field 1 (A) of column.orderAB`},
 		{newAB(), "Tuple(b String, a String)", "tuple t" + orderErr},
 		{newAB(), "Tuple(`b` String, x String)", "tuple t" + orderErr},
 		{newAB(), "Tuple(x String, a String)", `tuple t: element 2 is "a", but field 2 of column.orderAB is B and field 1 is A; ` +
@@ -215,8 +218,16 @@ func TestTupleOfNames(t *testing.T) {
 		{newTagged(), "Tuple(skip String, first String)", ""},
 		{newTagged(), "Tuple(second String, user_name String)",
 			`element 1 is "second", but field 1 of column.tagged is user_name and field 2 is Second`},
-		{newSame(), "Tuple(name2 String, userid String, x String)", ""},
-		{newSame(), "Tuple(userid String, name String, x String)",
+		{newIDs(), "Tuple(UserID String, User_ID String)", ""},
+		{newIDs(), "Tuple(x String, User_ID String)", ""},
+		{newIDs(), "Tuple(User_ID String, UserID String)",
+			`element 1 is "User_ID", but field 1 of column.ids is UserID and field 2 is User_ID`},
+		{newIDs(), "Tuple(User_ID String, x String)", `element 1 is "User_ID", but field 1 of column.ids is UserID`},
+		{newIDs(), "Tuple(UserID String, user_id String)", ""}, // UserID is taken
+		{newIDs(), "Tuple(user_id String, x String)", `element 1 "user_id" can be field 1 (UserID) or 2 (User_ID) of column.ids`},
+		{newSame(), "Tuple(name2 String, user_id String, x String)", ""},
+		{newSame(), "Tuple(name2 String, userid String, x String)", `element 2 "userid" can be field 1 (UserID) or 2 (user_id) of column.same`},
+		{newSame(), "Tuple(UserID String, name String, x String)",
 			`element 2 is "name", but field 2 of column.same is user_id and field 3 is Name`},
 	} {
 		t.Run(tt.chType, func(t *testing.T) {

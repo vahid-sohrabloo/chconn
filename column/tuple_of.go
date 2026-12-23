@@ -55,6 +55,18 @@ type tupleField struct {
 	takesAny bool
 	// custom is set for a column of another package, whose Append can do anything.
 	custom bool
+	// refusers are the columns inside the column that can refuse a value while
+	// the Append of a list or map around them has no error to return.
+	refusers []refuser
+	// canRefuse is set when a value of the field's type can be refused, and
+	// hasSize when it can have a string for a FixedString.
+	canRefuse, hasSize bool
+}
+
+// refuser is a column that keeps the error of a refused value.
+type refuser interface {
+	AppendErr() error
+	clearAppendErr()
 }
 
 // NewTupleOf create a new tuple of Tuple(T1,T2,.....,Tn) ClickHouse data type
@@ -71,8 +83,9 @@ type tupleField struct {
 // order, and that must be the order of the elements in ClickHouse. If the type
 // from the server has names, they are compared with the name of each field, or
 // its db tag, ignoring case and underscores: an insert or select returns an
-// error when an element has the name of another field. A name that no field has
-// is allowed. An embedded struct is one field. Fields that are not exported,
+// error when an element has the name of another field, or a name that could be
+// that of two fields. An exact name comes first. A name that no field has is
+// allowed. An embedded struct is one field. Fields that are not exported,
 // are named _ or have the tag db:"-" have no column: they are not written, and
 // are zero when read.
 //
@@ -84,7 +97,7 @@ type tupleField struct {
 // that error: AppendAny, AppendErr and ValidateInsert return it, and an insert
 // or select fails with it before any data is sent or read.
 func NewTupleOf[T any](columns ...ColumnCore) *TupleOf[T] {
-	c := &TupleOf[T]{Tuple: Tuple{columns: columns}}
+	c := &TupleOf[T]{Tuple: Tuple{columns: slices.Clone(columns)}}
 	if err := c.setFields(); err != nil {
 		rows := New[uint8]()
 		return &TupleOf[T]{
@@ -148,17 +161,18 @@ func (c *TupleOf[T]) setFields() error {
 				f.Name, f.Type, col, fieldTypes(col)))
 			continue
 		}
-		nested, ok := col.(interface{ refusesValues() bool })
-		c.fields[i] = tupleField{
+		field := tupleField{
 			fieldAccess: access,
 			col:         col,
 			name:        f.Name,
 			element:     elements[i],
 			offset:      f.Offset,
-			takesAny:    f.Type.Kind() == reflect.Interface || ok && nested.refusesValues(),
+			takesAny:    f.Type.Kind() == reflect.Interface,
 			custom:      isCustomColumn(col),
 		}
-		c.checked = c.checked || c.onHeap || c.fields[i].takesAny || c.fields[i].custom
+		field.setChecks()
+		c.fields[i] = field
+		c.checked = c.checked || c.onHeap || field.canRefuse || field.custom
 	}
 	if len(wrong) > 0 {
 		return errors.New(strings.Join(wrong, "; "))
@@ -178,6 +192,46 @@ func NewNestedOf[T any](columns ...ColumnCore) *Array[T] {
 func isCustomColumn(col ColumnCore) bool {
 	t := reflect.TypeOf(col)
 	return t.Kind() != reflect.Pointer || t.Elem().PkgPath() != reflect.TypeFor[Tuple]().PkgPath()
+}
+
+// setChecks finds out how the column can refuse a value of the field.
+func (f *tupleField) setChecks() {
+	if nested, ok := f.col.(interface{ refusesValues() bool }); ok && nested.refusesValues() {
+		f.takesAny = true
+	}
+	if !f.takesAny && !f.custom {
+		f.inspect(f.col)
+	}
+	f.canRefuse = f.takesAny || len(f.refusers) > 0
+}
+
+// inspect finds the refusers and FixedStrings in col.
+func (f *tupleField) inspect(col ColumnCore) {
+	switch c := col.(type) {
+	case *Variant, *Dynamic, *JSON:
+		f.refusers = append(f.refusers, col.(refuser))
+	case interface{ refusesValues() bool }:
+		if c.refusesValues() {
+			f.refusers = append(f.refusers, col.(refuser))
+		}
+		f.inspectAll(col.(interface{ Columns() []ColumnCore }).Columns()...)
+	case interface{ fixedSize() int }:
+		f.hasSize = true
+	case interface{ Column() ColumnCore }: // an Array
+		f.inspectAll(c.Column())
+	case interface {
+		keyAndValue() (key, value ColumnCore)
+	}:
+		f.inspectAll(c.keyAndValue())
+	case interface{ Columns() []ColumnCore }: // a Tuple
+		f.inspectAll(c.Columns()...)
+	}
+}
+
+func (f *tupleField) inspectAll(columns ...ColumnCore) {
+	for _, col := range columns {
+		f.inspect(col)
+	}
 }
 
 // isNilColumn reports whether col is nil, or a nil pointer.
@@ -245,6 +299,9 @@ func (c *TupleOf[T]) RowAny(row int) any {
 
 // Scan scans the row into dest: a *T, or what [Tuple.Scan] takes.
 func (c *TupleOf[T]) Scan(row int, dest any) error {
+	if isNilPointer(dest) {
+		return fmt.Errorf("scan dest is a nil %T", dest)
+	}
 	if c.broken != nil {
 		return c.broken.err
 	}
@@ -320,45 +377,81 @@ func (c *TupleOf[T]) AppendMulti(v ...T) {
 
 // appendChecked appends the field at p, or returns why its column refuses it.
 func (f *tupleField) appendChecked(p unsafe.Pointer) error {
+	rows := f.col.NumRow()
 	switch {
 	case f.custom:
-		rows := f.col.NumRow()
 		f.appendField(p)
-		if f.col.NumRow() == rows {
-			if c, ok := f.col.(interface{ AppendErr() error }); ok && c.AppendErr() != nil {
+		if added := f.col.NumRow() - rows; added != 1 {
+			f.col.Remove(rows)
+			if c, ok := f.col.(refuser); ok && c.AppendErr() != nil {
 				return c.AppendErr()
 			}
-			return errors.New("the column did not add the value")
+			return fmt.Errorf("the column added %d rows", added)
 		}
 	case f.takesAny:
 		return f.appendAnyField(p)
+	case len(f.refusers) > 0:
+		if err := f.refusedErr(); err != nil { // not of this row
+			return err
+		}
+		f.appendField(p)
+		if err := f.refusedErr(); err != nil {
+			f.col.Remove(rows)
+			for _, c := range f.refusers {
+				c.clearAppendErr()
+			}
+			return err
+		}
 	default:
 		f.appendField(p)
 	}
 	return nil
 }
 
-func (c *TupleOf[T]) canAppend(value any) bool {
-	v, ok := value.(T)
-	if p, isPointer := value.(*T); isPointer && p != nil {
-		v, ok = *p, true
+func (f *tupleField) refusedErr() error {
+	for _, c := range f.refusers {
+		if err := c.AppendErr(); err != nil {
+			return err
+		}
 	}
-	if !ok {
-		return c.broken == nil && c.Tuple.canAppend(value)
+	return nil
+}
+
+func (c *TupleOf[T]) canAppend(value any) bool {
+	if _, ok, isRow := c.fixedStringSize(value); isRow {
+		return ok
+	}
+	return c.broken == nil && c.Tuple.canAppend(value)
+}
+
+// appendsExactly reports a T or *T: other columns, such as JSON, take any struct.
+func (c *TupleOf[T]) appendsExactly(value any) bool {
+	_, ok, _ := c.fixedStringSize(value)
+	return ok
+}
+
+// fixedStringSize is the function fixedStringSize for a T or *T, and has isRow
+// false for another value.
+func (c *TupleOf[T]) fixedStringSize(value any) (size int, ok, isRow bool) {
+	p, isRow := value.(*T)
+	if v, isValue := value.(T); isValue {
+		p, isRow = &v, true
+	}
+	if !isRow || p == nil {
+		return 0, false, false
 	}
 	for i := range c.fields {
 		f := &c.fields[i]
-		if f.takesAny && !f.canAppendField(unsafe.Add(unsafe.Pointer(&v), f.offset)) {
-			return false
+		if !f.canRefuse && !f.hasSize {
+			continue
 		}
+		n, ok := fixedStringSize(f.col, f.fieldValue(unsafe.Add(unsafe.Pointer(p), f.offset)))
+		if !ok {
+			return 0, false, true
+		}
+		size = max(size, n)
 	}
-	return true
-}
-
-// appendsExactly reports a T: other columns, such as JSON, take any struct.
-func (c *TupleOf[T]) appendsExactly(value any) bool {
-	_, ok := value.(T)
-	return ok && c.canAppend(value)
+	return size, true, true
 }
 
 // AppendAny appends a T, a *T, or a slice with a value for each element.
@@ -425,36 +518,10 @@ func (c *TupleOf[T]) checkNames() error {
 	for i := range c.fields {
 		elements[i], fields[i] = string(c.elementTypes[i].Name), c.fields[i].element
 	}
-	clearSameNames(elements)
-	clearSameNames(fields)
-	for i, name := range elements {
-		if name == "" || name == fields[i] {
-			continue
-		}
-		if j := slices.Index(fields, name); j >= 0 {
-			tuple := strings.TrimSpace("tuple " + string(c.columnHeader.Name))
-			return fmt.Errorf("%s: element %d is %q, but field %d of %s is %s and field %d is %s; "+
-				"put the fields and columns in the server's order",
-				tuple, i+1, c.elementTypes[i].Name, i+1, reflect.TypeFor[T](), c.fields[i].element, j+1, c.fields[j].element)
-		}
+	if err := helper.CheckTupleNames(elements, fields, reflect.TypeFor[T]().String()); err != nil {
+		return fmt.Errorf("%s: %w", strings.TrimSpace("tuple "+string(c.columnHeader.Name)), err)
 	}
 	return nil
-}
-
-// clearSameNames puts the names in the form they are compared in, without case
-// and underscores, and clears those that are then the same: which is which is
-// not known.
-func clearSameNames(names []string) {
-	count := make(map[string]int, len(names))
-	for i, name := range names {
-		names[i] = strings.ToLower(strings.ReplaceAll(name, "_", ""))
-		count[names[i]]++
-	}
-	for i, name := range names {
-		if count[name] > 1 {
-			names[i] = ""
-		}
-	}
 }
 
 // FullType returns the type the columns make.

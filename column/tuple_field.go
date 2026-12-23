@@ -18,7 +18,7 @@ type fieldAccess interface {
 	appendField(p unsafe.Pointer)
 	// appendAnyField is AppendAny of the field.
 	appendAnyField(p unsafe.Pointer) error
-	canAppendField(p unsafe.Pointer) bool
+	fieldValue(p unsafe.Pointer) any
 }
 
 // rowAppender is what a fieldAccess uses of a column with values of type V.
@@ -42,7 +42,7 @@ func (f *typedField[V]) readField(p unsafe.Pointer, stride uintptr, n int) {
 func (f *typedField[V]) rowField(p unsafe.Pointer, row int)    { *(*V)(p) = f.Row(row) }
 func (f *typedField[V]) appendField(p unsafe.Pointer)          { f.Append(*(*V)(p)) }
 func (f *typedField[V]) appendAnyField(p unsafe.Pointer) error { return f.col.AppendAny(*(*V)(p)) }
-func (f *typedField[V]) canAppendField(p unsafe.Pointer) bool  { return f.col.canAppend(*(*V)(p)) }
+func (f *typedField[V]) fieldValue(p unsafe.Pointer) any       { return *(*V)(p) }
 
 // valueField returns the access of self for a field of type t, or nil if self
 // is not a column of t. V is the type of its Row and Append.
@@ -153,9 +153,7 @@ func (f *reflectField) appendAnyField(p unsafe.Pointer) error {
 	return f.col.AppendAny(f.at(p).Interface())
 }
 
-func (f *reflectField) canAppendField(p unsafe.Pointer) bool {
-	return f.col.canAppend(f.at(p).Interface())
-}
+func (f *reflectField) fieldValue(p unsafe.Pointer) any { return f.at(p).Interface() }
 
 // The fieldAccessFor methods. A column of the user that embeds one of these
 // columns has its method too: self is the column of the user, so its own Row and
