@@ -2,6 +2,7 @@ package column
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -710,7 +711,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		}
 		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
 		col.setTypeZone()
-		col.precision, col.ofType = precision, true
+		col.precision = precision
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 
@@ -932,6 +933,35 @@ func isNilPointer(value any) bool {
 	return v.Kind() == reflect.Pointer && v.IsNil()
 }
 
+// scanNull scans a NULL into dest: a sql.Scanner gets nil, a pointer to anything
+// else the zero value.
+func scanNull(dest any) error {
+	if dest == nil {
+		return nil // skips the value
+	}
+	if !isNilPointer(dest) {
+		if scanner, ok := dest.(sql.Scanner); ok {
+			return scanner.Scan(nil)
+		}
+		if rv := reflect.ValueOf(dest); rv.Kind() == reflect.Pointer {
+			rv.Elem().SetZero()
+			return nil
+		}
+	}
+	return ErrScanType{destType: fmt.Sprintf("%T", dest), columnType: "NULL"}
+}
+
+// scanNullAs is scanNull for a column of a known type. scan scans any value of the
+// column: a dest that cannot take one is refused for a NULL, too.
+func scanNullAs(dest any, scan func(dest any) error) error {
+	if _, ok := dest.(sql.Scanner); !ok && !isNilPointer(dest) {
+		if err := scan(dest); err != nil {
+			return err
+		}
+	}
+	return scanNull(dest)
+}
+
 // scanIntoPointer handles a nullable scan into dest of the form **X: nil for a null row,
 // otherwise a new X filled by scan. It returns false if dest has another form.
 func scanIntoPointer(dest any, isNil bool, scan func(dest any) error) (bool, error) {
@@ -939,11 +969,17 @@ func scanIntoPointer(dest any, isNil bool, scan func(dest any) error) (bool, err
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Pointer {
 		return false, nil
 	}
+	p := reflect.New(rv.Elem().Type().Elem())
 	if isNil {
-		rv.Elem().Set(reflect.Zero(rv.Elem().Type()))
+		// A type that cannot take a value is refused. A sql.Scanner is not called.
+		if _, ok := reflect.TypeAssert[sql.Scanner](p); !ok {
+			if err := scan(p.Interface()); err != nil {
+				return true, err
+			}
+		}
+		rv.Elem().SetZero()
 		return true, nil
 	}
-	p := reflect.New(rv.Elem().Type().Elem())
 	if err := scan(p.Interface()); err != nil {
 		return true, err
 	}
