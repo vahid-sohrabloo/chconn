@@ -186,6 +186,7 @@ func (fr *FileReader) ReadBlockInto(cols ...column.ColumnCore) (int, error) {
 			return 0, io.EOF
 		}
 		if err != nil {
+			resetAfter(err, cols)
 			return 0, err
 		}
 		if _, _, _, err := readBlockFromBytes(plain, cols); err != nil {

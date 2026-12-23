@@ -60,8 +60,6 @@ func NewLC[T comparable](dictColumn Column[T]) *LowCardinality[T] {
 }
 
 // Data get all the data in current block as a slice.
-//
-// NOTE: the return slice only valid in current block, if you want to use it after, you should copy it. or use Read
 func (c *LowCardinality[T]) Data() []T {
 	result := make([]T, c.NumRow())
 	for i, k := range c.keys {
@@ -381,12 +379,16 @@ func (c *LowCardinality[T]) endBatchDelete() {
 
 // Dicts get dictionary data
 // each key is an index of the dictionary
+//
+// NOTE: the next block overwrites the slice.
 func (c *LowCardinality[T]) Dicts() []T {
 	return c.readDict
 }
 
 // Keys get keys of data
 // each key is an index of the dictionary
+//
+// NOTE: the next block overwrites the slice.
 func (c *LowCardinality[T]) Keys() []uint32 {
 	return c.keys
 }

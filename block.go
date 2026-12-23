@@ -158,6 +158,12 @@ func (b *block) readDataColumnHeader(h *column.ColumnHeader, col column.ColumnCo
 	return nil
 }
 
+func resetColumns(columns []column.ColumnCore) {
+	for _, col := range columns {
+		col.Reset()
+	}
+}
+
 // sameBytes returns held when it holds read, and a copy of read otherwise; nil
 // for nothing read, as before.
 func sameBytes(held, read []byte) []byte {
@@ -170,7 +176,13 @@ func sameBytes(held, read []byte) []byte {
 	return bytes.Clone(read)
 }
 
-func (b *block) readColumnsData(needValidateData bool, columns ...column.ColumnCore) error {
+func (b *block) readColumnsData(needValidateData bool, columns ...column.ColumnCore) (err error) {
+	defer func() {
+		if err != nil {
+			// Part of this block over the last one.
+			resetColumns(columns)
+		}
+	}()
 	b.c.reader.SetCompress(b.c.compress)
 	defer b.c.reader.SetCompress(false)
 	if cap(b.dataHeaders) < len(columns) {

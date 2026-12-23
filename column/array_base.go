@@ -297,7 +297,7 @@ func (c *ArrayBase) Reset() {
 }
 
 // Offsets return all the offsets in current block
-// Note: Only available in the current block
+// Note: Only available in the current block, the next one overwrites the slice
 func (c *ArrayBase) Offsets() []uint64 {
 	return c.offsetColumn.Data()
 }

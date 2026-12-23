@@ -34,8 +34,6 @@ func NewDateNullable[T DateType[T]](dataColumn *Date[T]) *DateNullable[T] {
 }
 
 // Data get all the data in current block as a slice.
-//
-// NOTE: the return slice only valid in current block, if you want to use it after, you should copy it. or use Read
 // A NULL is the zero time.
 func (c *DateNullable[T]) Data() []time.Time {
 	return c.zeroNulls(c.dataColumn.Data())
@@ -173,6 +171,8 @@ func (c *DateNullable[T]) ReadNil(value []bool) []bool {
 }
 
 // DataNil get all nil state in this block
+//
+// NOTE: the next block overwrites the slice.
 func (c *DateNullable[T]) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }

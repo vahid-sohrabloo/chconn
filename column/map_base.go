@@ -450,7 +450,7 @@ func (c *MapBase) Reset() {
 	c.offset = 0
 }
 
-// Offsets return all the offsets in current block
+// Offsets return all the offsets in current block. The next block overwrites the slice.
 func (c *MapBase) Offsets() []uint64 {
 	return c.offsetColumn.Data()
 }

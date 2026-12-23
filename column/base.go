@@ -51,6 +51,7 @@ type Base[T BaseType] struct {
 	kind                 reflect.Kind
 	rtype                reflect.Type
 	values               []T
+	aliased              bool // values is memory of the caller of ReadFromBytes
 	params               []any
 	decimalType          decimalType
 	isEnum8              bool
@@ -75,7 +76,8 @@ func New[T BaseType]() *Base[T] {
 
 // Data get all the data in current block as a slice.
 //
-// NOTE: the return slice only valid in current block, if you want to use it after, you should copy it. or use Read
+// NOTE: the slice is the memory of the column, and the next block OVERWRITES it. To keep the values,
+// copy the slice or use Read.
 func (c *Base[T]) Data() []T {
 	return c.values
 }
@@ -108,6 +110,7 @@ func (c *Base[T]) Append(v T) {
 //
 // NOTE: Row number start from zero
 func (c *Base[T]) SetAt(row int, v T) {
+	c.unalias()
 	c.values[row] = v
 }
 
@@ -152,6 +155,7 @@ func (c *Base[T]) AppendMulti(v ...T) {
 //
 // its equal to data = data[:n]
 func (c *Base[T]) Remove(n int) {
+	c.unalias()
 	if c.NumRow() == 0 || c.NumRow() <= n {
 		return
 	}
@@ -161,6 +165,7 @@ func (c *Base[T]) Remove(n int) {
 
 // Delete removes rows in the range [start, end) from the column.
 func (c *Base[T]) Delete(start, end int) {
+	c.unalias()
 	if c.NumRow() == 0 || c.NumRow() <= start {
 		return
 	}
@@ -174,6 +179,7 @@ func (c *Base[T]) Delete(start, end int) {
 }
 
 func (c *Base[T]) startBatchDelete() {
+	c.unalias()
 	c.indexRemoveKeepIndex = 0
 }
 
@@ -192,6 +198,7 @@ func (c *Base[T]) endBatchDelete() {
 
 // Remove inserted values
 func (c *Base[T]) DeleteFunc(del func(row int) bool) {
+	c.unalias()
 	if c.NumRow() == 0 {
 		return
 	}
@@ -240,7 +247,19 @@ func (c *Base[T]) LowCardinality[R interface{ *LowCardinality[T] }]() R {
 // If an error occurs, you can safely call insert again.
 func (c *Base[T]) Reset() {
 	c.numRow = 0
+	if c.aliased {
+		// Memory of the caller, which is not to be written to.
+		c.values, c.aliased = nil, false
+		return
+	}
 	c.values = c.values[:0]
+}
+
+// unalias copies values before a change when it is the caller's ReadFromBytes buffer.
+func (c *Base[T]) unalias() {
+	if c.aliased {
+		c.values, c.aliased = slices.Clone(c.values), false
+	}
 }
 
 // SetWriteBufferSize set write buffer (number of rows)
@@ -260,6 +279,7 @@ func (c *Base[T]) ReadRaw(num int) error {
 	c.Reset()
 	c.numRow = num
 	if err := c.readBuffer(); err != nil {
+		c.Reset() // part of this block over the last one
 		return fmt.Errorf("read data: %w", err)
 	}
 	c.readBufferHook()
@@ -269,6 +289,7 @@ func (c *Base[T]) ReadRaw(num int) error {
 // gather replaces the rows by the rows idx names, in order; -1 is the
 // default value.
 func (c *Base[T]) gather(idx []int) {
+	c.unalias()
 	out := helper.ResetSlice(c.gatherData, len(idx), false)
 	var zero T
 	for i, j := range idx {
@@ -284,7 +305,7 @@ func (c *Base[T]) gather(idx []int) {
 
 func (c *Base[T]) readBuffer() error {
 	var err error
-	c.values, err = readValues(c.r, c.values, c.numRow, c.size, true)
+	c.values, err = readValues(c.r, c.values, c.numRow, c.size, false)
 	c.numRow = len(c.values)
 	return err
 }

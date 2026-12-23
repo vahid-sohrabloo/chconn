@@ -62,6 +62,8 @@ type ColumnCore interface {
 // It extends [ColumnCore] with type-safe data access methods for reading and appending values.
 type Column[T any] interface {
 	ColumnCore
+	// Data returns the rows of the current block. For a column of numbers it is the memory of the
+	// column, which the next block overwrites: copy the slice or use Read to keep the values.
 	Data() []T
 	Read([]T) []T
 	Row(int) T

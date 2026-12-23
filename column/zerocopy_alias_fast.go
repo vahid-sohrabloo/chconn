@@ -10,5 +10,6 @@ func (c *Base[T]) readFromBytesAlias(num int, data []byte) {
 		c.values = nil
 		return
 	}
+	c.aliased = true
 	c.values = unsafe.Slice((*T)(unsafe.Pointer(&data[0])), num)
 }

@@ -83,7 +83,7 @@ func (c *FixedString) RowBytes(row int) []byte {
 }
 
 func (c *FixedString) rowBytes(row int) []byte {
-	return c.vals[row*c.size : (row+1)*c.size]
+	return c.vals[row*c.size : (row+1)*c.size : len(c.vals)]
 }
 
 // RowAny returns the value of the given row as a string.
@@ -416,6 +416,7 @@ func (c *FixedString) ReadRaw(num int) error {
 	}
 	var err error
 	if c.vals, err = readValues(c.r, c.vals, num*c.size, 1, false); err != nil {
+		c.Reset() // part of this block over the last one
 		return fmt.Errorf("read data: %w", err)
 	}
 	return nil
