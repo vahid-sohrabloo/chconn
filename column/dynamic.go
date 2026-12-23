@@ -473,7 +473,7 @@ func (c *Dynamic) Scan(row int, dest any) error {
 	if c.withDynamicColumn && !c.readMode {
 		col, colRow := c.appendedRow(row)
 		if col == nil {
-			return nil
+			return scanNull(dest)
 		}
 		return col.Scan(colRow, dest)
 	}

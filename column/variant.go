@@ -603,7 +603,7 @@ func (c *Variant) RowPos(row int) (columnIndex uint8, columnRow int) {
 func (c *Variant) Scan(row int, dest any) error {
 	columnIndex, columnRow := c.RowPos(row)
 	if columnRow == -1 {
-		return nil
+		return scanNull(dest)
 	}
 	return c.columns[columnIndex].Scan(columnRow, dest)
 }
