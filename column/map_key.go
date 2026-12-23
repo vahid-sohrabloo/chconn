@@ -43,8 +43,8 @@ func hashableKey(v any) any {
 	if val.Kind() == reflect.Array {
 		return itemsKey(val.Len(), val.Index)
 	}
-	for i := range val.NumField() {
-		if !val.Field(i).CanInterface() {
+	for _, field := range val.Fields() {
+		if !field.CanInterface() {
 			return &v
 		}
 	}

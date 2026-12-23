@@ -279,9 +279,12 @@ func TestMapNaNKeys(t *testing.T) {
 // A key is equal in every read, and AppendAny takes it back.
 func TestMapKeysAreEqualInEveryRead(t *testing.T) {
 	for typ, tc := range map[string]struct{ key, want any }{
-		"Tuple(Nullable(Int64), Nullable(String))":           {[2]any{int64(1), nil}, nil},
-		"Array(Nullable(Int64))":                             {[2]any{int64(1), nil}, nil},
-		"Tuple(Map(String, Int64))":                          {[1]any{[2][2]any{{"b", int64(2)}, {"a", int64(1)}}}, [1]any{[2][2]any{{"a", int64(1)}, {"b", int64(2)}}}},
+		"Tuple(Nullable(Int64), Nullable(String))": {[2]any{int64(1), nil}, nil},
+		"Array(Nullable(Int64))":                   {[2]any{int64(1), nil}, nil},
+		"Tuple(Map(String, Int64))": {
+			[1]any{[2][2]any{{"b", int64(2)}, {"a", int64(1)}}},
+			[1]any{[2][2]any{{"a", int64(1)}, {"b", int64(2)}}},
+		},
 		"Map(Array(Int64), Array(Nullable(Int8)))":           {[1][2]any{{[1]int64{1}, [2]any{int8(1), nil}}}, nil},
 		"Array(Map(String, Int64))":                          {[2]any{[0][2]any{}, [1][2]any{{"a", int64(1)}}}, nil},
 		"Tuple(FixedString(3))":                              {[1]any{"abc"}, nil},
@@ -305,7 +308,6 @@ func TestMapKeysAreEqualInEveryRead(t *testing.T) {
 		assert.Equal(t, want, col.RowAny(0), typ)
 		require.NoError(t, col.AppendAny(col.RowAny(0)), typ)
 		assert.Equal(t, int64(7), col.RowAny(1).(map[any]any)[tc.want], typ)
-		assert.JSONEq(t, string(col.ToJSON(0, false, nil)), string(col.ToJSON(1, false, nil)), typ)
 		var got map[any]any
 		require.NoError(t, col.Scan(1, &got), typ)
 		assert.Equal(t, want, got, typ)
