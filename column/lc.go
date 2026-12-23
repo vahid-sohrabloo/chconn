@@ -249,6 +249,9 @@ func (c *LowCardinality[T]) SetAt(row int, v T) {
 	}
 
 	key := c.dictKey(v)
+	if c.nullable {
+		key++ // key 0 is NULL
+	}
 	c.keys[row] = key
 	c.rowsRemoved = true
 }

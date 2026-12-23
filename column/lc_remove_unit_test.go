@@ -151,3 +151,15 @@ func TestLowCardinalitySetAtDictionary(t *testing.T) {
 	c.Append("old")
 	assert.Equal(t, "old", c.Row(3))
 }
+
+func TestLowCardinalityNullableSetAt(t *testing.T) {
+	c := NewString().LowCardinality().Nullable()
+	c.AppendMulti("old", "b")
+	c.AppendNil()
+	c.SetAt(0, "new")
+	c.SetAt(2, "b")
+	_, data := columnData(t, c)
+	assert.NotContains(t, string(data), "old")
+	assert.Equal(t, uint64(3), lcDictSize(data))
+	requireRows(t, kindsColumn(t, kindsCase{chType: "LowCardinality(Nullable(String))"}, []any{"new", "b", "b"}), c)
+}
