@@ -337,6 +337,8 @@ out. The older `NewTuple2` to `NewTuple5` do not check the names.
 An embedded struct is one field, for one `NewTupleOf` column. If a field does not have the
 type of its column, `NewTupleOf` does not panic: the insert or select returns the error.
 
+`NewTuple1` to `NewTuple5` and `NewNested1` to `NewNested5` are deprecated, and will be removed in v4.
+
 ### Compression
 
 ```go
