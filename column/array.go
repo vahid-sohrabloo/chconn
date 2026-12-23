@@ -156,8 +156,15 @@ func (c *Array[T]) appendsExactly(value any) bool {
 	return ok && c.canAppend(value)
 }
 
+func (c *Array[T]) tryAppend(v []T) error {
+	return appendItems(&c.ArrayBase, v)
+}
+
 func (c *Array[T]) AppendAny(value any) error {
 	if v, ok := value.([]T); ok {
+		if c.canRefuse() {
+			return c.tryAppend(v)
+		}
 		c.Append(v)
 		return nil
 	}

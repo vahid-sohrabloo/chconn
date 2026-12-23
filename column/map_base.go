@@ -82,6 +82,10 @@ func (c *MapBase) AppendLen(v int) {
 	c.offsetColumn.Append(c.offset)
 }
 
+func (c *MapBase) canRefuse() bool {
+	return c.keyColumn.canRefuse() || c.valueColumn.canRefuse()
+}
+
 func (c *MapBase) canAppend(value any) bool {
 	mapVal := reflect.ValueOf(value)
 	if mapVal.Kind() != reflect.Map {

@@ -156,7 +156,7 @@ func TestJSONReadSharedDataMutations(t *testing.T) {
 	encoded := func(s string) string {
 		return string([]byte{byte(helper.BinaryTypeIndexString), byte(len(s))}) + s
 	}
-	for _, version := range []uint64{jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion, jsonObjectV3SerializationVersion} {
+	for _, version := range []uint64{jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion} {
 		for _, mutation := range []string{"append", "delete", "deleteFunc", "remove", "reset"} {
 			t.Run(fmt.Sprintf("v%d/%s", version, mutation), func(t *testing.T) {
 				src := NewJSON()

@@ -22,12 +22,11 @@ const (
 	// STRING=1: string mode
 	// V2=2: object mode without max_dynamic_paths
 	// FLATTENED=3: flattened mode
-	// V3=4: object mode with shared data
+	// V3=4: only in the parts of a MergeTree table, not supported
 	jsonObjectV1SerializationVersion  = uint64(0)
 	jsonStringSerializationVersion    = uint64(1)
 	jsonObjectV2SerializationVersion  = uint64(2)
 	jsonFlattenedSerializationVersion = uint64(3)
-	jsonObjectV3SerializationVersion  = uint64(4)
 	jsonUnsetSerializationVersion     = ^uint64(0)
 )
 
@@ -249,13 +248,13 @@ func (c *JSON) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo)
 	if err != nil {
 		return fmt.Errorf("json: read serialization version: %w", err)
 	}
-	c.serializationVersion = version
 
 	switch version {
 	case jsonStringSerializationVersion:
+		c.serializationVersion = version
 		return c.jsonStrings.ReadHeader(r, serverInfo)
-	case jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion,
-		jsonObjectV3SerializationVersion:
+	case jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion:
+		c.serializationVersion = version
 		return c.decodeObjectHeader(r, serverInfo)
 	default:
 		return fmt.Errorf("json: unsupported serialization version %d", version)
@@ -265,7 +264,6 @@ func (c *JSON) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo)
 // maxJSONDynamicPaths is the server's hard limit on max_dynamic_paths.
 const maxJSONDynamicPaths = 10000
 
-//nolint:gocyclo
 func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
 	// V1 (version 0) has an extra max_dynamic_paths field before the path count
 	if c.serializationVersion == jsonObjectV1SerializationVersion {
@@ -274,18 +272,6 @@ func (c *JSON) decodeObjectHeader(r *readerwriter.Reader, serverInfo *shared.Ser
 			return fmt.Errorf("json: read max_dynamic_paths: %w", err)
 		}
 		c.maxDynamicPaths = maxDynPaths
-	}
-
-	// V3 (version 4) has shared data version and a statistics flag
-	if c.serializationVersion == jsonObjectV3SerializationVersion {
-		// Read shared data serialization version (uint64)
-		if _, err := r.Uint64(); err != nil {
-			return fmt.Errorf("json: read shared data version: %w", err)
-		}
-		// Read statistics flag (bool as uint8)
-		if _, err := r.ReadByte(); err != nil {
-			return fmt.Errorf("json: read statistics flag: %w", err)
-		}
 	}
 
 	// Read number of dynamic paths
@@ -489,7 +475,10 @@ func (c *JSON) AppendAny(v any) error {
 			rv = rv.Elem()
 		}
 		if rv.Kind() == reflect.Struct {
-			jv, err := structToJSONValue(rv)
+			if c.rows == 0 {
+				c.takeTypedPaths()
+			}
+			jv, err := c.structToJSONValue(rv)
 			if err != nil {
 				return err
 			}
@@ -522,21 +511,9 @@ func (c *JSON) appendJSONValue(jv *JSONValue) error {
 	if c.rows == 0 {
 		c.takeTypedPaths()
 	}
-	rows, paths := c.rows, len(c.dynamicPaths)
 	c.rows++
 	if err := c.appendPaths(jv); err != nil {
-		c.rows = rows
-		for _, col := range c.typedColumns {
-			col.Remove(rows)
-		}
-		for _, path := range c.dynamicPaths[paths:] {
-			delete(c.dynamicPathIndex, path)
-		}
-		c.dynamicPaths = c.dynamicPaths[:paths]
-		c.dynamicColumns = c.dynamicColumns[:paths]
-		for _, col := range c.dynamicColumns {
-			col.Remove(rows)
-		}
+		c.Remove(c.rows - 1)
 		return err
 	}
 	c.preHookAppend()
@@ -586,8 +563,11 @@ func (c *JSON) appendPaths(jv *JSONValue) error {
 }
 
 func (c *JSON) appendMap(m map[string]any) error {
+	if c.rows == 0 {
+		c.takeTypedPaths()
+	}
 	flat := make(map[string]any, len(m))
-	if err := flattenMap(m, flat); err != nil {
+	if err := c.flattenMap(m, flat); err != nil {
 		return err
 	}
 	jv := &JSONValue{valuesByPath: flat}
@@ -599,6 +579,7 @@ func (c *JSON) appendToDynamic(path string, val any) error {
 	if !ok {
 		// Create new dynamic column for this path
 		dynamicCol := NewDynamic()
+		dynamicCol.pathRow = c.rows
 		idx = len(c.dynamicPaths)
 		c.dynamicPaths = append(c.dynamicPaths, path)
 		c.dynamicColumns = append(c.dynamicColumns, dynamicCol)
@@ -616,7 +597,7 @@ func (c *JSON) appendToDynamic(path string, val any) error {
 // nil pointer, what another pointer points to, and an int or uint as 64 bits.
 func dynamicPathValue(val any) any {
 	rv := reflect.ValueOf(val)
-	for rv.Kind() == reflect.Pointer {
+	for n := 0; rv.Kind() == reflect.Pointer && n < maxJSONPathDepth; n++ { // a pointer can point to itself
 		if rv.IsNil() {
 			return nil
 		}
@@ -676,34 +657,61 @@ func (c *JSON) NumRow() int {
 // Go types of a SharedVariant: a date is a time.Time, an array an []any. The error is that of the first
 // shared value that cannot be decoded, which is nil in the map.
 func (c *JSON) rowObject(row int) (map[string]any, error) {
-	n := c.sharedPathCount(row)
+	return c.rowObjectBelow(row, "")
+}
+
+// rowObjectBelow is rowObject for the paths that start with prefix, without it. With
+// a prefix it leaves NULLs out.
+func (c *JSON) rowObjectBelow(row int, prefix string) (map[string]any, error) {
 	pooled := jsonLeaves.Get().(*[]jsonLeaf)
-	leaves := (*pooled)[:0]
-	for i, path := range c.typedPaths {
-		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.typedColumns[i].RowAny(row)})
-	}
-	for i, path := range c.dynamicPaths {
-		if c.dynamicColumns[i].RowIsNil(row) {
-			continue
-		}
-		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.dynamicColumns[i].RowAny(row)})
-	}
-	var firstErr error
-	keys := newJSONKeys(1)
-	for path, data := range c.sharedPaths(row) {
-		val, err := decodeSharedKeys(data, newJSONKeys(n), c.zone.loc)
-		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("json: path %q: %w", path, err)
-		}
-		leaves = append(leaves, jsonLeaf{path, keys.split(path), val})
-	}
+	leaves, err := c.rowLeaves(row, prefix, (*pooled)[:0])
 	obj := jsonRow(leaves)
 	if cap(leaves) <= 1024 { // one long row is not worth keeping
 		clear(leaves)
 		*pooled = leaves
 		jsonLeaves.Put(pooled)
 	}
-	return obj, firstErr
+	return obj, err
+}
+
+// rowLeaves appends the values of rowObjectBelow and their paths to leaves.
+func (c *JSON) rowLeaves(row int, prefix string, leaves []jsonLeaf) ([]jsonLeaf, error) {
+	n := c.sharedPathCount(row)
+	start, end := c.typedWith(prefix)
+	var firstErr error
+	for i := start; i < end; i++ {
+		path, val := c.typedPaths[i][len(prefix):], c.typedColumns[i].RowAny(row)
+		if prefix != "" && isNilPointer(val) {
+			if err := c.typedColumns[i].Scan(row, new(any)); err != nil && firstErr == nil {
+				firstErr = fmt.Errorf("json: path %q: %w", prefix+path, err)
+			}
+			continue
+		}
+		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), val})
+	}
+	for i, path := range c.dynamicPaths {
+		path, ok := strings.CutPrefix(path, prefix)
+		if !ok || c.dynamicColumns[i].RowIsNil(row) {
+			continue
+		}
+		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.dynamicColumns[i].RowAny(row)})
+	}
+	keys := newJSONKeys(1)
+	for path, data := range c.sharedPaths(row) {
+		path, ok := strings.CutPrefix(path, prefix)
+		if !ok {
+			continue
+		}
+		val, err := decodeSharedKeys(data, newJSONKeys(n), c.zone.loc)
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("json: path %q: %w", prefix+path, err)
+		}
+		if prefix != "" && val == nil {
+			continue
+		}
+		leaves = append(leaves, jsonLeaf{path, keys.split(path), val})
+	}
+	return leaves, firstErr
 }
 
 // sharedPathCount returns how many paths of the row are in the shared data.
@@ -774,6 +782,10 @@ func (c *JSON) RowAny(row int) any {
 }
 
 func (c *JSON) Scan(row int, dest any) error {
+	if isNilPointer(dest) {
+		//nolint:err113
+		return fmt.Errorf("json: cannot scan into a nil %T", dest)
+	}
 	if c.isStringSerialization() {
 		return c.jsonStrings.Scan(row, dest)
 	}
@@ -799,14 +811,23 @@ func (c *JSON) Scan(row int, dest any) error {
 			obj, err := c.rowObject(row)
 			*d = obj
 			return err
+		case *JSONValue:
+			*d = JSONValue{}
+			return c.scanIntoJSONValue(row, d, "")
 		default:
 			// Try struct scan via reflection
 			rv := reflect.ValueOf(dest)
 			if rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Struct {
-				return c.scanIntoStruct(row, rv)
+				return c.scanIntoStruct(row, rv, "")
 			}
 			if rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Map {
 				return c.scanIntoMap(row, rv.Elem())
+			}
+			if isPointerCycle(rv.Type()) {
+				return fmt.Errorf("json: unsupported scan destination %T", dest)
+			}
+			if ok, err := scanIntoPointer(dest, false, func(d any) error { return c.Scan(row, d) }); ok {
+				return err
 			}
 			return fmt.Errorf("json: unsupported scan destination %T", dest)
 		}
@@ -1055,10 +1076,6 @@ func (c *JSON) HeaderWriter(w *readerwriter.Writer) {
 		if version == jsonObjectV1SerializationVersion {
 			w.Uvarint(maxPaths)
 		}
-		if version == jsonObjectV3SerializationVersion {
-			w.Uint64(0)
-			w.Uint8(0)
-		}
 		w.Uvarint(uint64(len(c.write.dynamic)))
 		for _, i := range c.write.dynamic {
 			w.String(c.dynamicPaths[i])
@@ -1091,6 +1108,13 @@ func (c *JSON) Remove(n int) {
 		c.jsonStrings.Remove(n)
 		return
 	}
+	// The paths that only rows removed have.
+	paths := len(c.dynamicPaths)
+	for paths > 0 && c.dynamicColumns[paths-1].pathRow > n {
+		paths--
+		delete(c.dynamicPathIndex, c.dynamicPaths[paths])
+	}
+	c.dynamicPaths, c.dynamicColumns = c.dynamicPaths[:paths], c.dynamicColumns[:paths]
 	for _, col := range c.typedColumns {
 		col.Remove(n)
 	}
@@ -1339,11 +1363,22 @@ func (c *JSON) Array() *Array[any] {
 }
 
 func (c *JSON) Elem(arrayLevel int, nullable bool) ColumnCore {
+	if arrayLevel > 0 {
+		return elemOfArray(c.Array(), arrayLevel-1)
+	}
 	return c
 }
 
 func (c *JSON) writeBinaryDataTo(w *readerwriter.Writer) {
 	w.Uint8(uint8(helper.BinaryTypeIndexJSON))
+}
+
+func (c *JSON) canRefuse() bool {
+	return true
+}
+
+func (c *JSON) tryAppend(v any) error {
+	return c.AppendAny(v)
 }
 
 func (c *JSON) canAppend(value any) bool {
@@ -1373,7 +1408,7 @@ func (c *JSON) isStringSerialization() bool {
 
 func (c *JSON) isObjectSerialization() bool {
 	switch c.serializationVersion {
-	case jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion, jsonObjectV3SerializationVersion:
+	case jsonObjectV1SerializationVersion, jsonObjectV2SerializationVersion:
 		return true
 	}
 	return false

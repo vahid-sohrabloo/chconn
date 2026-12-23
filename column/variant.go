@@ -253,6 +253,29 @@ func (c *Variant) Append(v any) {
 	}
 }
 
+func (c *Variant) canRefuse() bool {
+	return true
+}
+
+func (c *Variant) tryAppend(v any) error {
+	return c.AppendAny(v)
+}
+
+// memberFor returns the first member that takes a value of this type, or nil.
+func (c *Variant) memberFor(value any) ColumnCore {
+	// A member of the value's own Go type comes first: Date and Decimal members
+	// also accept an int64, which belongs in an Int64 member.
+	if col := c.exactMember(value); col != nil {
+		return col
+	}
+	for _, col := range c.columns {
+		if col.canAppend(value) {
+			return col
+		}
+	}
+	return nil
+}
+
 func (c *Variant) canAppend(value any) bool {
 	if value == nil {
 		return true
@@ -351,15 +374,8 @@ func (c *Variant) AppendAny(value any) error {
 			return c.appendTo(col, value)
 		}
 	}
-	// A member of the value's own Go type comes first: Date and Decimal members
-	// also accept an int64, which belongs in an Int64 member.
-	if col := c.exactMember(value); col != nil {
+	if col := c.memberFor(value); col != nil {
 		return c.appendTo(col, value)
-	}
-	for _, col := range c.columns {
-		if col.canAppend(value) {
-			return c.appendTo(col, value)
-		}
 	}
 
 	if col, _ := c.fixedStringFor(value); col != nil {

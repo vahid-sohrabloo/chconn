@@ -80,6 +80,10 @@ func (c *Tuple1[T]) canAppend(value any) bool {
 	return c.col1.canAppend(value)
 }
 
+func (c *Tuple1[T]) tryAppend(v T) error {
+	return tryAppend(c.col1, v)
+}
+
 func (c *Tuple1[T]) AppendAny(value any) error {
 	return c.col1.AppendAny(value)
 }
