@@ -176,18 +176,24 @@ func (c *Date[T]) canAppend(value any) bool {
 }
 
 func (c *Date[T]) timeRank(times valueTimes, side string) int {
-	const outOfRange = 100
+	// Above all, a column that keeps every time as it is; then one whose range
+	// reaches them; then the one with the most precision.
+	const inRange, exact = 100, 10_000
+	if len(times[side]) == 0 {
+		return 0
+	}
 	var zero T
-	rank, cut := outOfRange+1, 48*time.Hour // of a day, in any time zone
+	rank, cut := 1, 48*time.Hour // of a day, in any time zone
 	switch any(zero).(type) {
 	case types.DateTime64:
 		// Exactly the digits past the precision.
-		rank, cut = outOfRange+4+c.precision, time.Second/time.Duration(math.Pow10(c.precision))
+		rank, cut = 4+c.precision, time.Second/time.Duration(math.Pow10(c.precision))
 	case types.DateTime:
-		rank, cut = outOfRange+3, time.Second
+		rank, cut = 3, time.Second
 	case types.Date32:
-		rank = outOfRange + 2
+		rank = 2
 	}
+	allInRange, allExact := true, true
 	for _, t := range times[side] {
 		// Out of range, a value is the nearest one the type has. 0 is read as
 		// no time, not as 1970.
@@ -195,9 +201,15 @@ func (c *Date[T]) timeRank(times valueTimes, side string) int {
 		if v := zero.FromTime(t, c.precision); v != zero {
 			held = v.ToTime(time.UTC, c.precision)
 		}
-		if held.Sub(t).Abs() >= cut {
-			return rank - outOfRange
-		}
+		lost := held.Sub(t).Abs()
+		allInRange = allInRange && lost < cut
+		allExact = allExact && lost == 0
+	}
+	if allInRange {
+		rank += inRange
+	}
+	if allExact {
+		rank += exact
 	}
 	return rank
 }

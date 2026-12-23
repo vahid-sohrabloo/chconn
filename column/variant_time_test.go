@@ -73,6 +73,20 @@ func TestVariantTimeMember(t *testing.T) {
 		time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC): time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC),
 	}))
 	assert.Equal(t, 1, apart.NumRow())
+	// A side without times does not count, and precision only where it is used.
+	old := NewMap(NewDate[types.Date32](), New[int64]())
+	v = NewVariant(NewMap(NewDate[types.Date](), NewDate[types.DateTime]()), old)
+	require.NoError(t, v.AppendAny(map[time.Time]int64{time.Date(1960, 1, 1, 0, 0, 0, 0, time.UTC): 1}))
+	assert.Equal(t, 1, old.NumRow())
+	dt64 := func(precision int) *Date[types.DateTime64] {
+		return NewDate[types.DateTime64]().SetPrecision(precision)
+	}
+	fits := NewMap(dt64(6), dt64(4))
+	v = NewVariant(NewMap(dt64(9), dt64(3)), fits)
+	require.NoError(t, v.AppendAny(map[time.Time]time.Time{
+		time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC): time.Date(2280, 1, 1, 0, 0, 0, 123_400_000, time.UTC),
+	}))
+	assert.Equal(t, 1, fits.NumRow())
 	v = NewVariant(nano, milli)
 	require.NoError(t, v.AppendAny(time.Date(2262, 4, 11, 23, 47, 17, 0, time.UTC))) // 145 ms past nanoseconds
 	assert.Equal(t, 1, milli.NumRow())
