@@ -19,12 +19,13 @@ func IsEnum8(chType []byte) bool {
 // its parentheses.
 func ExtractEnum(data []byte) (map[int16]string, error) {
 	names := make(map[int16]string)
+	data = bytes.TrimSpace(data)
 	for len(data) > 0 {
 		name, rest, err := quotedName(data)
 		if err != nil {
 			return nil, err
 		}
-		rest, ok := bytes.CutPrefix(bytes.TrimLeft(rest, " "), []byte("="))
+		rest, ok := bytes.CutPrefix(bytes.TrimSpace(rest), []byte("="))
 		if !ok {
 			return nil, fmt.Errorf("invalid enum: no = after %q", name)
 		}
@@ -34,7 +35,7 @@ func ExtractEnum(data []byte) (map[int16]string, error) {
 			return nil, fmt.Errorf("invalid enum id of %q: %s", name, number)
 		}
 		names[int16(id)] = name
-		data = bytes.TrimLeft(next, " ")
+		data = bytes.TrimSpace(next)
 		if more && len(data) == 0 {
 			return nil, fmt.Errorf("invalid enum: nothing after the last comma")
 		}
