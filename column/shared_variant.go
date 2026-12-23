@@ -134,7 +134,28 @@ type sharedType struct {
 	precision, scale uint8
 	loc              *time.Location
 	enums            map[int16]string
+	// geo is the Go type of a geo type's values.
+	geo reflect.Type
 }
+
+// sharedGeoTypes are the types the server sends by their name.
+var sharedGeoTypes = func() map[string]sharedType {
+	float := sharedType{idx: helper.BinaryTypeIndexFloat64}
+	point := sharedType{
+		idx:   helper.BinaryTypeIndexUnnamedTuple,
+		elems: []sharedType{float, float},
+		geo:   reflect.TypeFor[types.Point](),
+	}
+	array := func(t sharedType) sharedType {
+		return sharedType{idx: helper.BinaryTypeIndexArray, elems: []sharedType{t}, geo: reflect.SliceOf(t.geo)}
+	}
+	line := array(point)
+	lines := array(line)
+	return map[string]sharedType{
+		"Point": point, "Ring": line, "LineString": line,
+		"Polygon": lines, "MultiLineString": lines, "MultiPolygon": array(lines),
+	}
+}()
 
 // sharedReader reads one shared value: a binary-encoded type, then a value of
 // that type in its binary (RowBinary) encoding.
@@ -329,7 +350,7 @@ func (r *sharedReader) elems(depth, n int, named bool) ([]sharedType, []string, 
 
 // readType reads one binary-encoded data type.
 //
-//nolint:gocyclo
+//nolint:gocyclo,funlen
 func (r *sharedReader) readType(depth int) (sharedType, error) {
 	if depth > sharedMaxDepth {
 		//nolint:err113
@@ -413,11 +434,30 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 			//nolint:err113
 			return t, fmt.Errorf("shared variant: unknown Interval kind %d", kind)
 		}
+	case helper.BinaryTypeIndexCustom:
+		return r.readGeoType()
 	default:
-		//nolint:err113
-		return t, fmt.Errorf("shared variant: unsupported binary type 0x%02x", tag)
+		return t, errSharedType(t.idx)
 	}
 	return t, err
+}
+
+func errSharedType(idx helper.BinaryTypeIndex) error {
+	//nolint:err113
+	return fmt.Errorf("shared variant: unsupported binary type 0x%02x", uint8(idx))
+}
+
+// readGeoType reads the name of a custom type.
+func (r *sharedReader) readGeoType() (sharedType, error) {
+	name, err := r.bytes()
+	if err != nil {
+		return sharedType{}, err
+	}
+	t, ok := sharedGeoTypes[string(name)]
+	if !ok {
+		return t, errSharedType(helper.BinaryTypeIndexCustom)
+	}
+	return t, nil
 }
 
 // readTuple reads the fields of a Tuple or Nested type.
@@ -626,6 +666,20 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if t.geo != nil {
+			if n == 0 {
+				return reflect.Zero(t.geo).Interface(), nil // as an Array column
+			}
+			ret := reflect.MakeSlice(t.geo, n, n)
+			for i := range n {
+				v, err := r.readValue(&t.elems[0])
+				if err != nil {
+					return nil, err
+				}
+				ret.Index(i).Set(reflect.ValueOf(v))
+			}
+			return ret.Interface(), nil
+		}
 		ret := make([]any, n)
 		for i := range ret {
 			if ret[i], err = r.readValue(&t.elems[0]); err != nil {
@@ -640,6 +694,9 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 			if ret[i], err = r.readValue(&t.elems[i]); err != nil {
 				return nil, err
 			}
+		}
+		if t.geo != nil {
+			return types.Point{Col1: ret[0].(float64), Col2: ret[1].(float64)}, nil
 		}
 		return ret, nil
 	case helper.BinaryTypeIndexMap:

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -548,4 +549,73 @@ func TestJSONWriteColumnTwice(t *testing.T) {
 		j.Reset()
 		assert.Nil(t, j.write.shared, typ)
 	}
+}
+
+// The geo types have their name in shared data, and are read as a column of
+// the type is.
+func TestSharedGeoTypes(t *testing.T) {
+	known, err := sharedWriteHTTP(t, `SELECT name FROM system.settings WHERE name IN ('allow_experimental_json_type',
+		'allow_experimental_dynamic_type')`)
+	require.NoError(t, err)
+	settings := strings.Fields(string(known))
+	read := func(query string) ColumnCore {
+		t.Helper()
+		native, err := sharedWriteHTTP(t, query+" FORMAT Native", settings...)
+		require.NoError(t, err, query)
+		return readNativeColumn(t, native)
+	}
+	a, b := types.Point{Col1: 1.5, Col2: 2.5}, types.Point{Col1: -3, Col2: 4}
+	for _, tc := range []struct {
+		chType, value string
+		want          any
+		json          string
+		sharedOnly    bool // a Dynamic does not read it as a member of its own
+	}{
+		{"Point", "(1.5, 2.5)", a, "[1.5,2.5]", true},
+		{"Ring", "[(1.5, 2.5), (-3, 4)]", []types.Point{a, b}, "[[1.5,2.5],[-3,4]]", false},
+		{"Ring", "[]", []types.Point(nil), "[]", false},
+		{"LineString", "[(1.5, 2.5), (-3, 4)]", []types.Point{a, b}, "[[1.5,2.5],[-3,4]]", true},
+		{"MultiLineString", "[[(1.5, 2.5)], [(-3, 4)]]", [][]types.Point{{a}, {b}}, "[[[1.5,2.5]],[[-3,4]]]", true},
+		{"Polygon", "[[(1.5, 2.5), (-3, 4)], []]", [][]types.Point{{a, b}, nil}, "[[[1.5,2.5],[-3,4]],[]]", false},
+		{"MultiPolygon", "[[[(1.5, 2.5)], [(-3, 4)]]]", [][][]types.Point{{{a}, {b}}}, "[[[[1.5,2.5]],[[-3,4]]]]", false},
+	} {
+		binary, err := sharedWriteHTTP(t, "SELECT CAST(CAST('"+tc.value+"', '"+tc.chType+"') AS Dynamic) FORMAT RowBinary", settings...)
+		if err != nil || binary[0] != 0x2c { // 24.8 has only the Tuple or Array
+			t.Logf("not on this server: %s: %x: %v", tc.chType, binary, err)
+			continue
+		}
+		var row strings.Builder
+		for _, c := range append([]byte("\x01\x01p"), binary...) {
+			fmt.Fprintf(&row, `\x%02x`, c)
+		}
+		if _, err := ColumnByType([]byte(tc.chType), 0, false, false, "UTC"); err == nil {
+			col := read(fmt.Sprintf("SELECT CAST('%s', '%s')", tc.value, tc.chType))
+			assert.Equal(t, tc.want, col.RowAny(0), tc.chType)
+			assert.Equal(t, tc.json, string(col.ToJSON(0, false, nil)), tc.chType)
+		}
+		for _, limit := range []int{0, 1} {
+			if limit == 1 && tc.sharedOnly {
+				continue
+			}
+			name := fmt.Sprintf("%s, limit %d", tc.chType, limit)
+			d := read(fmt.Sprintf("SELECT CAST(CAST('%s', '%s') AS Dynamic(max_types=%d))", tc.value, tc.chType, limit)).(*Dynamic)
+			assert.Equal(t, tc.want, d.RowAny(0), name)
+			assert.Equal(t, tc.json, string(d.ToJSON(0, false, nil)), name)
+
+			j := read(fmt.Sprintf("SELECT * FROM format(RowBinary, 'j JSON(max_dynamic_paths=%d)', '%s')", limit, row.String())).(*JSON)
+			assert.Equal(t, 1-limit, j.sharedPathCount(0), name)
+			assert.Equal(t, map[string]any{"p": tc.want}, j.RowAny(0), name)
+			assert.Equal(t, `{"p":`+tc.json+`}`, string(j.ToJSON(0, false, nil)), name)
+			dest := reflect.New(reflect.MapOf(reflect.TypeFor[string](), reflect.TypeOf(tc.want)))
+			require.NoError(t, j.Scan(0, dest.Interface()), name)
+			assert.Equal(t, fmt.Sprint(tc.want), fmt.Sprint(dest.Elem().MapIndex(reflect.ValueOf("p"))), name)
+		}
+	}
+
+	_, err = decodeSharedValue([]byte("\x2c\x03Foo\x00"))
+	require.EqualError(t, err, "shared variant: unsupported binary type 0x2c")
+	_, err = decodeSharedValue([]byte("\x2c\x05Poi"))
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	_, err = decodeSharedValue([]byte("\x2c\x04Ring\x02\x00"))
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }
