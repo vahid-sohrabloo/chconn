@@ -44,6 +44,24 @@ func (f *typedField[V]) appendField(p unsafe.Pointer)          { f.Append(*(*V)(
 func (f *typedField[V]) appendAnyField(p unsafe.Pointer) error { return f.col.AppendAny(*(*V)(p)) }
 func (f *typedField[V]) fieldValue(p unsafe.Pointer) any       { return *(*V)(p) }
 
+// baseField is a typedField without the call through an interface.
+type baseField[T BaseType] struct {
+	typedField[T]
+	base *Base[T]
+}
+
+func (f *baseField[T]) rowField(p unsafe.Pointer, row int) { *(*T)(p) = f.base.Row(row) }
+func (f *baseField[T]) appendField(p unsafe.Pointer)       { f.base.Append(*(*T)(p)) }
+
+// stringField is a typedField without the call through an interface.
+type stringField[T ~string] struct {
+	typedField[T]
+	base *StringBase[T]
+}
+
+func (f *stringField[T]) rowField(p unsafe.Pointer, row int) { *(*T)(p) = f.base.Row(row) }
+func (f *stringField[T]) appendField(p unsafe.Pointer)       { f.base.Append(*(*T)(p)) }
+
 // valueField returns the access of self for a field of type t, or nil if self
 // is not a column of t. V is the type of its Row and Append.
 func valueField[V any](self ColumnCore, t reflect.Type) fieldAccess {
@@ -160,6 +178,9 @@ func (f *reflectField) fieldValue(p unsafe.Pointer) any { return f.at(p).Interfa
 // Append are used.
 
 func (c *Base[T]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
+	if self == ColumnCore(c) && t == reflect.TypeFor[T]() {
+		return &baseField[T]{typedField[T]{c, c}, c}
+	}
 	return valueField[T](self, t)
 }
 
@@ -176,6 +197,12 @@ func (c *DateNullable[T]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldA
 }
 
 func (c *StringBase[T]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
+	switch self.(type) {
+	case *String, *StringBase[T]:
+		if t == reflect.TypeFor[T]() {
+			return &stringField[T]{typedField[T]{c, c}, c}
+		}
+	}
 	return valueField[T](self, t)
 }
 
