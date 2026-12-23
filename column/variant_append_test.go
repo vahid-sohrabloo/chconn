@@ -89,3 +89,21 @@ func TestVariantAppendAnyFixedString(t *testing.T) {
 	assert.Equal(t, []string{"abc"}, str.Data(), "a String member comes first")
 	require.NoError(t, v.ValidateInsert())
 }
+
+func TestVariantInVariant(t *testing.T) {
+	for _, member := range []func() ColumnCore{
+		func() ColumnCore { return NewVariant(NewString()) },
+		func() ColumnCore { return NewDynamic() },
+	} {
+		v := NewVariant(member(), New[int64]())
+		require.ErrorContains(t, v.ValidateInsert(), "is not allowed in a Variant")
+		require.ErrorContains(t, NewDynamic(member()).ValidateInsert(), "is not allowed in a Variant")
+		require.NoError(t, NewVariant(NewArrayBase(member())).ValidateInsert())
+	}
+	for _, chType := range []string{"Variant(Variant(String), UInt8)", "Variant(Dynamic, UInt8)", "Variant(Dynamic(max_types=3))"} {
+		_, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+		require.ErrorContains(t, err, "is not allowed in a Variant", chType)
+	}
+	_, err := ColumnByType([]byte("Variant(Array(Variant(String, UInt8)), JSON)"), 0, false, false, "UTC")
+	require.NoError(t, err)
+}

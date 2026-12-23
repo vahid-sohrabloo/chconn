@@ -537,6 +537,9 @@ func (c *Variant) ValidateInsert() error {
 	}
 	var columnsRowNumber int
 	for _, col := range c.columns {
+		if err := variantMemberErr(col); err != nil {
+			return err
+		}
 		columnsRowNumber += col.NumRow()
 	}
 	expectedRows := c.NumRow() - c.totalNils
@@ -558,6 +561,15 @@ func (c *Variant) ValidateInsert() error {
 				goToChType: c.structType(),
 			}
 		}
+	}
+	return nil
+}
+
+// variantMemberErr returns an error for a member the server does not allow.
+func variantMemberErr(col ColumnCore) error {
+	switch col.(type) {
+	case *Variant, *Dynamic:
+		return fmt.Errorf("%s is not allowed in a Variant or Dynamic: add its types to it instead", col.chconnType())
 	}
 	return nil
 }

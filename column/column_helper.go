@@ -866,6 +866,9 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			if err != nil {
 				return nil, err
 			}
+			if err := variantMemberErr(col); err != nil {
+				return nil, err
+			}
 			col.SetName(c.Name)
 			col.SetType(c.ChType)
 			columns[i] = col
