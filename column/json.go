@@ -1360,7 +1360,7 @@ func (c *JSON) canAppend(value any) bool {
 		return true
 	}
 
-	if c.serializationVersion == jsonUnsetSerializationVersion ||
+	if c.serializationVersion == jsonUnsetSerializationVersion || c.rows == 0 ||
 		c.serializationVersion == jsonStringSerializationVersion {
 		return c.jsonStrings.canAppend(value)
 	}

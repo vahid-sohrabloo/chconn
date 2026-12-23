@@ -118,11 +118,21 @@ func canAppendZero(c ColumnCore, t reflect.Type) bool {
 	if _, ok := c.(*Tuple); ok || inner.Kind() == reflect.Interface {
 		return true
 	}
+	value := reflect.Zero(t).Interface()
 	if t.Kind() == reflect.Pointer {
 		// A nil pointer reads as NULL, which non-nullable columns reject; probe with a value.
-		return c.canAppend(reflect.New(t.Elem()).Interface())
+		value = reflect.New(t.Elem()).Interface()
 	}
-	return c.canAppend(reflect.Zero(t).Interface())
+	if c, ok := c.(rowSizer); ok {
+		if _, _, isRow := c.fixedStringSize(value); isRow {
+			return true // a column can refuse a zero field, as a JSON does nil
+		}
+	}
+	return c.canAppend(value)
+}
+
+func (c *MapBase) keyAndValue() (key, value ColumnCore) {
+	return c.keyColumn, c.valueColumn
 }
 
 // canAppendZeroKey is canAppendZero for a key, which can be the array of a list.
@@ -304,8 +314,25 @@ func (c *MapBase) RowAny(row int) any {
 }
 
 func (c *MapBase) Scan(row int, dest any) error {
+	if d, ok := dest.(*any); ok {
+		var m map[any]any // nil for an empty one, as from RowAny
+		if c.rowLen(row) > 0 {
+			if err := c.scanMap(row, reflect.ValueOf(&m)); err != nil {
+				return err
+			}
+		}
+		*d = m
+		return nil
+	}
 	val := reflect.ValueOf(dest)
 	return c.ScanValue(row, val)
+}
+
+func (c *MapBase) rowLen(row int) int {
+	if row == 0 {
+		return int(c.offsetColumn.Row(0))
+	}
+	return int(c.offsetColumn.Row(row) - c.offsetColumn.Row(row-1))
 }
 
 func (c *MapBase) ScanValue(row int, dest reflect.Value) error {
