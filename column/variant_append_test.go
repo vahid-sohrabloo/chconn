@@ -1,0 +1,42 @@
+package column
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/types"
+)
+
+func TestVariantAppendAnyTuple(t *testing.T) {
+	point := types.Point{Col1: 1, Col2: 2}
+	pair := func() ColumnCore { return NewTuple(New[uint8](), NewString()) }
+	for name, tc := range map[string]struct {
+		member ColumnCore
+		values []any
+		want   []any
+	}{
+		"point": {NewPoint(), []any{point, []any{3.5, 4.5}}, []any{point, types.Point{Col1: 3.5, Col2: 4.5}}},
+		"tuple": {pair(), []any{[]any{uint8(1), "x"}}, []any{[]any{uint8(1), "x"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := NewVariant(tc.member, New[int64]())
+			v.AppendMulti(int64(1), nil)
+			v.AppendMulti(tc.values...)
+			require.NoError(t, v.AppendAny(int64(2)))
+			require.NoError(t, v.ValidateInsert())
+			want := append([]any{int64(1), nil}, tc.want...)
+			assert.Equal(t, append(want, int64(2)), v.Data())
+		})
+	}
+
+	// Rows registered by hand, as is needed for the column's own Append.
+	member := NewPoint()
+	v := NewVariant(member)
+	member.Append(point)
+	v.AppendDiscriminators(member.LocationInParent)
+	require.NoError(t, v.AppendAny(point))
+	require.NoError(t, v.ValidateInsert())
+	assert.Equal(t, []any{point, point}, v.Data())
+}

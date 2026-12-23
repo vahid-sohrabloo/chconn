@@ -334,23 +334,36 @@ func (c *Variant) AppendAny(value any) error {
 	}
 	if len(times) > 0 {
 		if col := c.memberForTimes(value, times); col != nil {
-			return col.AppendAny(value)
+			return c.appendTo(col, value)
 		}
 	}
 	// A member of the value's own Go type comes first: Date and Decimal members
 	// also accept an int64, which belongs in an Int64 member.
 	for _, col := range c.columns {
 		if takesExactly(col, value) {
-			return col.AppendAny(value)
+			return c.appendTo(col, value)
 		}
 	}
 	for _, col := range c.columns {
 		if col.canAppend(value) {
-			return col.AppendAny(value)
+			return c.appendTo(col, value)
 		}
 	}
 
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
+}
+
+// appendTo appends the value to a member, and a row for it: a Tuple does not
+// add its own.
+func (c *Variant) appendTo(col ColumnCore, value any) error {
+	rows := c.NumRow()
+	if err := col.AppendAny(value); err != nil {
+		return err
+	}
+	if c.NumRow() == rows {
+		c.AppendDiscriminators(col.getLocationInParent())
+	}
+	return nil
 }
 
 // AppendMulti append multiple value to the column
