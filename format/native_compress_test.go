@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/vahid-sohrabloo/chconn/v3/column"
 	kpzstd "github.com/vahid-sohrabloo/fastcompress/zstd"
 )
@@ -141,6 +143,32 @@ func TestFileWriterMultiBlockCompressed(t *testing.T) {
 	if total != 5 {
 		t.Fatalf("total rows = %d, want 5", total)
 	}
+}
+
+// A block that is cut off leaves no rows of the block before it.
+func TestCompressedFileCutBlockInto(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cut.native.zst")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	fw := NewFileWriter(f, WithZSTD())
+	require.NoError(t, fw.WriteBlock(floatCol("v", 1, 2)))
+	require.NoError(t, fw.WriteBlock(floatCol("v", 3, 4, 5)))
+	size, err := f.Seek(0, io.SeekCurrent)
+	require.NoError(t, err)
+	require.NoError(t, f.Truncate(size-3))
+	require.NoError(t, f.Close())
+
+	fr, err := OpenFile(path, WithZSTD())
+	require.NoError(t, err)
+	defer fr.Close()
+	col := column.New[float64]()
+	n, err := fr.ReadBlockInto(col)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	_, err = fr.ReadBlockInto(col)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, io.EOF)
+	require.Zero(t, col.NumRow())
 }
 
 func TestCodecNameMismatch(t *testing.T) {
