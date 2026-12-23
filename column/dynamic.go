@@ -531,9 +531,10 @@ func errVariantOrder(chType []byte) error {
 }
 
 // checkServerOrder sets which members to send as shared values, which have no
-// order: those with a name that some server versions quote, if that gives the
-// members another order. The version is that of server, or any if it is nil. A
-// Variant in a member that was read is an error if server orders it differently.
+// order, so that the others are in the order of server, or of any version if it
+// is nil: those with a name that some versions quote, or else all that can be. A
+// Variant in a member that was read has no order as a shared value, and is an
+// error if server orders it differently.
 func (c *Dynamic) checkServerOrder(server *shared.ServerInfo) error {
 	c.asShared = nil
 	from, to := helper.NameVersions(server)
@@ -543,40 +544,84 @@ func (c *Dynamic) checkServerOrder(server *shared.ServerInfo) error {
 	for i := range members {
 		name := []byte(c.variant.memberName(i))
 		names[i] = helper.TypeNames(name)
-		if names[i] == nil {
+		varying[i] = names[i] != nil
+		if !varying[i] {
 			names[i] = [][]byte{name}
-			continue
+		} else if server != nil && c.isRead(i) && !helper.VariantOrderIs(name, from, to) {
+			//nolint:err113
+			return fmt.Errorf("dynamic: server %d.%d orders the types of the Variant in %s differently from the one it was read from",
+				server.MajorVersion, server.MinorVersion, name)
 		}
-		varying[i] = true
-		if !c.isRead(i) || helper.VariantOrderIs(name, from, to) {
-			continue
-		}
-		if server == nil {
-			return nil // right only for the version it is from, as it is
-		}
-		//nolint:err113
-		return fmt.Errorf("dynamic: server %d.%d orders the types of the Variant in %s differently from the one it was read from",
-			server.MajorVersion, server.MinorVersion, name)
 	}
 	if !slices.Contains(varying, true) {
 		return nil
 	}
-	nameIn := func(i, version int) []byte { return names[i][min(version, len(names[i])-1)] }
+
+	orders := c.memberOrders(server, names)
+	if inOrder(orders, make([]bool, len(members))) {
+		return nil
+	}
+	canShare := make([]bool, len(members))
+	for i, col := range members {
+		if _, ok := col.(*SharedVariant); !ok {
+			_, err := binaryTypeOf(col)
+			canShare[i] = err == nil
+			varying[i] = varying[i] && canShare[i]
+		}
+	}
+	for _, asShared := range [][]bool{varying, canShare} {
+		if inOrder(orders, asShared) {
+			c.asShared = asShared
+			return nil
+		}
+	}
+	//nolint:err113
+	return fmt.Errorf("dynamic: the server versions order the types differently, and they cannot be sent as shared values: %s",
+		bytes.Join(orders[0], []byte(", ")))
+}
+
+// memberOrders returns the names of the members for each order they must be in:
+// that of server, or for a file those of all versions. names has the names that
+// the versions give each member, or the one that all do.
+func (c *Dynamic) memberOrders(server *shared.ServerInfo, names [][][]byte) (orders [][][]byte) {
+	given := make([][]byte, len(names))
+	for i := range names {
+		given[i] = []byte(c.variant.memberName(i))
+	}
+	if server == nil {
+		orders = append(orders, given) // as NewDynamic reads the file
+	}
+	from, to := helper.NameVersions(server)
 	for version := from; version <= to; version++ {
-		for i := range members[1:] {
-			if bytes.Compare(nameIn(i, version), nameIn(i+1, version)) > 0 {
-				c.asShared = varying
-			}
+		order, reads := make([][]byte, len(names)), true
+		for i := range names {
+			order[i] = names[i][min(version, len(names[i])-1)]
+			// A file is right only for the versions that order the Variants in it so.
+			reads = reads && (!c.isRead(i) || helper.VariantOrderIs(given[i], version, version))
+		}
+		if reads {
+			orders = append(orders, order)
 		}
 	}
-	for i, shared := range c.asShared {
-		if shared {
-			if _, err := binaryTypeOf(members[i]); err != nil {
-				return fmt.Errorf("dynamic: %w", err)
+	return orders
+}
+
+// inOrder reports whether the names that are not skipped are sorted in each of
+// the orders.
+func inOrder(orders [][][]byte, skipped []bool) bool {
+	for _, order := range orders {
+		var last []byte
+		for i, name := range order {
+			if skipped[i] {
+				continue
 			}
+			if bytes.Compare(last, name) > 0 {
+				return false
+			}
+			last = name
 		}
 	}
-	return nil
+	return true
 }
 
 func (c *Dynamic) chconnType() string {

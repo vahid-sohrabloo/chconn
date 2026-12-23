@@ -236,6 +236,13 @@ func TestDynamicReadForServer(t *testing.T) {
 		{[]string{"Int8", "Tuple(from UInt8)"}, nil},
 		{[]string{"Array(Variant(Tuple(a UInt8), Tuple(from UInt8)))"}, map[string]string{"26.8": refused}},
 		{[]string{"Array(Variant(Tuple(`select` UInt8), Tuple(a UInt8)))"}, map[string]string{"24.8": refused, "25.8": refused}},
+		// The Variant has no order as a shared value, so the other member goes as one.
+		{[]string{"Tuple(a UInt8)", "Tuple(from Array(Variant(Tuple(`select` UInt8), Tuple(a UInt8))))"}, map[string]string{
+			"24.8": refused, "25.8": refused, "26.8": asShared, "file": asShared,
+		}},
+		{[]string{"JSON(a UInt8)", "JSON(skip UInt8)", "Tuple(Array(Variant(Tuple(a UInt8), Tuple(select UInt8))))"}, map[string]string{
+			"25.8": asShared, "26.3": refused, "26.8": refused, "file": asShared,
+		}},
 	} {
 		for name, server := range servers {
 			d := readDynamic(t, tc.names...)
@@ -254,5 +261,48 @@ func TestDynamicReadForServer(t *testing.T) {
 			want := cmp.Or(tc.want[name], asIs)
 			assert.Equal(t, want, got, "%v for %s", tc.names, name)
 		}
+	}
+}
+
+// A file has the rows of the members its header names, whatever the version the
+// block is from.
+func TestDynamicReadToFile(t *testing.T) {
+	w := readerwriter.NewWriter()
+	w.Uint64(1)
+	w.Uvarint(3)
+	w.Uvarint(3)
+	w.String("JSON(a UInt8)")
+	w.String("JSON(skip UInt8)") // as 24.8 writes it
+	w.String("Tuple(Array(Variant(Tuple(a UInt8), Tuple(select UInt8))))")
+	w.Uint64(0) // the Variant of the members
+	for range 2 {
+		w.Uint64(jsonObjectV1SerializationVersion)
+		w.Uvarint(0) // max_dynamic_paths
+		w.Uvarint(0) // paths
+	}
+	w.Uint64(0)                  // the Variant in the Tuple
+	w.Write([]byte{0, 1, 3, 11}) // discriminators, a
+	w.Uint64(0)
+	w.Uint8(22) // skip
+	w.Uint64(0)
+	w.Uint64(1) // one element
+	w.Write([]byte{0, 33})
+
+	read := func(data io.Reader) *Dynamic {
+		d := NewDynamic()
+		require.NoError(t, d.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
+		require.NoError(t, d.ReadHeader(readerwriter.NewReader(data), &shared.ServerInfo{Timezone: "UTC"}))
+		require.NoError(t, d.ReadRaw(3))
+		return d
+	}
+	d := read(w.Output())
+	file := readerwriter.NewWriter()
+	d.HeaderWriter(file)
+	_, err := d.WriteTo(file.Output())
+	require.NoError(t, err)
+	again := read(file.Output())
+	for row, want := range []string{`{"a":11}`, `{"skip":22}`, `[[{"a":33}]]`} {
+		assert.Equal(t, want, string(d.ToJSON(row, false, nil)))
+		assert.Equal(t, want, string(again.ToJSON(row, false, nil)))
 	}
 }
