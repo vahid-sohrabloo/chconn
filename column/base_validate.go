@@ -86,6 +86,7 @@ func (c *Base[T]) SetColumnHeader(ch ColumnHeader) error {
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 
 	c.isEnum8, c.isEnum16 = false, false
+	c.params = nil
 	if byteSize, ok := chColumnByteSize[string(chType)]; ok {
 		if c.strict {
 			if goTypeToChType[c.kind.String()] != string(chType) && goTypeToChType[c.rtype.String()] != string(chType) {

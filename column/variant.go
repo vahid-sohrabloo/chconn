@@ -3,6 +3,7 @@ package column
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -645,14 +646,19 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 		return nil
 	}
 	for i, t := range columnsVariant {
-		// Copies: the header's buffer is used again.
-		if len(t.Name) != 0 {
-			c.names[i] = bytes.Join([][]byte{t.Name, t.ChType}, []byte(" "))
-		} else if !bytes.Equal(c.names[i], t.ChType) {
-			c.names[i] = bytes.Clone(t.ChType)
+		if name := memberType(t); !bytes.Equal(c.names[i], name) {
+			c.names[i] = bytes.Clone(name) // the header's buffer is used again
 		}
 	}
 	return nil
+}
+
+// memberType is the type of a member in a header, after its name if it has one.
+func memberType(t helper.ColumnData) []byte {
+	if len(t.Name) == 0 {
+		return t.ChType
+	}
+	return bytes.Join([][]byte{t.Name, t.ChType}, []byte(" "))
 }
 
 // followHeader puts the columns in the order of the types of a header, when the
@@ -679,7 +685,7 @@ func (c *Variant) followHeader(header []helper.ColumnData) {
 	var left []int
 	names := make([]string, len(header))
 	for i, t := range header {
-		names[i] = oneName(t.ChType)
+		names[i] = oneName(memberType(t))
 		if at := byName[names[i]]; len(at) == 1 {
 			order[i] = at[0]
 			delete(byName, names[i])
@@ -745,8 +751,14 @@ func variantMembersErr(columns []ColumnCore) error {
 	if len(columns) > maxVariantMembers {
 		return fmt.Errorf("a Variant or Dynamic of %d types: at most %d are allowed", len(columns), maxVariantMembers)
 	}
+	hasShared := false
 	for _, col := range columns {
 		switch col.(type) {
+		case *SharedVariant:
+			if hasShared {
+				return errors.New("a Dynamic has one SharedVariant")
+			}
+			hasShared = true
 		case *Variant, *Dynamic:
 			return fmt.Errorf("%s is not allowed in a Variant or Dynamic: add its types to it instead", col.chconnType())
 		}

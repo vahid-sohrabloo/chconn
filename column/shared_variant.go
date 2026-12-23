@@ -30,7 +30,9 @@ func NewSharedVariant() *SharedVariant {
 // ReadHeader reads header data from reader
 // it uses internally
 func (c *SharedVariant) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
-	c.zone.set(serverInfo.Timezone)
+	if serverInfo != nil {
+		c.zone.set(serverInfo.Timezone)
+	}
 	return c.StringBase.ReadHeader(r, serverInfo)
 }
 

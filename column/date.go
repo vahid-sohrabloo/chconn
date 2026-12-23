@@ -1,11 +1,11 @@
 package column
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"math"
 	"reflect"
-	"strings"
 	"time"
 	"unsafe"
 
@@ -36,7 +36,9 @@ type DateType[T types.Date | types.Date32 | types.DateTime | types.DateTime64] i
 // `types.DateTime64` data types For `DateTime64`
 type Date[T DateType[T]] struct {
 	Base[T]
-	loc       *time.Location
+	loc *time.Location
+	// typeZone is the time zone of the type that loc is of, "" if SetLocation gave it.
+	typeZone  string
 	precision int
 }
 
@@ -69,7 +71,7 @@ func NewDate[T DateType[T]]() *Date[T] {
 
 // SetLocation set the location of the time.Time. Only use for `DateTime` and `DateTime64`
 func (c *Date[T]) SetLocation(loc *time.Location) *Date[T] {
-	c.loc = loc
+	c.loc, c.typeZone = loc, ""
 	return c
 }
 
@@ -88,13 +90,26 @@ func (c *Date[T]) SetColumnHeader(ch ColumnHeader) error {
 	if err := c.Base.SetColumnHeader(ch); err != nil {
 		return err
 	}
-	if c.loc == nil && len(c.params) >= 2 && len(c.params[1].([]byte)) > 0 {
-		loc, err := time.LoadLocation(strings.Trim(string(c.params[1].([]byte)), "'"))
-		if err != nil {
-			loc = time.Local
-		}
-		c.loc = loc
+	if c.loc != nil && c.typeZone == "" {
+		return nil
 	}
+	var zone []byte
+	if len(c.params) >= 2 {
+		zone, _ = c.params[1].([]byte) // a Decimal has a number there
+	}
+	zone = bytes.Trim(zone, "'")
+	if c.typeZone == string(zone) {
+		return nil
+	}
+	c.loc, c.typeZone = nil, string(zone)
+	if len(zone) == 0 {
+		return nil
+	}
+	loc, err := time.LoadLocation(c.typeZone)
+	if err != nil {
+		loc = time.Local
+	}
+	c.loc = loc
 	return nil
 }
 
