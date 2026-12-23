@@ -2,9 +2,11 @@ package column
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"fmt"
 	"math"
+	"math/bits"
 	"reflect"
 	"strconv"
 	"time"
@@ -44,8 +46,8 @@ type Date[T DateType[T]] struct {
 	typeZone  string
 	serverLoc *time.Location
 	precision int
-	// ofType says that the precision is of the type, not of SetPrecision.
-	ofType bool
+	// made has a bit for each precision the times of the rows were cut to.
+	made uint16
 }
 
 // NewDate create a new date column of ClickHouse date type (Date, Date32, DateTime, DateTime64).
@@ -106,18 +108,17 @@ func (c *Date[T]) Location() *time.Location {
 	return c.loc
 }
 
-// SetColumnHeader sets the location of the type too, unless there is one.
+// SetColumnHeader sets the precision of the type too, and its location unless
+// there is one.
 func (c *Date[T]) SetColumnHeader(ch ColumnHeader) error {
 	if err := c.Base.SetColumnHeader(ch); err != nil {
 		return err
 	}
-	if c.ofType && helper.IsDateTime64(helper.FilterSimpleAggregate(ch.ChType)) {
-		precision, err := strconv.Atoi(string(c.params[0].([]byte)))
-		if err != nil {
-			return fmt.Errorf("DateTime64 invalid precision (%s): %w", ch.ChType, err)
-		}
-		c.precision = precision
+	precision, err := c.typePrecision()
+	if err != nil {
+		return err
 	}
+	c.precision = precision
 	var zone []byte
 	if len(c.params) >= 2 {
 		zone, _ = c.params[1].([]byte) // a Decimal has a number there
@@ -131,10 +132,66 @@ func (c *Date[T]) SetColumnHeader(ch ColumnHeader) error {
 	return nil
 }
 
+// typePrecision is the precision of the type, or for one that has none that of
+// SetPrecision.
+func (c *Date[T]) typePrecision() (int, error) {
+	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
+	if !helper.IsDateTime64(chType) {
+		return c.precision, nil
+	}
+	digits, _, _ := bytes.Cut(chType[helper.DateTime64StrLen:len(chType)-1], []byte(","))
+	precision, err := strconv.Atoi(string(digits))
+	if err != nil {
+		return 0, fmt.Errorf("DateTime64 invalid precision (%s): %w", chType, err)
+	}
+	return precision, nil
+}
+
 // SetPrecision set the precision of the time.Time. Only use for `DateTime64`
+//
+// Set it before the first Append of an insert. A read, and what is appended after
+// the first block of an insert, use the precision of the ClickHouse type.
 func (c *Date[T]) SetPrecision(precision int) *Date[T] {
-	c.precision, c.ofType = precision, false
+	c.precision = precision
 	return c
+}
+
+// ValidateInsert refuses times that were cut to a precision the type does not have.
+func (c *Date[T]) ValidateInsert() error {
+	var zero T
+	if _, ok := any(zero).(types.DateTime64); !ok || c.numRow == 0 {
+		return nil
+	}
+	precision, err := c.typePrecision()
+	if err != nil {
+		return err
+	}
+	other := c.made &^ (1 << precision)
+	if other == 0 {
+		return nil
+	}
+	c.precision = bits.TrailingZeros16(other) // the rows are still read as they were made
+	//nolint:err113
+	return fmt.Errorf("the column has times of precision %d, but the type is %s: call SetPrecision(%d) before Append",
+		c.precision, cmp.Or(string(c.columnHeader.ChType), fmt.Sprintf("DateTime64(%d)", precision)), precision)
+}
+
+// Reset all statuses and buffered data
+func (c *Date[T]) Reset() {
+	c.Base.Reset()
+	c.made = 0
+}
+
+// ReadRaw read raw data from the reader. it runs automatically
+func (c *Date[T]) ReadRaw(num int) error {
+	c.made = 1 << c.precision
+	return c.Base.ReadRaw(num)
+}
+
+// ReadFromBytes implements ZeroCopyColumn.
+func (c *Date[T]) ReadFromBytes(num int, data []byte) (int, error) {
+	c.made = 1 << c.precision
+	return c.Base.ReadFromBytes(num, data)
 }
 
 func (c *Date[T]) Scan(row int, dest any) error {
@@ -200,6 +257,7 @@ func (c *Date[T]) Append(v time.Time) {
 	c.preHookAppend()
 	var val T
 	c.values = append(c.values, val.FromTime(v, c.precision))
+	c.made |= 1 << c.precision
 	c.numRow++
 }
 
@@ -279,6 +337,7 @@ func (c *Date[T]) AppendMulti(v ...time.Time) {
 	for _, v := range v {
 		c.values = append(c.values, val.FromTime(v, c.precision))
 	}
+	c.made |= 1 << c.precision
 	c.numRow += len(v)
 }
 
