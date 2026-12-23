@@ -154,6 +154,12 @@ func (c *DateNullable[T]) timeScore(times []time.Time) timeScore {
 	return timeScoreOf(c.dataColumn, times)
 }
 
+func (c *DateNullable[T]) appendRaw(v T) {
+	c.preHookAppend()
+	c.values = append(c.values, 0)
+	c.dataColumn.Base.Append(v)
+}
+
 func (c *DateNullable[T]) canAppend(value any) bool {
 	switch value.(type) {
 	case nil:
@@ -178,7 +184,7 @@ func (c *DateNullable[T]) canAppend(value any) bool {
 func (c *DateNullable[T]) AppendAny(value any) error {
 	switch v := value.(type) {
 	case T:
-		c.Append(v.ToTime(c.dataColumn.Location(), c.dataColumn.precision))
+		c.appendRaw(v)
 
 		return nil
 	case *T:
@@ -187,8 +193,7 @@ func (c *DateNullable[T]) AppendAny(value any) error {
 
 			return nil
 		}
-		t := (*v).ToTime(c.dataColumn.Location(), c.dataColumn.precision)
-		c.AppendP(&t)
+		c.appendRaw(*v)
 	case nil:
 		c.AppendNil()
 
