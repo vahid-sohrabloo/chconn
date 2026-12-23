@@ -1,6 +1,7 @@
 package column
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"reflect"
@@ -584,11 +585,34 @@ func (c *MapBase) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 			b = append(b, ',')
 		}
 		b = append(b, '"')
+		start := len(b)
 		b = c.keyColumn.ToJSON(int(i), true, b)
+		if len(b) > start && (b[start] == '{' || b[start] == '[') && hasPlainQuote(b[start:]) {
+			// The key has a Map in it: its JSON is the text of the key.
+			b = helper.AppendJSONSting(b[:start], true, c.keyColumn.ToJSON(int(i), false, nil))
+		}
 		b = append(b, '"', ':')
 		b = c.valueColumn.ToJSON(int(i), false, b)
 	}
 	return append(b, '}')
+}
+
+// hasPlainQuote reports whether the JSON b has a quote that is not escaped.
+func hasPlainQuote(b []byte) bool {
+	for from := 0; ; {
+		i := bytes.IndexByte(b[from:], '"')
+		if i < 0 {
+			return false
+		}
+		slashes := 0
+		for i += from; slashes < i && b[i-1-slashes] == '\\'; {
+			slashes++
+		}
+		if slashes%2 == 0 {
+			return true
+		}
+		from = i + 1
+	}
 }
 
 func (c *MapBase) writeBinaryDataTo(w *readerwriter.Writer) {
