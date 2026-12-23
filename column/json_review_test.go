@@ -10,6 +10,50 @@ import (
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 )
 
+// A zero field is what AppendAny makes of its value, unless the Enum has no 0.
+func TestJSONZeroFieldAsAppendAny(t *testing.T) {
+	type (
+		n8  int8
+		n64 int64
+	)
+	for _, tc := range []struct {
+		chType string
+		value  any
+		want   string // "" when it is refused
+	}{
+		{"Nullable(Int64)", struct{ A n64 }{}, `"0"`},
+		{"Nullable(Int64)", struct{ A time.Duration }{}, `"0"`},
+		{"Nullable(Decimal(9, 2))", struct{ A int32 }{}, `"0"`},
+		{"Nullable(Decimal(18, 2))", struct{ A int64 }{}, `"0"`},
+		{"Nullable(Decimal(18, 2))", struct{ A string }{}, `null`},
+		{"Nullable(Enum8('ok' = 0))", struct{ A n8 }{}, `"ok"`},
+		{"Nullable(Enum8('a' = 1))", struct{ A n8 }{}, `null`},
+		{"Enum8('a' = 1)", struct{ A n8 }{}, ``},
+		{"Enum8('a' = 1)", struct{ A int8 }{}, ``},
+		{"Enum8('a\\' = 0,' = 1)", struct{ A int8 }{}, ``},
+		{"Nullable(Enum16('b' = 1, 'a\\\\' = 0))", struct{ A int16 }{}, `not null`},
+		{"Nullable(Enum8('b'=1,'a'=0))", struct{ A int8 }{}, `not null`},
+		{"Nullable(Enum8('a' = +0))", struct{ A int8 }{}, `not null`},
+		{"Variant(Enum16('bad' = 1), Int8)", struct{ A int8 }{}, `0`},
+		{"Variant(Enum8('bad' = 1), String)", struct{ A int8 }{}, `null`},
+		{"Variant(Enum8('a' = 0), String)", struct{ A int8 }{}, `"a"`},
+	} {
+		col := typedJSON(t, "JSON(A "+tc.chType+")")
+		err := col.AppendAny(tc.value)
+		if tc.want == "" {
+			require.Error(t, err, tc.chType)
+			require.Zero(t, col.NumRow(), tc.chType)
+			continue
+		}
+		require.NoError(t, err, tc.chType)
+		if tc.want == "not null" {
+			require.False(t, isNilPointer(col.typedColumns[0].RowAny(0)), tc.chType)
+			continue
+		}
+		require.JSONEq(t, tc.want, string(col.typedColumns[0].ToJSON(0, false, nil)), tc.chType)
+	}
+}
+
 type pointerCycle *pointerCycle
 
 func TestJSONPointerCycles(t *testing.T) {

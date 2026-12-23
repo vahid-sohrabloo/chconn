@@ -6,9 +6,11 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -117,10 +119,13 @@ func (c *JSON) isNoValue(fv reflect.Value, path string) bool {
 // One that its column does not have is no value.
 func (c *JSON) takesZero(path string, val any) bool {
 	col := c.typedColumns[c.typedPathIndex[path]]
-	switch val.(type) {
-	case int8, int16:
-		if chType := col.Type(); bytes.Contains(chType, []byte("Enum")) {
-			return bytes.Contains(chType, []byte("' = 0,")) || bytes.Contains(chType, []byte("' = 0)"))
+	if val == nil { // that of a driver.Valuer
+		return true
+	}
+	switch reflect.TypeOf(val).Kind() {
+	case reflect.Int8, reflect.Int16:
+		if !enumTakesZero(col, val) {
+			return false
 		}
 	}
 	if !col.canAppend(nil) {
@@ -133,8 +138,62 @@ func (c *JSON) takesZero(path string, val any) bool {
 	if _, ok := col.(*Dynamic); ok {
 		return hasDynamicColumn(val)
 	}
-	_, ok := fixedStringSize(col, val)
-	return ok
+	if _, ok := fixedStringSize(col, val); ok {
+		return true
+	}
+	// AppendAny takes more, such as a time.Duration for an Int64.
+	n := col.NumRow()
+	if col.AppendAny(val) != nil {
+		return false
+	}
+	col.Remove(n)
+	return true
+}
+
+// enumTakesZero is false when AppendAny of val, a zero, is for an Enum without 0.
+func enumTakesZero(col ColumnCore, val any) bool {
+	if variant, ok := col.(*Variant); ok {
+		if col = variant.memberFor(val); col == nil {
+			return true
+		}
+	}
+	chType := col.Type()
+	if !bytes.Contains(chType, []byte("Enum")) {
+		return true
+	}
+	for number := range enumNumbers(chType) {
+		if number == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// enumNumbers yields the numbers of an Enum type, whose names can have any text.
+func enumNumbers(chType []byte) iter.Seq[int16] {
+	return func(yield func(int16) bool) {
+		for {
+			_, rest, ok := bytes.Cut(chType, []byte("'"))
+			if !ok {
+				return
+			}
+			end := 0
+			for end < len(rest) && rest[end] != '\'' {
+				if rest[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			if end >= len(rest) {
+				return
+			}
+			chType = rest[end+1:]
+			number := bytes.Trim(chType[:max(bytes.IndexAny(chType, ",)"), 0)], " =")
+			if n, err := strconv.ParseInt(string(number), 10, 16); err == nil && !yield(int16(n)) {
+				return
+			}
+		}
+	}
 }
 
 // hasDynamicColumn reports whether a Dynamic column takes val.
