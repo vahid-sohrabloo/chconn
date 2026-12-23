@@ -96,10 +96,6 @@ func (c *ArrayNullable[T]) Scan(row int, dest any) error {
 		return d.Scan(c.RowP(row))
 	}
 
-	if c.rtype.String() == "column.NothingData" {
-		return nil
-	}
-
 	if err := c.ScanValue(row, reflect.ValueOf(dest)); err == nil {
 		return nil
 	}

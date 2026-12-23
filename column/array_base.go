@@ -242,7 +242,7 @@ func (c *ArrayBase) Scan(row int, dest any) error {
 
 func (c *ArrayBase) ScanValue(row int, dest reflect.Value) error {
 	destValue := reflect.Indirect(dest)
-	if destValue.Kind() != reflect.Slice {
+	if destValue.Kind() != reflect.Slice || !destValue.CanSet() {
 		return fmt.Errorf("dest must be a pointer to slice")
 	}
 	rowVal := reflect.ValueOf(c.RowAny(row))

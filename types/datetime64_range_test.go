@@ -9,8 +9,11 @@ import (
 
 func TestDateTime64Range(t *testing.T) {
 	t.Parallel()
+	days := []string{
+		"1900-01-02", "1969-12-31", "1970-01-01", "1970-01-02", "2024-02-29", "2262-04-10", "2262-04-12", "2299-12-31",
+	}
 	for precision := range 10 {
-		for _, day := range []string{"1900-01-02", "1969-12-31", "1970-01-02", "2024-02-29", "2262-04-10", "2262-04-12", "2299-12-31"} {
+		for _, day := range days {
 			in, err := time.Parse(time.DateOnly, day)
 			assert.NoError(t, err)
 			in = in.Add(23*time.Hour + 123456789).Truncate(time.Duration(precisionFactor[precision]))
@@ -29,6 +32,11 @@ func TestDateTime64Range(t *testing.T) {
 		assert.Equal(t, DateTime64(in.UnixNano()), TimeToDateTime64(in, 9))
 	}
 	assert.Equal(t, DateTime64(1<<63-1), TimeToDateTime64(last.Add(1), 9))
+	for precision := range 10 {
+		epoch := DateTime64(0).ToTime(time.UTC, precision)
+		assert.Equal(t, time.Unix(0, 0).UTC(), epoch)
+		assert.Equal(t, DateTime64(0), TimeToDateTime64(epoch, precision))
+	}
 	first := time.Date(1900, 1, 1, 0, 0, 0, 500e6, time.UTC)
 	assert.True(t, first.Equal(TimeToDateTime64(first, 3).ToTime(time.UTC, 3)))
 	assert.Equal(t, DateTime64(-1), TimeToDateTime64(time.Unix(-2, 999_999_999), 0))

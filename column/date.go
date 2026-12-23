@@ -2,9 +2,11 @@ package column
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"fmt"
 	"math"
+	"math/bits"
 	"reflect"
 	"strconv"
 	"time"
@@ -44,8 +46,11 @@ type Date[T DateType[T]] struct {
 	typeZone  string
 	serverLoc *time.Location
 	precision int
-	// ofType says that the precision is of the type, not of SetPrecision.
-	ofType bool
+	// ownPrecision is of SetPrecision, if hasOwnPrecision.
+	ownPrecision    int
+	hasOwnPrecision bool
+	// made has a bit for each precision the times of the rows were cut to.
+	made uint16
 }
 
 // NewDate create a new date column of ClickHouse date type (Date, Date32, DateTime, DateTime64).
@@ -106,17 +111,14 @@ func (c *Date[T]) Location() *time.Location {
 	return c.loc
 }
 
-// SetColumnHeader sets the location of the type too, unless there is one.
+// SetColumnHeader sets the precision of the type too, and its location unless
+// there is one.
 func (c *Date[T]) SetColumnHeader(ch ColumnHeader) error {
 	if err := c.Base.SetColumnHeader(ch); err != nil {
 		return err
 	}
-	if c.ofType && helper.IsDateTime64(helper.FilterSimpleAggregate(ch.ChType)) {
-		precision, err := strconv.Atoi(string(c.params[0].([]byte)))
-		if err != nil {
-			return fmt.Errorf("DateTime64 invalid precision (%s): %w", ch.ChType, err)
-		}
-		c.precision = precision
+	if err := c.followPrecision(); err != nil {
+		return err
 	}
 	var zone []byte
 	if len(c.params) >= 2 {
@@ -131,10 +133,102 @@ func (c *Date[T]) SetColumnHeader(ch ColumnHeader) error {
 	return nil
 }
 
+// typePrecision is the precision of the type, or for one that has none that of
+// SetPrecision.
+func (c *Date[T]) typePrecision() (int, error) {
+	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
+	if !helper.IsDateTime64(chType) {
+		return c.precision, nil
+	}
+	digits, _, _ := bytes.Cut(chType[helper.DateTime64StrLen:len(chType)-1], []byte(","))
+	precision, err := strconv.Atoi(string(bytes.TrimSpace(digits)))
+	if err != nil {
+		return 0, fmt.Errorf("DateTime64 invalid precision (%s): %w", chType, err)
+	}
+	return precision, nil
+}
+
+// followPrecision sets the precision to that of the type.
+func (c *Date[T]) followPrecision() error {
+	precision, err := c.typePrecision()
+	if err == nil {
+		c.precision = precision
+	}
+	return err
+}
+
 // SetPrecision set the precision of the time.Time. Only use for `DateTime64`
+//
+// Set it before the first Append of an insert. A read, and what is appended to a
+// column after a block, use the precision of the ClickHouse type. After Reset it
+// is the one set here again.
 func (c *Date[T]) SetPrecision(precision int) *Date[T] {
-	c.precision, c.ofType = precision, false
+	c.precision, c.ownPrecision, c.hasOwnPrecision = precision, precision, true
 	return c
+}
+
+// ValidateInsert refuses times that were cut to a precision the type does not have.
+func (c *Date[T]) ValidateInsert() error {
+	var zero T
+	if _, ok := any(zero).(types.DateTime64); !ok || c.numRow == 0 {
+		return nil
+	}
+	precision, err := c.typePrecision()
+	if err != nil {
+		return err
+	}
+	other := c.made &^ (1 << precision)
+	if other == 0 {
+		return nil
+	}
+	c.precision = bits.TrailingZeros16(other) // the rows are still read as they were made
+	//nolint:err113
+	return fmt.Errorf("the column has times of precision %d, but the type is %s: call SetPrecision(%d) before Append",
+		c.precision, cmp.Or(string(c.columnHeader.ChType), fmt.Sprintf("DateTime64(%d)", precision)), precision)
+}
+
+// Reset all statuses and buffered data
+func (c *Date[T]) Reset() {
+	c.Base.Reset()
+	c.made = 0
+	if c.hasOwnPrecision {
+		c.precision = c.ownPrecision
+		return
+	}
+	_ = c.followPrecision() // SetColumnHeader has returned the error
+}
+
+// ReadRaw read raw data from the reader. it runs automatically
+func (c *Date[T]) ReadRaw(num int) error {
+	if err := c.followPrecision(); err != nil { // a Reset can be after the header
+		return err
+	}
+	if err := c.Base.ReadRaw(num); err != nil {
+		c.made |= 1 << c.precision // it may have some of the rows
+		return err
+	}
+	c.setMadeOfRead()
+	return nil
+}
+
+// ReadFromBytes implements ZeroCopyColumn.
+func (c *Date[T]) ReadFromBytes(num int, data []byte) (int, error) {
+	if err := c.followPrecision(); err != nil {
+		return 0, err
+	}
+	n, err := c.Base.ReadFromBytes(num, data)
+	if err != nil {
+		return 0, err
+	}
+	c.setMadeOfRead()
+	return n, nil
+}
+
+func (c *Date[T]) setMadeOfRead() {
+	c.made = 0
+	if c.numRow > 0 {
+		c.made = 1 << c.precision
+	}
 }
 
 func (c *Date[T]) Scan(row int, dest any) error {
@@ -195,11 +289,21 @@ func (c *Date[T]) Row(row int) time.Time {
 	return c.values[row].ToTime(c.Location(), c.precision)
 }
 
+// addMade is for times about to be added. The first of a column starts anew: the
+// rows before it were removed.
+func (c *Date[T]) addMade() {
+	if c.numRow == 0 {
+		c.made = 0
+	}
+	c.made |= 1 << c.precision
+}
+
 // Append value for insert
 func (c *Date[T]) Append(v time.Time) {
 	c.preHookAppend()
 	var val T
 	c.values = append(c.values, val.FromTime(v, c.precision))
+	c.addMade()
 	c.numRow++
 }
 
@@ -228,8 +332,7 @@ func (c *Date[T]) timeScore(times []time.Time) timeScore {
 		score.precision = 2
 	}
 	for _, t := range times {
-		// Out of range, a value is the nearest one the type has. As it is
-		// read: a DateTime64 of 1970-01-01 is read as no time.
+		// Out of range, a value is the nearest one the type has.
 		held := zero.FromTime(t, c.precision).ToTime(time.UTC, c.precision)
 		lost := held.Sub(t).Abs()
 		clamped := score.precision == 3 && held.After(t) // to 1970, by less than a second
@@ -238,9 +341,6 @@ func (c *Date[T]) timeScore(times []time.Time) timeScore {
 		}
 		if lost == 0 {
 			score.exact++
-		}
-		if held.IsZero() && !t.IsZero() {
-			score.zero++ // any other column keeps more
 		}
 	}
 	return score
@@ -260,7 +360,7 @@ func (c *Date[T]) appendsExactly(value any) bool {
 func (c *Date[T]) AppendAny(value any) error {
 	switch v := value.(type) {
 	case T:
-		c.Append(v.ToTime(c.Location(), c.precision))
+		c.Base.Append(v)
 
 		return nil
 	case time.Time:
@@ -278,11 +378,15 @@ func (c *Date[T]) AppendAny(value any) error {
 
 // AppendMulti value for insert
 func (c *Date[T]) AppendMulti(v ...time.Time) {
+	if len(v) == 0 {
+		return
+	}
 	c.preHookAppendMulti(len(v))
 	var val T
 	for _, v := range v {
 		c.values = append(c.values, val.FromTime(v, c.precision))
 	}
+	c.addMade()
 	c.numRow += len(v)
 }
 
