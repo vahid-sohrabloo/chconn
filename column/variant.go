@@ -28,6 +28,8 @@ type Variant struct {
 	discriminatorCounts [256]int
 	// batchSubRow[i] is the row of parent row i inside its member column, during a batch delete.
 	batchSubRow []int
+	// membersErr is for members the server does not allow.
+	membersErr error
 	// oneTime is reused for a value that is a time.Time.
 	oneTime [1]time.Time
 }
@@ -46,7 +48,10 @@ func newVariant(columns []ColumnCore, names [][]byte) *Variant {
 		names:          names,
 		discriminators: New[uint8](),
 	}
-	v.reorderColumn()
+	v.membersErr = variantMembersErr(columns)
+	if len(columns) <= maxVariantMembers {
+		v.reorderColumn()
+	}
 
 	return v
 }
@@ -316,6 +321,9 @@ func (s timeScore) better(o timeScore) bool {
 }
 
 func (c *Variant) AppendAny(value any) error {
+	if c.membersErr != nil {
+		return c.membersErr
+	}
 	if value == nil {
 		c.AppendNil()
 		return nil
@@ -591,11 +599,11 @@ func (c *Variant) ValidateInsert() error {
 	if c.appendErr != nil {
 		return c.appendErr
 	}
+	if c.membersErr != nil {
+		return c.membersErr
+	}
 	var columnsRowNumber int
 	for _, col := range c.columns {
-		if err := variantMemberErr(col); err != nil {
-			return err
-		}
 		columnsRowNumber += col.NumRow()
 	}
 	expectedRows := c.NumRow() - c.totalNils
@@ -621,11 +629,19 @@ func (c *Variant) ValidateInsert() error {
 	return nil
 }
 
-// variantMemberErr returns an error for a member the server does not allow.
-func variantMemberErr(col ColumnCore) error {
-	switch col.(type) {
-	case *Variant, *Dynamic:
-		return fmt.Errorf("%s is not allowed in a Variant or Dynamic: add its types to it instead", col.chconnType())
+// maxVariantMembers is the server's limit: discriminator 255 is NULL.
+const maxVariantMembers = 255
+
+// variantMembersErr returns an error for members the server does not allow.
+func variantMembersErr(columns []ColumnCore) error {
+	if len(columns) > maxVariantMembers {
+		return fmt.Errorf("a Variant or Dynamic of %d types: at most %d are allowed", len(columns), maxVariantMembers)
+	}
+	for _, col := range columns {
+		switch col.(type) {
+		case *Variant, *Dynamic:
+			return fmt.Errorf("%s is not allowed in a Variant or Dynamic: add its types to it instead", col.chconnType())
+		}
 	}
 	return nil
 }

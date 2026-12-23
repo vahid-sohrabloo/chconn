@@ -1,6 +1,7 @@
 package column
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -97,7 +98,9 @@ func TestVariantInVariant(t *testing.T) {
 		func() ColumnCore { return NewDynamic() },
 	} {
 		v := NewVariant(member(), New[int64]())
+		require.ErrorContains(t, v.AppendAny("x"), "is not allowed in a Variant")
 		require.ErrorContains(t, v.ValidateInsert(), "is not allowed in a Variant")
+		assert.Zero(t, v.NumRow())
 		require.ErrorContains(t, NewDynamic(member()).ValidateInsert(), "is not allowed in a Variant")
 		require.NoError(t, NewVariant(NewArrayBase(member())).ValidateInsert())
 	}
@@ -216,6 +219,27 @@ func TestVariantTimesInLists(t *testing.T) {
 		i, _ := v.RowPos(0)
 		assert.Equal(t, tc.member, v.Columns()[i].FullType(), "%T", tc.value)
 	}
+}
+
+func TestVariantTooManyMembers(t *testing.T) {
+	members := func(n int) (columns []ColumnCore) {
+		for i := range n {
+			columns = append(columns, NewFixedString(i+1))
+		}
+		return columns
+	}
+	v := NewVariant(members(255)...)
+	require.NoError(t, v.AppendAny(strings.Repeat("x", 255)))
+	require.NoError(t, v.ValidateInsert())
+	assert.False(t, v.RowIsNil(0))
+	for _, n := range []int{256, 300} {
+		v = NewVariant(members(n)...)
+		require.ErrorContains(t, v.AppendAny("x"), "at most 255")
+		require.ErrorContains(t, v.ValidateInsert(), "at most 255")
+		assert.Zero(t, v.NumRow())
+	}
+	_, err := ColumnByType([]byte("Variant("+strings.Repeat("UInt8, ", 255)+"UInt8)"), 0, false, false, "UTC")
+	require.ErrorContains(t, err, "at most 255")
 }
 
 func TestDynamicAppendMembers(t *testing.T) {
