@@ -462,9 +462,10 @@ func baseColMapping(goType string, chType string) (colInfo, error) { //nolint:go
 				rowMethod:    "Row",
 			}, nil
 		case strings.HasPrefix(chType, "DateTime64("):
+			precision, _, _ := strings.Cut(strings.Trim(chType[len("DateTime64"):], "()"), ",")
 			return colInfo{
 				fieldType:    "*column.Date[types.DateTime64]",
-				constructor:  "column.NewDate[types.DateTime64]()",
+				constructor:  "column.NewDate[types.DateTime64]().SetPrecision(" + strings.TrimSpace(precision) + ")",
 				appendMethod: "Append",
 				rowMethod:    "Row",
 			}, nil
