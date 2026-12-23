@@ -77,18 +77,25 @@ func (c *Date[T]) SetLocation(loc *time.Location) *Date[T] {
 //
 // ONLY ON SELECT: set automatically for `DateTime` and `DateTime64` if not set and present in clickhouse datatype)
 func (c *Date[T]) Location() *time.Location {
-	if c.loc == nil && len(c.params) >= 2 && len(c.params[1].([]byte)) > 0 {
-		loc, err := time.LoadLocation(strings.Trim(string(c.params[1].([]byte)), "'"))
-		if err == nil {
-			c.SetLocation(loc)
-		} else {
-			c.SetLocation(time.Local)
-		}
-	}
 	if c.loc == nil {
-		c.SetLocation(time.Local)
+		return time.Local
 	}
 	return c.loc
+}
+
+// SetColumnHeader sets the location of the type too, unless there is one.
+func (c *Date[T]) SetColumnHeader(ch ColumnHeader) error {
+	if err := c.Base.SetColumnHeader(ch); err != nil {
+		return err
+	}
+	if c.loc == nil && len(c.params) >= 2 && len(c.params[1].([]byte)) > 0 {
+		loc, err := time.LoadLocation(strings.Trim(string(c.params[1].([]byte)), "'"))
+		if err != nil {
+			loc = time.Local
+		}
+		c.loc = loc
+	}
+	return nil
 }
 
 // SetPrecision set the precision of the time.Time. Only use for `DateTime64`

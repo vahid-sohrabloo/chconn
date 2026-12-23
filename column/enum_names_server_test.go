@@ -2,11 +2,14 @@ package column_test
 
 import (
 	"context"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 func TestEnumNamesInJSON(t *testing.T) {
@@ -50,4 +53,29 @@ func TestEnumNamesOfType(t *testing.T) {
 		require.NoError(t, c.SetColumnHeader(column.ColumnHeader{ChType: []byte(typ)}), typ)
 		assert.Equal(t, want, string(c.ToJSON(0, false, nil)), typ)
 	}
+}
+
+// Rows are read by many goroutines: nothing is filled in on the way.
+func TestConcurrentReadsOfNames(t *testing.T) {
+	enum, date := column.New[int8](), column.NewDate[types.DateTime]()
+	require.NoError(t, enum.SetColumnHeader(column.ColumnHeader{ChType: []byte("Enum8('a' = 1)")}))
+	require.NoError(t, date.SetColumnHeader(column.ColumnHeader{ChType: []byte("DateTime('Asia/Tokyo')")}))
+	local := column.NewDate[types.DateTime]()
+	enum.Append(1)
+	date.Append(time.Unix(0, 0))
+	local.Append(time.Unix(0, 0))
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			assert.Equal(t, `"a"`, string(enum.ToJSON(0, false, nil)))
+			assert.Equal(t, `"1970-01-01 09:00:00"`, string(date.ToJSON(0, false, nil)))
+			assert.Equal(t, "Asia/Tokyo", date.Row(0).Location().String())
+			assert.Equal(t, time.Local, local.Row(0).Location())
+		})
+	}
+	wg.Wait()
+
+	n := column.NewDate[types.DateTime]().Nullable()
+	require.NoError(t, n.AppendAny(types.DateTime(5)))
+	assert.Equal(t, int64(5), n.Row(0).Unix())
 }
