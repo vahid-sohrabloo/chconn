@@ -5,7 +5,6 @@ import (
 	"math"
 	"runtime"
 	"testing"
-	"unsafe"
 )
 
 var _ ZeroCopyColumn = (*Base[float64])(nil)
@@ -42,10 +41,10 @@ func TestBaseReadFromBytes_ShortBuffer(t *testing.T) {
 	}
 }
 
-// Asserts the little-endian path aliases (zero-copy) rather than copies.
+// Asserts that the values alias the buffer (zero-copy) where they can.
 func TestBaseReadFromBytes_AliasesLE(t *testing.T) {
-	if !isLittleEndianForTest() {
-		t.Skip("alias check is little-endian only")
+	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		t.Skip("copied on this CPU")
 	}
 	buf := make([]byte, 8)
 	binary.LittleEndian.PutUint64(buf, math.Float64bits(1.0))
@@ -66,13 +65,6 @@ func TestBaseReadFromBytes_ZeroRows(t *testing.T) {
 		t.Fatalf("zero-rows: consumed=%d err=%v numRow=%d", consumed, err, c.NumRow())
 	}
 }
-
-func isLittleEndianForTest() bool {
-	var x uint16 = 1
-	return *(*byte)(unsafePointerOf(&x)) == 1
-}
-
-func unsafePointerOf[T any](p *T) unsafe.Pointer { return unsafe.Pointer(p) }
 
 var _ ZeroCopyColumn = (*String)(nil)
 

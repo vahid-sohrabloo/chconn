@@ -128,9 +128,10 @@ func TestJSONKeysBound(t *testing.T) {
 // Any sequence of calls leaves the column with exactly the rows of the model,
 // or refuses to insert them.
 func TestJSONRandomCalls(t *testing.T) {
-	const typed = "JSON(a Int64, s String)"
 	refused, inserted := 0, 0
 	for seed := range uint64(3000) {
+		maxPaths := int(seed % 4)
+		typed := fmt.Sprintf("JSON(max_dynamic_paths=%d, a Int64, s String)", maxPaths)
 		rnd := rand.New(rand.NewPCG(seed, 0))
 		var calls []string
 		var model []any
@@ -202,6 +203,7 @@ func TestJSONRandomCalls(t *testing.T) {
 				require.NoError(t, out.ReadHeader(readerwriter.NewReader(&b), &shared.ServerInfo{}))
 				require.NoError(t, out.ReadRaw(len(model)))
 				require.Zero(t, b.Len())
+				require.LessOrEqual(t, len(out.dynamicPaths), maxPaths)
 				require.Equal(t, append([]any{}, model...), out.Data(), "%v", calls)
 			}
 			require.Equal(t, len(model), j.NumRow(), "%v", calls)

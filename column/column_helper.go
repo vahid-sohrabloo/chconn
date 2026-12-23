@@ -51,6 +51,7 @@ type ColumnCore interface {
 	getLocationInParent() uint8
 	setVariantParent(p *Variant)
 	writeBinaryDataTo(w *readerwriter.Writer)
+	appendRowBinary(b []byte, row int) ([]byte, error)
 	gather(idx []int)
 }
 
