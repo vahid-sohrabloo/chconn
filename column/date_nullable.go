@@ -36,8 +36,21 @@ func NewDateNullable[T DateType[T]](dataColumn *Date[T]) *DateNullable[T] {
 // Data get all the data in current block as a slice.
 //
 // NOTE: the return slice only valid in current block, if you want to use it after, you should copy it. or use Read
+// A NULL is the zero time.
 func (c *DateNullable[T]) Data() []time.Time {
-	return c.dataColumn.Data()
+	return c.zeroNulls(c.dataColumn.Data())
+}
+
+// zeroNulls clears the times of the NULL rows: the server may have a value below
+// a NULL, and 0 is a time as well. The last times are those of the rows.
+func (c *DateNullable[T]) zeroNulls(times []time.Time) []time.Time {
+	rows := times[len(times)-len(c.values):]
+	for i, null := range c.values {
+		if null == 1 {
+			rows[i] = time.Time{}
+		}
+	}
+	return times
 }
 
 // Data get all the nullable  data in current block as a slice of pointer.
@@ -58,9 +71,10 @@ func (c *DateNullable[T]) DataP() []*time.Time {
 	return val
 }
 
-// Read reads all the data in current block and append to the input.
+// Read reads all the data in current block and append to the input. A NULL is the
+// zero time.
 func (c *DateNullable[T]) Read(value []time.Time) []time.Time {
-	return c.dataColumn.Read(value)
+	return c.zeroNulls(c.dataColumn.Read(value))
 }
 
 // ReadP read all value in this block and append to the input slice (for nullable data)
@@ -74,8 +88,11 @@ func (c *DateNullable[T]) ReadP(value []*time.Time) []*time.Time {
 	return value
 }
 
-// Row return the value of given row
+// Row return the value of given row. A NULL is the zero time.
 func (c *DateNullable[T]) Row(i int) time.Time {
+	if c.values[i] == 1 {
+		return time.Time{}
+	}
 	return c.dataColumn.Row(i)
 }
 

@@ -46,6 +46,9 @@ type Date[T DateType[T]] struct {
 	typeZone  string
 	serverLoc *time.Location
 	precision int
+	// ownPrecision is of SetPrecision, if hasOwnPrecision.
+	ownPrecision    int
+	hasOwnPrecision bool
 	// made has a bit for each precision the times of the rows were cut to.
 	made uint16
 }
@@ -114,11 +117,9 @@ func (c *Date[T]) SetColumnHeader(ch ColumnHeader) error {
 	if err := c.Base.SetColumnHeader(ch); err != nil {
 		return err
 	}
-	precision, err := c.typePrecision()
-	if err != nil {
+	if err := c.followPrecision(); err != nil {
 		return err
 	}
-	c.precision = precision
 	var zone []byte
 	if len(c.params) >= 2 {
 		zone, _ = c.params[1].([]byte) // a Decimal has a number there
@@ -140,19 +141,29 @@ func (c *Date[T]) typePrecision() (int, error) {
 		return c.precision, nil
 	}
 	digits, _, _ := bytes.Cut(chType[helper.DateTime64StrLen:len(chType)-1], []byte(","))
-	precision, err := strconv.Atoi(string(digits))
+	precision, err := strconv.Atoi(string(bytes.TrimSpace(digits)))
 	if err != nil {
 		return 0, fmt.Errorf("DateTime64 invalid precision (%s): %w", chType, err)
 	}
 	return precision, nil
 }
 
+// followPrecision sets the precision to that of the type.
+func (c *Date[T]) followPrecision() error {
+	precision, err := c.typePrecision()
+	if err == nil {
+		c.precision = precision
+	}
+	return err
+}
+
 // SetPrecision set the precision of the time.Time. Only use for `DateTime64`
 //
-// Set it before the first Append of an insert. A read, and what is appended after
-// the first block of an insert, use the precision of the ClickHouse type.
+// Set it before the first Append of an insert. A read, and what is appended to a
+// column after a block, use the precision of the ClickHouse type. After Reset it
+// is the one set here again.
 func (c *Date[T]) SetPrecision(precision int) *Date[T] {
-	c.precision = precision
+	c.precision, c.ownPrecision, c.hasOwnPrecision = precision, precision, true
 	return c
 }
 
@@ -180,18 +191,44 @@ func (c *Date[T]) ValidateInsert() error {
 func (c *Date[T]) Reset() {
 	c.Base.Reset()
 	c.made = 0
+	if c.hasOwnPrecision {
+		c.precision = c.ownPrecision
+		return
+	}
+	_ = c.followPrecision() // SetColumnHeader has returned the error
 }
 
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *Date[T]) ReadRaw(num int) error {
-	c.made = 1 << c.precision
-	return c.Base.ReadRaw(num)
+	if err := c.followPrecision(); err != nil { // a Reset can be after the header
+		return err
+	}
+	if err := c.Base.ReadRaw(num); err != nil {
+		c.made |= 1 << c.precision // it may have some of the rows
+		return err
+	}
+	c.setMadeOfRead()
+	return nil
 }
 
 // ReadFromBytes implements ZeroCopyColumn.
 func (c *Date[T]) ReadFromBytes(num int, data []byte) (int, error) {
-	c.made = 1 << c.precision
-	return c.Base.ReadFromBytes(num, data)
+	if err := c.followPrecision(); err != nil {
+		return 0, err
+	}
+	n, err := c.Base.ReadFromBytes(num, data)
+	if err != nil {
+		return 0, err
+	}
+	c.setMadeOfRead()
+	return n, nil
+}
+
+func (c *Date[T]) setMadeOfRead() {
+	c.made = 0
+	if c.numRow > 0 {
+		c.made = 1 << c.precision
+	}
 }
 
 func (c *Date[T]) Scan(row int, dest any) error {

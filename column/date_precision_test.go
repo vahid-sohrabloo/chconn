@@ -212,3 +212,91 @@ func TestDateRawTicksOfAnyPrecision(t *testing.T) {
 	assert.Equal(t, time.UnixMilli(1234).UTC(), nullable.Row(1))
 	assert.Equal(t, time.UnixMilli(1234).UTC(), nullable.Row(2))
 }
+
+// A NULL is the zero time, whatever value the server has below it.
+func TestDateNullableNullIsTheZeroTime(t *testing.T) {
+	nullIsZero[types.Date](t)
+	nullIsZero[types.Date32](t)
+	nullIsZero[types.DateTime](t)
+	nullIsZero[types.DateTime64](t)
+}
+
+func nullIsZero[T DateType[T]](t *testing.T) {
+	t.Helper()
+	day := time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
+	for _, below := range []T{0, 5} {
+		c := NewDate[T]().SetLocation(time.UTC).Nullable()
+		c.Append(day)
+		c.AppendNil()
+		c.dataColumn.SetAt(1, below)
+		want := []time.Time{day, {}}
+		assert.Equal(t, want, c.Data())
+		assert.Equal(t, want, c.Read(nil))
+		assert.Equal(t, append([]time.Time{{}}, want...), c.Read(make([]time.Time, 1)))
+		assert.Equal(t, want[1], c.Row(1))
+		assert.Nil(t, c.RowP(1))
+		got := day
+		require.NoError(t, c.Scan(1, &got))
+		assert.Equal(t, want[1], got)
+	}
+}
+
+// A read that failed leaves the rows and their precision.
+func TestDateFailedReadFromBytes(t *testing.T) {
+	c := date64().SetPrecision(3)
+	c.Append(time.UnixMilli(1234))
+	setType(t, c, "DateTime64(6)")
+	_, err := c.ReadFromBytes(1, nil)
+	require.Error(t, err)
+	require.ErrorContains(t, c.ValidateInsert(), "precision 3")
+	setType(t, c, "DateTime64(3)")
+	require.NoError(t, c.ValidateInsert())
+}
+
+func TestDateReadOfNoRowsHasNoPrecision(t *testing.T) {
+	for name, read := range map[string]func(*Date[types.DateTime64]) error{
+		"ReadRaw":       func(c *Date[types.DateTime64]) error { return c.ReadRaw(0) },
+		"ReadFromBytes": func(c *Date[types.DateTime64]) error { _, err := c.ReadFromBytes(0, nil); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := date64()
+			setType(t, c, "DateTime64(6)")
+			require.NoError(t, c.ReadHeader(readerwriter.NewReader(bytes.NewReader(nil)), shared.EmptyServerInfo()))
+			require.NoError(t, read(c))
+			require.NoError(t, c.AppendAny(types.DateTime64(1234)))
+			setType(t, c, "DateTime64(3)")
+			require.NoError(t, c.ValidateInsert())
+		})
+	}
+}
+
+// After Reset the precision of SetPrecision counts again, until the next header.
+func TestDateResetPrecision(t *testing.T) {
+	v := time.UnixMilli(1234).UTC()
+	for _, form := range dateForms {
+		t.Run(form.name, func(t *testing.T) {
+			for _, own := range []bool{true, false} {
+				date, next := date64(), "6"
+				if own {
+					date.SetPrecision(3)
+					next = "3"
+				}
+				col := form.of(date)
+				require.NoError(t, setPrecisionType(col, form.before, "6", form.after))
+				col.Reset()
+				require.NoError(t, col.AppendAny(form.row(v)))
+				require.NoError(t, setPrecisionType(col, form.before, next, form.after))
+				require.NoError(t, col.ValidateInsert())
+				assert.Equal(t, v, date.Row(date.NumRow()-1))
+			}
+		})
+	}
+}
+
+func TestDatePrecisionWithSpaces(t *testing.T) {
+	for _, chType := range []string{"DateTime64( 3 )", "DateTime64(3 , 'UTC')", "DateTime64(03)"} {
+		c := NewDate[types.DateTime64]()
+		setType(t, c, chType)
+		assert.Equal(t, 3, c.precision, chType)
+	}
+}
