@@ -472,7 +472,10 @@ func (c *JSON) AppendAny(v any) error {
 			rv = rv.Elem()
 		}
 		if rv.Kind() == reflect.Struct {
-			jv, err := structToJSONValue(rv)
+			if c.rows == 0 {
+				c.takeTypedPaths()
+			}
+			jv, err := c.structToJSONValue(rv)
 			if err != nil {
 				return err
 			}
@@ -569,8 +572,11 @@ func (c *JSON) appendPaths(jv *JSONValue) error {
 }
 
 func (c *JSON) appendMap(m map[string]any) error {
+	if c.rows == 0 {
+		c.takeTypedPaths()
+	}
 	flat := make(map[string]any, len(m))
-	if err := flattenMap(m, flat); err != nil {
+	if err := c.flattenMap(m, flat); err != nil {
 		return err
 	}
 	jv := &JSONValue{valuesByPath: flat}

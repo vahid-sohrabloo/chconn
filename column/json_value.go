@@ -98,9 +98,10 @@ type jsonLeafObject map[string]any
 // jsonRow builds the nested map of a row. A JSON can hold both a value at a path
 // and paths below it, which a nested map cannot: the value then keeps its key,
 // and the paths below it are dotted keys next to it, as in {"a": 1, "a.b": 2}.
-// Appending that gives the same paths, but for a value that is an object: its keys
-// are then paths too, and an error when one is there already. A NULL holds no value to keep: the paths below replace it. Whatever the order
-// of the leaves, the result is the same.
+// Appending that gives the same paths, but for a value that is an object, unless
+// its path is typed: its keys are then paths too, and an error when one is there
+// already. A NULL holds no value to keep: the paths below replace it. Whatever
+// the order of the leaves, the result is the same.
 func jsonRow(leaves []jsonLeaf) map[string]any {
 	row, ok := buildJSONRow(leaves, false)
 	if !ok {
@@ -158,11 +159,12 @@ func buildJSONRow(leaves []jsonLeaf, sorted bool) (map[string]any, bool) {
 
 // flattenMap flattens a nested map[string]any into dot-separated paths. Two keys
 // that name the same path, as in {"a": {"b": 1}, "a.b": 2}, are an error.
-func flattenMap(m, out map[string]any) error {
-	return flattenBelow(m, out, "", 1)
+// An object that is the value of a typed path stays one.
+func (c *JSON) flattenMap(m, out map[string]any) error {
+	return c.flattenBelow(m, out, "", 1)
 }
 
-func flattenBelow(m, out map[string]any, prefix string, depth int) error {
+func (c *JSON) flattenBelow(m, out map[string]any, prefix string, depth int) error {
 	if depth > maxJSONPathDepth {
 		//nolint:err113
 		return fmt.Errorf("json: objects nested more than %d deep", maxJSONPathDepth)
@@ -170,10 +172,16 @@ func flattenBelow(m, out map[string]any, prefix string, depth int) error {
 	for k, v := range m {
 		path := prefix + k
 		if nested, ok := v.(map[string]any); ok {
-			if err := flattenBelow(nested, out, path+".", depth+1); err != nil {
-				return err
+			own, whole := c.objectAt(path, nested)
+			if !whole {
+				if err := c.flattenBelow(nested, out, path+".", depth+1); err != nil {
+					return err
+				}
 			}
-			continue
+			if own == nil {
+				continue
+			}
+			v = own
 		}
 		if _, ok := out[path]; ok {
 			//nolint:err113
@@ -182,4 +190,27 @@ func flattenBelow(m, out map[string]any, prefix string, depth int) error {
 		out[path] = v
 	}
 	return nil
+}
+
+// objectAt returns what the typed path gets for an object, a map or a struct,
+// there: nil when path is not typed. With whole false the keys of the object are
+// paths of their own: when some of them are typed, as in ClickHouse 26.3 (25.8
+// gives j the object, and j.a its default). They are too for a column that takes
+// a NULL and not the object.
+func (c *JSON) objectAt(path string, object any) (own any, whole bool) {
+	i, ok := c.typedPathIndex[path]
+	if !ok {
+		return nil, false
+	}
+	col := c.typedColumns[i]
+	_, dynamic := col.(*Dynamic) // it says it takes any value, but has no type for an object
+	null := dynamic || col.canAppend(nil)
+	below := slices.ContainsFunc(c.typedPaths, func(p string) bool { return strings.HasPrefix(p, path+".") })
+	switch {
+	case below && !null:
+		return map[string]any{}, false
+	case below, dynamic, null && !col.canAppend(object):
+		return nil, false
+	}
+	return object, true
 }

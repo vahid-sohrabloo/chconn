@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,15 @@ import (
 type structFieldInfo struct {
 	// fields maps dot-path to struct field index chain
 	fields map[string][]int
+	// objects maps dot-path to index chain for the structs that hold fields.
+	objects map[string][]int
+}
+
+// inObject reports whether a field is in one of the structs objects.
+func inObject(objects [][]int, field []int) bool {
+	return slices.ContainsFunc(objects, func(object []int) bool {
+		return len(field) > len(object) && slices.Equal(field[:len(object)], object)
+	})
 }
 
 var structFieldCache sync.Map // map[reflect.Type]*structFieldInfo
@@ -25,14 +35,15 @@ func getStructFieldInfo(t reflect.Type) *structFieldInfo {
 		return cached.(*structFieldInfo)
 	}
 	info := &structFieldInfo{
-		fields: make(map[string][]int),
+		fields:  make(map[string][]int),
+		objects: make(map[string][]int),
 	}
-	collectStructFields(t, nil, "", info.fields)
+	collectStructFields(t, nil, "", info)
 	structFieldCache.Store(t, info)
 	return info
 }
 
-func collectStructFields(t reflect.Type, index []int, prefix string, out map[string][]int) {
+func collectStructFields(t reflect.Type, index []int, prefix string, out *structFieldInfo) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		if !f.IsExported() {
@@ -60,21 +71,39 @@ func collectStructFields(t reflect.Type, index []int, prefix string, out map[str
 
 		if f.Type.Kind() == reflect.Struct && f.Type != reflect.TypeFor[time.Time]() &&
 			!reflect.PointerTo(f.Type).Implements(reflect.TypeFor[sql.Scanner]()) {
+			out.objects[path] = fieldIndex
 			collectStructFields(f.Type, fieldIndex, path, out)
 			continue
 		}
 
-		out[path] = fieldIndex
+		out.fields[path] = fieldIndex
 	}
 }
 
-func structToJSONValue(rv reflect.Value) (*JSONValue, error) {
+func (c *JSON) structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
 	}
 	info := getStructFieldInfo(rv.Type())
 	jv := NewJSONValue()
+	var whole [][]int // the values of typed paths
+	for _, path := range c.typedPaths {
+		idx, ok := info.objects[path]
+		if !ok {
+			continue
+		}
+		own, isWhole := c.objectAt(path, rv.FieldByIndex(idx).Interface())
+		if own != nil {
+			jv.SetValueAtPath(path, own)
+		}
+		if isWhole {
+			whole = append(whole, idx)
+		}
+	}
 	for path, idx := range info.fields {
+		if inObject(whole, idx) {
+			continue
+		}
 		fv := rv.FieldByIndex(idx)
 		if fv.IsZero() {
 			continue
@@ -112,6 +141,10 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 		dest = dest.Elem()
 	}
 	info := getStructFieldInfo(dest.Type())
+	objects, err := c.scanTypedObjects(row, info, dest)
+	if err != nil {
+		return err
+	}
 	n := c.sharedPathCount(row)
 	var scanned map[string]bool
 	if n > 0 {
@@ -132,6 +165,9 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 		col, colRow, found := c.findColumnForPath(row, path)
 		fv := dest.FieldByIndex(idx)
 		if !found {
+			if inObject(objects, idx) {
+				continue
+			}
 			// The row has no value here. A Scanner is told, as it is of a NULL;
 			// another field keeps what it had, as with encoding/json.
 			if scanner, ok := reflect.TypeAssert[sql.Scanner](fv.Addr()); ok && !scanned[path] {
@@ -148,6 +184,40 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 		}
 	}
 	return nil
+}
+
+// scanTypedObjects reads the structs that have an object at a typed path, j
+// before j.k, and returns their index chains.
+func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Value) (objects [][]int, err error) {
+	for i, path := range c.typedPaths {
+		idx, ok := info.objects[path]
+		if !ok {
+			continue
+		}
+		if col, colRow := objectColumn(c.typedColumns[i], row); col != nil {
+			if err := col.Scan(colRow, dest.FieldByIndex(idx).Addr().Interface()); err != nil {
+				return nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
+			}
+			objects = append(objects, idx)
+		}
+	}
+	return objects, nil
+}
+
+// objectColumn returns the JSON column that has the row of col, and its row
+// there, or nil when the row is not an object.
+func objectColumn(col ColumnCore, row int) (object *JSON, objectRow int) {
+	switch c := col.(type) {
+	case *JSON:
+		return c, row
+	case *Dynamic:
+		return objectColumn(c.member(row))
+	case *Variant:
+		if i, memberRow := c.RowPos(row); memberRow >= 0 {
+			return objectColumn(c.columns[i], memberRow)
+		}
+	}
+	return nil, 0
 }
 
 func (c *JSON) scanIntoMap(row int, dest reflect.Value) error {
