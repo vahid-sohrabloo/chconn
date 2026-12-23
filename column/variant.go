@@ -232,22 +232,17 @@ func takesExactly(col ColumnCore, value any) bool {
 // value, or nil if none takes it: the server lists its members by name, a Date
 // before a DateTime64.
 func (c *Variant) memberForTimes(value any, times []time.Time) ColumnCore {
-	for _, takes := range []func(ColumnCore, any) bool{takesExactly, ColumnCore.canAppend} {
-		var best ColumnCore
-		var bestScore timeScore
-		for _, col := range c.columns {
-			if !takes(col, value) {
-				continue
-			}
-			if s := timeScoreOf(col, times); best == nil || s.better(bestScore) {
-				best, bestScore = col, s
-			}
+	var best ColumnCore
+	var bestScore timeScore
+	for _, col := range c.columns {
+		if !takesExactly(col, value) && !col.canAppend(value) {
+			continue
 		}
-		if best != nil {
-			return best
+		if s := timeScoreOf(col, times); best == nil || s.better(bestScore) {
+			best, bestScore = col, s
 		}
 	}
-	return nil
+	return best
 }
 
 // timeScorer is a column of dates or times, or an array of them.

@@ -123,6 +123,11 @@ func TestVariantTimeMember(t *testing.T) {
 	require.NoError(t, v.AppendAny(time.Unix(0, -5e8)))
 	assert.Equal(t, 1, date32.NumRow())
 	v.Reset()
+	// Arrays made in both ways.
+	typed, base := NewDate[types.Date]().Array(), NewArrayBase(dt64(3))
+	v = NewVariant(typed, base)
+	require.NoError(t, v.AppendAny([]time.Time{tm}))
+	assert.Equal(t, 1, base.NumRow())
 	// Also past a member that takes any struct.
 	lcOnly := NewDate[types.DateTime]().LC()
 	v = NewVariant(NewJSON(), lcOnly)
