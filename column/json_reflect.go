@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
@@ -141,12 +142,17 @@ func (c *JSON) takesZero(path string, val any) bool {
 	if _, ok := fixedStringSize(col, val); ok {
 		return true
 	}
+	if f, ok := col.(interface{ fixedSize() int }); ok && f.fixedSize() > 0 {
+		if _, ok := stringLen(val); ok {
+			return false // too long
+		}
+	}
 	// AppendAny takes more, such as a time.Duration for an Int64.
 	n := col.NumRow()
 	if col.AppendAny(val) != nil {
 		return false
 	}
-	col.Remove(n)
+	rollback(col, n)
 	return true
 }
 
@@ -188,7 +194,7 @@ func enumNumbers(chType []byte) iter.Seq[int16] {
 				return
 			}
 			chType = rest[end+1:]
-			number := bytes.Trim(chType[:max(bytes.IndexAny(chType, ",)"), 0)], " =")
+			number := bytes.Trim(chType[:max(bytes.IndexAny(chType, ",)"), 0)], " =\t\n\v\f\r")
 			if n, err := strconv.ParseInt(string(number), 10, 16); err == nil && !yield(int16(n)) {
 				return
 			}
@@ -347,28 +353,13 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error 
 		dest = dest.Elem()
 	}
 	info := getStructFieldInfo(dest.Type())
-	objects, err := c.scanTypedObjects(row, info, dest, prefix)
+	objects, whole, err := c.scanTypedObjects(row, info, dest, prefix)
 	if err != nil {
 		return err
 	}
-	n := c.sharedPathCount(row)
-	var scanned map[string]bool
-	if n > 0 {
-		scanned = make(map[string]bool, n)
-	}
-	for path, data := range c.sharedPaths(row) {
-		name, ok := strings.CutPrefix(path, prefix)
-		if !ok {
-			continue
-		}
-		idx, ok := info.fields[name]
-		if !ok {
-			continue
-		}
-		if err := scanShared(dest.FieldByIndex(idx), data, newJSONKeys(n)); err != nil {
-			return fmt.Errorf("json: scan struct field %q: %w", path, err)
-		}
-		scanned[path] = true
+	scanned, err := c.scanSharedPaths(row, info, dest, prefix, whole)
+	if err != nil {
+		return err
 	}
 
 	for name, idx := range info.fields {
@@ -376,13 +367,13 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error 
 		col, colRow, found := c.findColumnForPath(row, path)
 		fv := dest.FieldByIndex(idx)
 		switch {
+		case len(whole) > 0 && inObject(whole, idx):
+			continue
 		case found && len(c.typedPaths) > 0 && c.isNullParent(col, colRow, fv, path):
 			fv.SetZero() // only the paths below can have values
 		case found:
 			err = scanField(col, colRow, fv)
-		case inObject(objects, idx):
-			continue
-		case !scanned[path]:
+		case !scanned[path] && !inObject(objects, idx):
 			err = scanNoValue(fv)
 		}
 		if err != nil {
@@ -395,6 +386,32 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error 
 		}
 	}
 	return nil
+}
+
+// scanSharedPaths fills the fields that have a value in the shared data, but not
+// those in a whole object, and returns their paths.
+func (c *JSON) scanSharedPaths(
+	row int, info *structFieldInfo, dest reflect.Value, prefix string, whole [][]int,
+) (scanned map[string]bool, err error) {
+	n := c.sharedPathCount(row)
+	if n > 0 {
+		scanned = make(map[string]bool, n)
+	}
+	for path, data := range c.sharedPaths(row) {
+		name, ok := strings.CutPrefix(path, prefix)
+		if !ok {
+			continue
+		}
+		idx, ok := info.fields[name]
+		if !ok || inObject(whole, idx) {
+			continue
+		}
+		if err := scanShared(dest.FieldByIndex(idx), data, newJSONKeys(n)); err != nil {
+			return nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
+		}
+		scanned[path] = true
+	}
+	return scanned, nil
 }
 
 // scanNoValue is for a field whose path the row does not have. A Scanner is told,
@@ -514,7 +531,7 @@ func (c *JSON) scanBelow(row int, field reflect.Value, path string) error {
 // isNullParent reports whether the value of path is a NULL, and the field one that
 // scanBelow fills from typed paths.
 func (c *JSON) isNullParent(col ColumnCore, row int, field reflect.Value, path string) bool {
-	return holdsBelow(field) && c.typedBelow(path) && isNilPointer(col.RowAny(row))
+	return holdsBelow(field) && c.typedBelow(path) && isNullAt(col, row)
 }
 
 // holdsBelow reports whether scanBelow fills the field.
@@ -538,14 +555,33 @@ func (c *JSON) hasBelow(row int, prefix string) bool {
 	}
 	start, end := c.typedWith(prefix)
 	for i := start; i < end; i++ {
-		if !isNilPointer(c.typedColumns[i].RowAny(row)) {
+		if !isNullAt(c.typedColumns[i], row) {
 			return true
 		}
 	}
-	for path := range c.sharedPaths(row) {
-		if strings.HasPrefix(path, prefix) {
+	for path, data := range c.sharedPaths(row) {
+		if strings.HasPrefix(path, prefix) && !isSharedNull(data) {
 			return true
 		}
+	}
+	return false
+}
+
+// isNullAt reports whether the row of col is a NULL, and not a value that cannot
+// be decoded.
+func isNullAt(col ColumnCore, row int) bool {
+	return isNilPointer(col.RowAny(row)) && col.Scan(row, new(any)) == nil
+}
+
+// isSharedNull reports whether an encoded shared value is a NULL.
+func isSharedNull(data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	switch helper.BinaryTypeIndex(data[0]) {
+	case helper.BinaryTypeIndexNothing, helper.BinaryTypeIndexNullable, helper.BinaryTypeIndexVariant:
+		v, err := decodeSharedKeys(data, newJSONKeys(1))
+		return v == nil && err == nil
 	}
 	return false
 }
@@ -562,10 +598,11 @@ func isPointerCycle(t reflect.Type) bool {
 }
 
 // scanTypedObjects reads the structs that have an object at a typed path, j
-// before j.k, and returns their index chains.
-func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Value, prefix string) (objects [][]int, err error) {
+// before j.k, and returns their index chains. The whole ones have no typed path
+// below: a dotted path next to them is not a part of them.
+func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Value, prefix string) (objects, whole [][]int, err error) {
 	if len(info.objects) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	start, end := c.typedWith(prefix)
 	for i := start; i < end; i++ {
@@ -576,16 +613,19 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 		}
 		col, colRow, err := objectColumn(c.typedColumns[i], row)
 		if err != nil {
-			return nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
+			return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
 		if col != nil {
 			if err := col.Scan(colRow, dest.FieldByIndex(idx).Addr().Interface()); err != nil {
-				return nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
+				return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
 			}
 			objects = append(objects, idx)
+			if !c.typedBelow(path) {
+				whole = append(whole, idx)
+			}
 		}
 	}
-	return objects, nil
+	return objects, whole, nil
 }
 
 // objectColumn returns the column that has the object of the row of col, and its

@@ -113,8 +113,8 @@ func (c *Map[K, V]) tryAppend(v map[K]V) error {
 	start := keyColumn.NumRow()
 	for k, d := range v {
 		if err := valueColumn.tryAppend(d); err != nil {
-			keyColumn.Remove(start)
-			c.valueColumn.Remove(start)
+			rollback(keyColumn, start)
+			rollback(c.valueColumn, start)
 			return fmt.Errorf("could not append value of type %T to value column: %w", d, err)
 		}
 		keyColumn.Append(k)

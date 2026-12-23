@@ -50,7 +50,7 @@ type JSON struct {
 
 	jsonStrings *String
 	// wasText is set when an object was the first row of a column of text. If that
-	// row is refused, the column still takes text.
+	// row is refused, the column still takes text. Removing rows clears it.
 	wasText         bool
 	sharedData      ColumnCore // Map(String, String): paths, and their values as in a SharedVariant
 	maxDynamicPaths uint64
@@ -515,7 +515,7 @@ func (c *JSON) appendJSONValue(jv *JSONValue) error {
 	}
 	c.rows++
 	if err := c.appendPaths(jv); err != nil {
-		c.Remove(c.rows - 1)
+		rollback(c, c.rows-1)
 		return err
 	}
 	c.preHookAppend()
@@ -663,15 +663,23 @@ func (c *JSON) rowObject(row int) (map[string]any, error) {
 	return c.rowObjectBelow(row, "")
 }
 
-// rowObjectBelow is rowObject for the paths that start with prefix, without it.
+// rowObjectBelow is rowObject for the paths that start with prefix, without it. With
+// a prefix it leaves NULLs out.
 func (c *JSON) rowObjectBelow(row int, prefix string) (map[string]any, error) {
 	n := c.sharedPathCount(row)
 	pooled := jsonLeaves.Get().(*[]jsonLeaf)
 	leaves := (*pooled)[:0]
 	start, end := c.typedWith(prefix)
+	var firstErr error
 	for i := start; i < end; i++ {
-		path := c.typedPaths[i][len(prefix):]
-		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.typedColumns[i].RowAny(row)})
+		path, val := c.typedPaths[i][len(prefix):], c.typedColumns[i].RowAny(row)
+		if prefix != "" && isNilPointer(val) {
+			if err := c.typedColumns[i].Scan(row, new(any)); err != nil && firstErr == nil {
+				firstErr = fmt.Errorf("json: path %q: %w", prefix+path, err)
+			}
+			continue
+		}
+		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), val})
 	}
 	for i, path := range c.dynamicPaths {
 		path, ok := strings.CutPrefix(path, prefix)
@@ -680,7 +688,6 @@ func (c *JSON) rowObjectBelow(row int, prefix string) (map[string]any, error) {
 		}
 		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.dynamicColumns[i].RowAny(row)})
 	}
-	var firstErr error
 	keys := newJSONKeys(1)
 	for path, data := range c.sharedPaths(row) {
 		path, ok := strings.CutPrefix(path, prefix)
@@ -690,6 +697,9 @@ func (c *JSON) rowObjectBelow(row int, prefix string) (map[string]any, error) {
 		val, err := decodeSharedKeys(data, newJSONKeys(n))
 		if err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("json: path %q: %w", prefix+path, err)
+		}
+		if prefix != "" && val == nil {
+			continue
 		}
 		leaves = append(leaves, jsonLeaf{path, keys.split(path), val})
 	}
@@ -770,14 +780,14 @@ func (c *JSON) RowAny(row int) any {
 }
 
 func (c *JSON) Scan(row int, dest any) error {
+	if isNilPointer(dest) {
+		//nolint:err113
+		return fmt.Errorf("json: cannot scan into a nil %T", dest)
+	}
 	if c.isStringSerialization() {
 		return c.jsonStrings.Scan(row, dest)
 	}
 	if c.isObjectSerialization() {
-		if isNilPointer(dest) {
-			//nolint:err113
-			return fmt.Errorf("json: cannot scan into a nil %T", dest)
-		}
 		switch d := dest.(type) {
 		case *map[string]any:
 			obj, err := c.rowObject(row)
@@ -1089,6 +1099,7 @@ func (c *JSON) HeaderWriter(w *readerwriter.Writer) {
 
 func (c *JSON) Remove(n int) {
 	c.changed()
+	c.wasText = false
 	if c.isStringSerialization() {
 		c.jsonStrings.Remove(n)
 		return
@@ -1122,6 +1133,7 @@ func (c *JSON) Delete(start, end int) {
 		end = c.NumRow()
 	}
 	c.changed()
+	c.wasText = false
 	if c.isStringSerialization() {
 		c.jsonStrings.Delete(start, end)
 		return
@@ -1154,6 +1166,7 @@ func (c *JSON) DeleteFunc(del func(row int) bool) {
 
 func (c *JSON) startBatchDelete() {
 	c.changed()
+	c.wasText = false
 	if c.isStringSerialization() {
 		c.jsonStrings.startBatchDelete()
 		return

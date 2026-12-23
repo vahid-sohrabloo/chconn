@@ -56,7 +56,7 @@ func appendItems[T any](c *ArrayBase, v []T) error {
 	start := c.dataColumn.NumRow()
 	for _, item := range v {
 		if err := dataColumn.tryAppend(item); err != nil {
-			c.dataColumn.Remove(start)
+			rollback(c.dataColumn, start)
 			return fmt.Errorf("cannot append array item of type %T: %w", item, err)
 		}
 	}
@@ -92,7 +92,7 @@ func (c *ArrayBase) AppendAny(value any) error {
 		item := sliceVal.Index(i).Interface()
 		err := c.dataColumn.AppendAny(item)
 		if err != nil {
-			c.dataColumn.Remove(start)
+			rollback(c.dataColumn, start)
 			return fmt.Errorf("cannot append array item of type %T: %w", item, err)
 		}
 	}

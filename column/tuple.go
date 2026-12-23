@@ -421,7 +421,42 @@ func (c *Tuple) AppendAny(value any) error {
 // left in them.
 func removeLast(columns ...ColumnCore) {
 	for _, col := range columns {
-		col.Remove(col.NumRow() - 1)
+		rollback(col, col.NumRow()-1)
+	}
+}
+
+// rollback removes the rows from n on, which were appended for a value that is
+// refused. Other than Remove, it lets a JSON take text as before that value.
+func rollback(col ColumnCore, n int) {
+	var text []*JSON
+	forEachJSON(col, func(c *JSON) {
+		if c.wasText {
+			text = append(text, c)
+		}
+	})
+	col.Remove(n)
+	for _, c := range text {
+		c.wasText = true
+	}
+}
+
+// forEachJSON calls f for the JSON columns in col.
+func forEachJSON(col ColumnCore, f func(c *JSON)) {
+	switch c := col.(type) {
+	case *JSON:
+		f(c)
+		for _, typed := range c.typedColumns {
+			forEachJSON(typed, f)
+		}
+	case interface{ Column() ColumnCore }: // an Array
+		forEachJSON(c.Column(), f)
+	case interface{ base() *MapBase }:
+		forEachJSON(c.base().keyColumn, f)
+		forEachJSON(c.base().valueColumn, f)
+	case interface{ Columns() []ColumnCore }: // a Tuple or a Variant
+		for _, member := range c.Columns() {
+			forEachJSON(member, f)
+		}
 	}
 }
 

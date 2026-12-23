@@ -140,15 +140,15 @@ func (c *MapBase) AppendAny(value any) error {
 		k := key.Interface()
 		err := c.keyColumn.AppendAny(k)
 		if err != nil {
-			c.keyColumn.Remove(start)
-			c.valueColumn.Remove(start)
+			rollback(c.keyColumn, start)
+			rollback(c.valueColumn, start)
 			return fmt.Errorf("could not append key of type %T to key column: %w", k, err)
 		}
 		val := mapVal.MapIndex(key).Interface()
 		err = c.valueColumn.AppendAny(val)
 		if err != nil {
-			c.keyColumn.Remove(start)
-			c.valueColumn.Remove(start)
+			rollback(c.keyColumn, start)
+			rollback(c.valueColumn, start)
 			return fmt.Errorf("could not append value of type %T to value column: %w", val, err)
 		}
 	}

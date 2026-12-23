@@ -178,23 +178,23 @@ func (c *Tuple5[T, T1, T2, T3, T4, T5]) tryAppend(v T) error {
 	t := tuple5Value[T1, T2, T3, T4, T5](v)
 	start := c.NumRow()
 	if err := tryAppend(c.col1, t.Col1); err != nil {
-		c.Remove(start)
+		rollback(c, start)
 		return fmt.Errorf("could not append col1: %w", err)
 	}
 	if err := tryAppend(c.col2, t.Col2); err != nil {
-		c.Remove(start)
+		rollback(c, start)
 		return fmt.Errorf("could not append col2: %w", err)
 	}
 	if err := tryAppend(c.col3, t.Col3); err != nil {
-		c.Remove(start)
+		rollback(c, start)
 		return fmt.Errorf("could not append col3: %w", err)
 	}
 	if err := tryAppend(c.col4, t.Col4); err != nil {
-		c.Remove(start)
+		rollback(c, start)
 		return fmt.Errorf("could not append col4: %w", err)
 	}
 	if err := tryAppend(c.col5, t.Col5); err != nil {
-		c.Remove(start)
+		rollback(c, start)
 		return fmt.Errorf("could not append col5: %w", err)
 	}
 	return nil
