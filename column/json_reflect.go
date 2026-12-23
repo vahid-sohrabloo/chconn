@@ -3,6 +3,7 @@ package column
 import (
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -278,7 +279,7 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error 
 			} else if fv.Kind() == reflect.Pointer && !scanned[path] && fv.Type().Implements(reflect.TypeFor[sql.Scanner]()) {
 				fv.SetZero()
 			}
-		} else if err := col.Scan(colRow, fv.Addr().Interface()); err != nil {
+		} else if err := scanField(col, colRow, fv); err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
 		if err := c.scanBelow(row, fv, path); err != nil {
@@ -286,6 +287,84 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error 
 		}
 	}
 	return nil
+}
+
+// scanField scans a row of col into dest. An int or a uint, and a named type such
+// as time.Duration, takes the value of the column that AppendAny makes for it.
+func scanField(col ColumnCore, row int, dest reflect.Value) error {
+	err := col.Scan(row, dest.Addr().Interface())
+	if err == nil || !errors.As(err, new(ErrScanType)) {
+		return err
+	}
+	t := dest.Type()
+	isPointer := t.Kind() == reflect.Pointer
+	if isPointer {
+		t = t.Elem()
+	}
+	stored := storedType(t)
+	if stored == nil || stored == t {
+		return err
+	}
+	if !isPointer {
+		v := reflect.New(stored)
+		if col.Scan(row, v.Interface()) != nil || !setStored(dest, v.Elem()) {
+			return err
+		}
+		return nil
+	}
+	v := reflect.New(reflect.PointerTo(stored))
+	if col.Scan(row, v.Interface()) != nil {
+		return err
+	}
+	if v.Elem().IsNil() {
+		dest.SetZero()
+		return nil
+	}
+	value := reflect.New(t)
+	if !setStored(value.Elem(), v.Elem().Elem()) {
+		return err
+	}
+	dest.Set(value)
+	return nil
+}
+
+// storedType returns the type of the column for a bool or a number of type t, or
+// nil for another type.
+func storedType(t reflect.Type) reflect.Type {
+	switch t.Kind() {
+	case reflect.Bool:
+		return reflect.TypeFor[bool]()
+	case reflect.Int8:
+		return reflect.TypeFor[int8]()
+	case reflect.Int16:
+		return reflect.TypeFor[int16]()
+	case reflect.Int32:
+		return reflect.TypeFor[int32]()
+	case reflect.Int, reflect.Int64:
+		return reflect.TypeFor[int64]()
+	case reflect.Uint8:
+		return reflect.TypeFor[uint8]()
+	case reflect.Uint16:
+		return reflect.TypeFor[uint16]()
+	case reflect.Uint32:
+		return reflect.TypeFor[uint32]()
+	case reflect.Uint, reflect.Uint64:
+		return reflect.TypeFor[uint64]()
+	case reflect.Float32:
+		return reflect.TypeFor[float32]()
+	case reflect.Float64:
+		return reflect.TypeFor[float64]()
+	}
+	return nil
+}
+
+// setStored sets dest to v when v has the stored type of dest and fits in it.
+func setStored(dest, v reflect.Value) bool {
+	if v.Type() != storedType(dest.Type()) || dest.CanInt() && dest.OverflowInt(v.Int()) || dest.CanUint() && dest.OverflowUint(v.Uint()) {
+		return false
+	}
+	dest.Set(v.Convert(dest.Type()))
+	return true
 }
 
 // scanBelow adds to the field of path, a map or a pointer to a struct, the paths
@@ -522,6 +601,9 @@ func assignShared(dest reflect.Value, v any) error {
 	}
 	if src.Type().AssignableTo(dest.Type()) {
 		dest.Set(src)
+		return nil
+	}
+	if setStored(dest, src) {
 		return nil
 	}
 	return ErrScanType{destType: "*" + dest.Type().String(), columnType: "*" + src.Type().String()}
