@@ -220,7 +220,7 @@ func (c *Date[T]) appendsExactly(value any) bool {
 func (c *Date[T]) AppendAny(value any) error {
 	switch v := value.(type) {
 	case T:
-		c.Append(v.ToTime(c.Location(), c.precision))
+		c.Base.Append(v)
 
 		return nil
 	case time.Time:
