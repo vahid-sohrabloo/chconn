@@ -222,6 +222,11 @@ func (c *FixedString) pad(n int) {
 	}
 }
 
+// fixedString is for a column that has this one embedded, too.
+func (c *FixedString) fixedString() *FixedString {
+	return c
+}
+
 // lastTooLong reports whether the last row was cut.
 func (c *FixedString) lastTooLong() bool {
 	n := len(c.tooLong)
@@ -488,10 +493,13 @@ func (c *FixedString) ValidateInsert() error {
 // AppendErr returns the error of the first value longer than N.
 func (c *FixedString) AppendErr() error {
 	if len(c.tooLong) > 0 {
-		v := c.tooLong[0]
-		return fmt.Errorf("value of %d bytes does not fit FixedString(%d) at row %d", v.size, c.size, v.row)
+		return c.tooLongErr(c.tooLong[0])
 	}
 	return nil
+}
+
+func (c *FixedString) tooLongErr(v tooLongValue) error {
+	return fmt.Errorf("value of %d bytes does not fit FixedString(%d) at row %d", v.size, c.size, v.row)
 }
 
 func (c *FixedString) chconnType() string {

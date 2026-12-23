@@ -113,6 +113,20 @@ func TestTooLongValueOfRemovedRow(t *testing.T) {
 	require.NoError(t, a.ValidateInsert())
 	assert.Equal(t, [][]string{{"wxy", "abc"}}, a.Data())
 
+	lc := NewFixedString(3).LC()
+	lc.AppendMulti("abc", "wxyz", "abc", "abcd")
+	lc.gather([]int{2, 3})
+	require.ErrorContains(t, lc.ValidateInsert(), "row 1")
+	lc.gather([]int{0})
+	require.NoError(t, lc.ValidateInsert())
+
+	type named struct{ *FixedString } // a column that has one embedded
+	wrapped := NewLC[string](named{NewFixedString(3)})
+	wrapped.AppendMulti("abc", "abcd")
+	require.Error(t, wrapped.ValidateInsert())
+	wrapped.Remove(1)
+	require.NoError(t, wrapped.ValidateInsert())
+
 	f := NewFixedString(3)
 	f.AppendMulti("wxyz", "abc")
 	f.gather([]int{1, -1, 0})

@@ -127,8 +127,8 @@ func (c *LowCardinality[T]) addLastDictRow() uint32 {
 	// The map key is the stored value, not the input: the input can alias a caller buffer.
 	stored := c.dictColumn.Row(last)
 	// A value that was cut stays, for its error, and no other value gets its key.
-	fixed, isFixed := any(c.dictColumn).(*FixedString)
-	refused := isFixed && fixed.lastTooLong()
+	fixed := c.fixedDict()
+	refused := fixed != nil && fixed.lastTooLong()
 	known, ok := c.dict[stored]
 	if ok && !refused {
 		c.dictColumn.Remove(last)
@@ -145,12 +145,20 @@ func (c *LowCardinality[T]) addLastDictRow() uint32 {
 	return key
 }
 
+// fixedDict returns the dictionary if it is a FixedString, or nil.
+func (c *LowCardinality[T]) fixedDict() *FixedString {
+	if f, ok := c.dictColumn.(interface{ fixedString() *FixedString }); ok {
+		return f.fixedString()
+	}
+	return nil
+}
+
 // dropRefused drops the errors of the dictionary values that no row has: that of
 // a row that was removed must not refuse the others. The last values go, too; no
 // other row can get the key of one.
 func (c *LowCardinality[T]) dropRefused() {
-	fixed, ok := any(c.dictColumn).(*FixedString)
-	if !ok || len(fixed.tooLong) == 0 {
+	fixed := c.fixedDict()
+	if fixed == nil || len(fixed.tooLong) == 0 {
 		return
 	}
 	used := make(map[int]bool, len(fixed.tooLong))
@@ -162,10 +170,15 @@ func (c *LowCardinality[T]) dropRefused() {
 			used[int(key)] = true
 		}
 	}
-	for fixed.lastTooLong() && !used[fixed.numRow-1] {
-		fixed.Remove(fixed.numRow - 1)
-		c.readDict = c.readDict[:len(c.readDict)-1]
+	last := fixed.numRow
+	for _, v := range slices.Backward(fixed.tooLong) {
+		if v.row != last-1 || used[v.row] {
+			break
+		}
+		last--
 	}
+	c.readDict = c.readDict[:len(c.readDict)-(fixed.numRow-last)]
+	fixed.Remove(last)
 	fixed.tooLong = slices.DeleteFunc(fixed.tooLong, func(v tooLongValue) bool { return !used[v.row] })
 }
 
@@ -357,6 +370,7 @@ func (c *LowCardinality[T]) gather(idx []int) {
 	}
 	c.keys = keys
 	c.numRow = len(idx)
+	c.dropRefused()
 }
 
 // ReadRaw read raw data from the reader. it runs automatically
@@ -529,7 +543,20 @@ func (c *LowCardinality[T]) SetColumnHeader(ch ColumnHeader) error {
 }
 
 func (c *LowCardinality[T]) ValidateInsert() error {
-	return c.dictColumn.ValidateInsert()
+	fixed := c.fixedDict()
+	if fixed == nil || len(fixed.tooLong) == 0 {
+		return c.dictColumn.ValidateInsert()
+	}
+	sizes := make(map[int]int, len(fixed.tooLong))
+	for _, v := range fixed.tooLong {
+		sizes[v.row] = v.size
+	}
+	for row, key := range c.keys {
+		if size, ok := sizes[int(key)]; ok {
+			return fixed.tooLongErr(tooLongValue{row: row, size: size})
+		}
+	}
+	return nil
 }
 
 // WriteTo write data to ClickHouse.
