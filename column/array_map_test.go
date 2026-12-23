@@ -26,6 +26,7 @@ func TestArrayOfMapOnServer(t *testing.T) {
 		{"Array(Map(LowCardinality(String), Map(String, Int64)))", "[map('a',map('b',1)),map()]", `[{"a":{"b":"1"}},{}]`},
 		{"Map(String, Array(Map(String, Int64)))", "map('k',[map('a',1),map('b',2)])", `{"k":[{"a":"1"},{"b":"2"}]}`},
 		{"Tuple(m Array(Map(String, Int64)), n String)", "([map('a',1)],'x')", `{"m":[{"a":"1"}],"n":"x"}`},
+		{"Map(Tuple(Int64, String), String)", "map((1,'x'),'y')", `{"[1,x]":"y"}`},
 		{"Array(Tuple(m Map(String, Int64), n String))", "[(map('a',1),'x')]", `[{"m":{"a":"1"},"n":"x"}]`},
 	} {
 		require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS "+table))
@@ -111,15 +112,6 @@ func TestMapScanValues(t *testing.T) {
 	require.NoError(t, col.AppendAny(map[string]int64{"k": 1}))
 	var wrong map[string]string
 	require.ErrorContains(t, col.Scan(0, &wrong), "scan value")
-
-	list, err := column.ColumnByType([]byte("Array(Int64)"), 0, false, false, "UTC")
-	require.NoError(t, err)
-	col = column.NewMapBase(list, column.New[int64]())
-	require.NoError(t, list.AppendAny([]int64{1}))
-	require.NoError(t, col.ValueColumn().AppendAny(int64(2)))
-	col.AppendLen(1)
-	var anyKey map[any]int64
-	require.ErrorContains(t, col.Scan(0, &anyKey), "scan key")
 }
 
 // Scan of a Tuple into a list or a map of one type.
@@ -191,4 +183,55 @@ func TestScanReplacesTheRowBefore(t *testing.T) {
 		}
 		assert.Equal(t, tc.want, got, typ)
 	}
+}
+
+// The keys of a Map can be tuples and lists, which Go cannot hash.
+func TestMapListKeys(t *testing.T) {
+	for typ, tc := range map[string]struct {
+		key  any
+		want any
+	}{
+		"Array(Int64)":                 {[2]any{int64(1), int64(2)}, [2]any{int64(1), int64(2)}},
+		"Tuple(Int64, String)":         {[2]any{int64(1), "a"}, [2]any{int64(1), "a"}},
+		"Tuple(Int64, Array(String))":  {[2]any{int64(1), [1]any{"a"}}, [2]any{int64(1), [1]any{"a"}}},
+		"Array(Tuple(Int64, Dynamic))": {[1]any{[2]any{int64(1), nil}}, [1]any{[2]any{int64(1), nil}}},
+	} {
+		col, err := column.ColumnByType([]byte("Map("+typ+", Int64)"), 0, false, false, "UTC")
+		require.NoError(t, err, typ)
+		require.NoError(t, col.AppendAny(map[any]any{tc.key: int64(7)}), typ)
+		want := map[any]any{tc.want: int64(7)}
+		assert.Equal(t, want, col.RowAny(0), typ)
+		require.NoError(t, col.AppendAny(col.RowAny(0)), typ)
+		var got map[any]any
+		require.NoError(t, col.Scan(1, &got), typ)
+		assert.Equal(t, want, got, typ)
+		var wrong map[string]int64
+		require.Error(t, col.Scan(0, &wrong), typ)
+
+		nested, err := column.ColumnByType([]byte("Map(String, Map("+typ+", Int64))"), 0, false, false, "UTC")
+		require.NoError(t, err, typ)
+		require.NoError(t, nested.AppendAny(map[string]any{"k": want}), typ)
+		assert.Equal(t, map[any]any{"k": want}, nested.RowAny(0), typ)
+	}
+
+	col, err := column.ColumnByType([]byte("Map(String, Map(Tuple(I Int64), String))"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	require.NoError(t, col.AppendAny(map[string]any{"k": map[any]any{[1]any{int64(1)}: "v"}}))
+	type key struct{ I int64 }
+	var got map[string]map[key]string
+	require.NoError(t, col.Scan(0, &got))
+	assert.Equal(t, map[string]map[key]string{"k": {{1}: "v"}}, got)
+}
+
+func TestScanEmptyTupleReplacesTheRowBefore(t *testing.T) {
+	col, err := column.ColumnByType([]byte("Tuple()"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	require.NoError(t, col.SetColumnHeader(column.ColumnHeader{ChType: []byte("Tuple()")}))
+	list, m, v := []int64{1}, map[string]int64{"a": 1}, any("x")
+	for _, dest := range []any{&list, &m, &v} {
+		require.NoError(t, col.Scan(0, dest))
+	}
+	assert.Empty(t, list)
+	assert.Empty(t, m)
+	assert.Nil(t, v)
 }

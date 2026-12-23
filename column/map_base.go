@@ -92,7 +92,7 @@ func (c *MapBase) canAppend(value any) bool {
 	}
 
 	for _, key := range mapVal.MapKeys() {
-		k := key.Interface()
+		k := fromMapKey(key.Interface())
 		if !c.keyColumn.canAppend(k) {
 			return false
 		}
@@ -133,7 +133,7 @@ func (c *MapBase) AppendAny(value any) error {
 
 	start := c.keyColumn.NumRow()
 	for _, key := range mapVal.MapKeys() {
-		k := key.Interface()
+		k := fromMapKey(key.Interface())
 		err := c.keyColumn.AppendAny(k)
 		if err != nil {
 			c.keyColumn.Remove(start)
@@ -264,6 +264,9 @@ func (c *MapBase) endBatchDelete() {
 	c.valueColumn.endBatchDelete()
 }
 
+// RowAny returns the row as a map[any]any. A key that Go cannot hash, the []any
+// of a Tuple or the list of an Array, is an array of the same values, as
+// [2]any{1, "a"}; AppendAny takes it too.
 func (c *MapBase) RowAny(row int) any {
 	var lastOffset uint64
 	if row != 0 {
@@ -275,9 +278,40 @@ func (c *MapBase) RowAny(row int) any {
 		if val == nil {
 			val = make(map[any]any)
 		}
-		val[c.keyColumn.RowAny(int(i))] = c.valueColumn.RowAny(int(i))
+		val[mapKey(c.keyColumn.RowAny(int(i)))] = c.valueColumn.RowAny(int(i))
 	}
 	return val
+}
+
+// mapKey returns v, or for a list or a map a value that Go can hash.
+func mapKey(v any) any {
+	val := reflect.ValueOf(v)
+	switch {
+	case !val.IsValid() || val.Comparable():
+		return v
+	case val.Kind() != reflect.Slice:
+		return &v
+	}
+	key := reflect.New(reflect.ArrayOf(val.Len(), reflect.TypeFor[any]())).Elem()
+	for i := range val.Len() {
+		if item := mapKey(val.Index(i).Interface()); item != nil {
+			key.Index(i).Set(reflect.ValueOf(item))
+		}
+	}
+	return key.Interface()
+}
+
+// fromMapKey returns the []any of a key that mapKey made an array of.
+func fromMapKey(v any) any {
+	val := reflect.ValueOf(v)
+	if val.Kind() != reflect.Array || val.Type().Elem() != reflect.TypeFor[any]() {
+		return v
+	}
+	list := make([]any, val.Len())
+	for i := range list {
+		list[i] = fromMapKey(val.Index(i).Interface())
+	}
+	return list
 }
 
 func (c *MapBase) Scan(row int, dest any) error {
@@ -315,7 +349,10 @@ func (c *MapBase) scanMap(row int, val reflect.Value) error {
 			return fmt.Errorf("scan key: %w", err)
 		}
 		if !key.Comparable() {
-			return fmt.Errorf("scan key: a %s cannot be the key of a Go map", key.Type())
+			if t.Key() != reflect.TypeFor[any]() {
+				return fmt.Errorf("scan key: a value of %s cannot be the key of a Go map", key.Type())
+			}
+			key = reflect.ValueOf(mapKey(key.Interface()))
 		}
 		value, err := values.scan(c.valueColumn, int(i))
 		if err != nil {
