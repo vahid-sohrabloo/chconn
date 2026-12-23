@@ -323,8 +323,8 @@ func (c *Dynamic) appendRead(value any) error {
 				existing = i
 				break
 			}
-			// A SimpleAggregateFunction of the type is only for when it is full.
-			aggregate := strings.HasPrefix(name, "SimpleAggregateFunction(")
+			// A type with a SimpleAggregateFunction is only for when it is full.
+			aggregate := strings.Contains(name, "SimpleAggregateFunction(")
 			if existing < 0 && (full || !aggregate) && member.FullType() == col.FullType() {
 				existing = i
 			}
