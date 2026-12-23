@@ -27,3 +27,12 @@ func TestSplitNameTypeEscapes(t *testing.T) {
 	assert.Equal(t, "Int8", string(got.ChType))
 	assert.Equal(t, quoted, QuoteName(name))
 }
+
+// The quotes that are in a name are escaped, not taken for the quotes around it.
+func TestQuoteNameInBackticks(t *testing.T) {
+	const name, quoted = "`a`", "`\\`a\\``"
+	got, err := SplitNameType([]byte(quoted + " Int8"))
+	require.NoError(t, err)
+	assert.Equal(t, name, string(got.Name))
+	assert.Equal(t, quoted, QuoteName(name))
+}

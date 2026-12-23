@@ -306,8 +306,7 @@ var nameEscaper = strings.NewReplacer("\\", `\\`, "`", "\\`",
 
 // QuoteName returns the name of an element of a Tuple as it is in a type.
 func QuoteName(name string) string {
-	quoted := len(name) > 1 && name[0] == '`' && name[len(name)-1] == '`' // by the caller
-	if quoted || plainName.MatchString(name) && !styleGiven.reserved.MatchString(name) {
+	if plainName.MatchString(name) && !styleGiven.reserved.MatchString(name) {
 		return name
 	}
 	return "`" + nameEscaper.Replace(name) + "`"
