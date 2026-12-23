@@ -40,6 +40,8 @@ type LowCardinality[T comparable] struct {
 	nullable             bool
 	rtype                reflect.Type
 	indexRemoveKeepIndex int
+	// rowsRemoved says that the dictionary may have values that no row has.
+	rowsRemoved bool
 }
 
 // NewLowCardinality return new LC for LowCardinality ClickHouse DataTypes
@@ -157,6 +159,7 @@ func (c *LowCardinality[T]) fixedDict() *FixedString {
 // a row that was removed must not refuse the others. The last values go, too; no
 // other row can get the key of one.
 func (c *LowCardinality[T]) dropRefused() {
+	c.rowsRemoved = true
 	fixed := c.fixedDict()
 	if fixed == nil || len(fixed.tooLong) == 0 {
 		return
@@ -182,6 +185,61 @@ func (c *LowCardinality[T]) dropRefused() {
 	fixed.tooLong = slices.DeleteFunc(fixed.tooLong, func(v tooLongValue) bool { return !used[v.row] })
 }
 
+// dropUnused drops the dictionary values that only removed or overwritten rows had.
+// It runs once before a write, not for each removal: it goes through all the rows.
+func (c *LowCardinality[T]) dropUnused() {
+	if !c.rowsRemoved {
+		return
+	}
+	c.rowsRemoved = false
+	const unused = math.MaxUint32
+	newKeys := slices.Repeat([]uint32{unused}, len(c.readDict))
+	mapOffset := 0
+	if c.nullable {
+		newKeys[0] = 0 // the row of NULL
+		mapOffset = 1
+	}
+	for _, key := range c.keys {
+		newKeys[key] = 0
+	}
+	if !slices.Contains(newKeys, unused) {
+		return
+	}
+
+	kept := 0
+	c.dictColumn.startBatchDelete()
+	for i, stored := range c.readDict {
+		if newKeys[i] != unused && kept == i { // nothing dropped before it
+			newKeys[i] = uint32(i)
+			c.dictColumn.batchDeleteKeep(i, i+1)
+			kept++
+			continue
+		}
+		// Not all values are in the map: a NaN and a refused one are not.
+		mapKey, inMap := c.dict[stored]
+		inMap = inMap && int(mapKey)+mapOffset == i
+		if newKeys[i] == unused {
+			if inMap {
+				delete(c.dict, stored)
+			}
+			continue
+		}
+		if inMap {
+			c.dict[stored] = uint32(kept - mapOffset)
+		}
+		newKeys[i] = uint32(kept)
+		c.dictColumn.batchDeleteKeep(i, i+1)
+		c.readDict[kept] = stored
+		kept++
+	}
+	c.dictColumn.endBatchDelete()
+	clear(c.readDict[kept:])
+	c.readDict = c.readDict[:kept]
+	for row, key := range c.keys {
+		c.keys[row] = newKeys[key]
+	}
+}
+
 // Set value at given row
 //
 // NOTE: Row number start from zero
@@ -191,7 +249,11 @@ func (c *LowCardinality[T]) SetAt(row int, v T) {
 	}
 
 	key := c.dictKey(v)
+	if c.nullable {
+		key++ // key 0 is NULL
+	}
 	c.keys[row] = key
+	c.rowsRemoved = true
 }
 
 func (c *LowCardinality[T]) canAppend(value any) bool {
@@ -347,6 +409,7 @@ func (c *LowCardinality[T]) Reset() {
 	c.keys = c.keys[:0]
 	c.readDict = c.readDict[:0]
 	c.numRow = 0
+	c.rowsRemoved = false
 }
 
 // SetWriteBufferSize set write buffer (number of rows)
@@ -379,6 +442,7 @@ func (c *LowCardinality[T]) ReadRaw(num int) error {
 		return c.readKinds(c, num)
 	}
 	clear(c.dict)
+	c.rowsRemoved = false
 	c.numRow = num
 	if c.numRow == 0 {
 		c.indices = newIndicesColumn[uint8](c.r)
@@ -562,12 +626,13 @@ func (c *LowCardinality[T]) ValidateInsert() error {
 // WriteTo write data to ClickHouse.
 // it uses internally
 func (c *LowCardinality[T]) WriteTo(w io.Writer) (int64, error) {
-	dictionarySize := c.dictColumn.NumRow()
 	// Do not write anything for empty column.
 	// May happen while writing empty arrays.
 	if c.numRow == 0 {
 		return 0, nil
 	}
+	c.dropUnused()
+	dictionarySize := c.dictColumn.NumRow()
 	var n int64
 	intType := int(math.Log2(float64(dictionarySize)) / 8)
 	stype := serializationType | intType

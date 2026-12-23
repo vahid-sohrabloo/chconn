@@ -1,6 +1,7 @@
 package column
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 func byType(t *testing.T, chType string, arrayLevel int, nullable, lc bool) ColumnCore {
@@ -121,24 +123,28 @@ func TestMemberNamesOfVariantType(t *testing.T) {
 	}
 }
 
+// readDynamic returns a Dynamic read with members of these types, and no rows.
+func readDynamic(t *testing.T, names ...string) *Dynamic {
+	t.Helper()
+	w := readerwriter.NewWriter()
+	w.Uint64(2)
+	w.Uvarint(uint64(len(names)))
+	for _, name := range names {
+		w.String(name)
+	}
+	w.Write(make([]byte, 64)) // the header of the Variant, and of a JSON in it
+	d := NewDynamic()
+	require.NoError(t, d.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
+	require.NoError(t, d.ReadHeader(readerwriter.NewReader(w.Output()), &shared.ServerInfo{Timezone: "UTC"}))
+	require.NoError(t, d.ReadRaw(0))
+	return d
+}
+
 // A Dynamic that was read is written with the names it was read with, and a
 // value appended goes to the column of its own type first.
 func TestDynamicKeepsReadNames(t *testing.T) {
 	const aggregate = "SimpleAggregateFunction(anyLast, String)"
-	read := func(names ...string) *Dynamic {
-		w := readerwriter.NewWriter()
-		w.Uint64(2)
-		w.Uvarint(uint64(len(names)))
-		for _, name := range names {
-			w.String(name)
-		}
-		w.Uint64(0)
-		d := NewDynamic()
-		require.NoError(t, d.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
-		require.NoError(t, d.ReadHeader(readerwriter.NewReader(w.Output()), &shared.ServerInfo{Timezone: "UTC"}))
-		require.NoError(t, d.ReadRaw(0))
-		return d
-	}
+	read := func(names ...string) *Dynamic { return readDynamic(t, names...) }
 	names := []string{"Array(Point)", "Nested(a UInt8, b String)", "Point", "Ring", aggregate, "String"}
 	d := read(names...)
 	assert.Equal(t, names, dynamicNames(t, d))
@@ -207,4 +213,148 @@ func TestVariantNamesAreCopied(t *testing.T) {
 	require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: header}))
 	clear(header)
 	assert.Equal(t, "Variant(Tuple(Float64, Float64), String)", v.FullType())
+}
+
+// What was read goes back to a server of the same order as it is. For another,
+// members go as shared values, and a Variant in one is refused.
+func TestDynamicReadForServer(t *testing.T) {
+	servers := map[string]*shared.ServerInfo{
+		"24.8": {MajorVersion: 24, MinorVersion: 8}, "25.8": {MajorVersion: 25, MinorVersion: 8},
+		"26.3": {MajorVersion: 26, MinorVersion: 3}, "26.8": {MajorVersion: 26, MinorVersion: 8}, "file": nil,
+	}
+	const asIs, asShared, refused = "as is", "as shared", "refused"
+	for _, tc := range []struct {
+		names []string
+		want  map[string]string // others are as is
+	}{
+		{[]string{"Tuple(a UInt8)", "Tuple(from UInt8)"}, map[string]string{"26.8": asShared, "file": asShared}},
+		{[]string{"Tuple(`from` UInt8)", "Tuple(a UInt8)"}, map[string]string{
+			"24.8": asShared, "25.8": asShared, "26.3": asShared, "file": asShared,
+		}},
+		{[]string{"JSON(a UInt8)", "JSON(skip UInt8)"}, map[string]string{
+			"25.8": asShared, "26.3": asShared, "26.8": asShared, "file": asShared,
+		}},
+		{[]string{"Int8", "Tuple(from UInt8)"}, nil},
+		{[]string{"Array(Variant(Tuple(a UInt8), Tuple(from UInt8)))"}, map[string]string{"26.8": refused}},
+		{[]string{"Array(Variant(Tuple(`select` UInt8), Tuple(a UInt8)))"}, map[string]string{"24.8": refused, "25.8": refused}},
+		// The Variant has no order as a shared value, so the other member goes as one.
+		{[]string{"Tuple(a UInt8)", "Tuple(from Array(Variant(Tuple(`select` UInt8), Tuple(a UInt8))))"}, map[string]string{
+			"24.8": refused, "25.8": refused, "26.8": asShared, "file": asShared,
+		}},
+		{[]string{"JSON(a UInt8)", "JSON(skip UInt8)", "Tuple(Array(Variant(Tuple(a UInt8), Tuple(select UInt8))))"}, map[string]string{
+			"25.8": asShared, "26.3": refused, "26.8": refused, "file": asShared,
+		}},
+	} {
+		for name, server := range servers {
+			d := readDynamic(t, tc.names...)
+			require.NoError(t, d.ValidateInsert())
+			w := readerwriter.NewWriter()
+			w.Server = server
+			d.HeaderWriter(w)
+			_, err := d.WriteTo(io.Discard)
+			got := asIs
+			if err != nil {
+				got = refused
+				require.ErrorContains(t, err, "server "+name+" orders")
+			} else if len(d.asShared) > 0 {
+				got = asShared
+			}
+			want := cmp.Or(tc.want[name], asIs)
+			assert.Equal(t, want, got, "%v for %s", tc.names, name)
+		}
+	}
+}
+
+// A file has the rows of the members its header names, whatever the version the
+// block is from.
+func TestDynamicReadToFile(t *testing.T) {
+	w := readerwriter.NewWriter()
+	w.Uint64(1)
+	w.Uvarint(3)
+	w.Uvarint(3)
+	w.String("JSON(a UInt8)")
+	w.String("JSON(skip UInt8)") // as 24.8 writes it
+	w.String("Tuple(Array(Variant(Tuple(a UInt8), Tuple(select UInt8))))")
+	w.Uint64(0) // the Variant of the members
+	for range 2 {
+		w.Uint64(jsonObjectV1SerializationVersion)
+		w.Uvarint(0) // max_dynamic_paths
+		w.Uvarint(0) // paths
+	}
+	w.Uint64(0)                  // the Variant in the Tuple
+	w.Write([]byte{0, 1, 3, 11}) // discriminators, a
+	w.Uint64(0)
+	w.Uint8(22) // skip
+	w.Uint64(0)
+	w.Uint64(1) // one element
+	w.Write([]byte{0, 33})
+
+	read := func(data io.Reader) *Dynamic {
+		d := NewDynamic()
+		require.NoError(t, d.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
+		require.NoError(t, d.ReadHeader(readerwriter.NewReader(data), &shared.ServerInfo{Timezone: "UTC"}))
+		require.NoError(t, d.ReadRaw(3))
+		return d
+	}
+	d := read(w.Output())
+	file := readerwriter.NewWriter()
+	d.HeaderWriter(file)
+	_, err := d.WriteTo(file.Output())
+	require.NoError(t, err)
+	again := read(file.Output())
+	for row, want := range []string{`{"a":11}`, `{"skip":22}`, `[[{"a":33}]]`} {
+		assert.Equal(t, want, string(d.ToJSON(row, false, nil)))
+		assert.Equal(t, want, string(again.ToJSON(row, false, nil)))
+	}
+}
+
+// The members of a Variant made by hand follow the order of the header, also when
+// one has no name yet, or another than the server's.
+func TestVariantFollowsHeader(t *testing.T) {
+	field := func(name string, value ColumnCore) ColumnCore {
+		value.SetName([]byte(name))
+		return NewTuple(value)
+	}
+	uint8s := func(name string) ColumnCore { return field(name, New[uint8]()) }
+	for _, tc := range []struct {
+		types   string // in the order of 25.8
+		columns []ColumnCore
+		want    []int // where each of columns goes
+	}{
+		{"Tuple(a UInt8), Tuple(select UInt8)", []ColumnCore{uint8s("a"), uint8s("select")}, []int{0, 1}},
+		{
+			"DateTime, Tuple(a UInt8), Tuple(select UInt8)",
+			[]ColumnCore{NewDate[types.DateTime](), uint8s("a"), uint8s("select")},
+			[]int{0, 1, 2},
+		},
+		{
+			"DateTime, Point, Tuple(a UInt8), Tuple(select UInt8)",
+			[]ColumnCore{NewPoint(), uint8s("select"), uint8s("a"), NewDate[types.DateTime]()},
+			[]int{1, 3, 2, 0},
+		},
+		// Two that no name fits.
+		{
+			"Tuple(a Enum8('x' = 1)), Tuple(select Enum8('x' = 1))",
+			[]ColumnCore{field("select", New[int8]()), field("a", New[int8]())},
+			[]int{1, 0},
+		},
+		// One name for two: they are as given.
+		{
+			"Enum8('x' = 1), Int8, Tuple(a UInt8), Tuple(select UInt8)",
+			[]ColumnCore{New[int8](), New[int8](), uint8s("select"), uint8s("a")},
+			[]int{0, 1, 3, 2},
+		},
+	} {
+		v := NewVariant(tc.columns...)
+		row := make(map[ColumnCore]int)
+		for i := range tc.columns { // a row for each member
+			row[v.columns[i]] = i
+			v.AppendDiscriminators(uint8(i))
+		}
+		require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: []byte("Variant(" + tc.types + ")")}), tc.types)
+		for i, want := range tc.want {
+			assert.Equal(t, want, slices.Index(v.columns, tc.columns[i]), "%s: column %d", tc.types, i)
+			assert.Equal(t, uint8(want), v.discriminators.Row(row[tc.columns[i]]), "%s: column %d", tc.types, i)
+		}
+	}
 }

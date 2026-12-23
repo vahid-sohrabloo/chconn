@@ -228,24 +228,24 @@ func TestJSONTypedBelow(t *testing.T) {
 	}
 }
 
-// wrapped has its Value and Scan on the pointer.
-type wrapped struct{ s string }
+// wrappedRow has its Value and Scan on the pointer.
+type wrappedRow struct{ s string }
 
-func (w *wrapped) Value() (driver.Value, error) { return w.s, nil }
+func (w *wrappedRow) Value() (driver.Value, error) { return w.s, nil }
 
-func (w *wrapped) Scan(v any) error {
+func (w *wrappedRow) Scan(v any) error {
 	w.s, _ = v.(string)
 	return nil
 }
 
 func TestJSONNestedPointerValuer(t *testing.T) {
 	type nested struct {
-		V wrapped `json:"v"`
+		V wrappedRow `json:"v"`
 	}
 	type row struct {
 		J nested `json:"j"`
 	}
-	value := row{nested{wrapped{"x"}}}
+	value := row{nested{wrappedRow{"x"}}}
 	for _, chType := range []string{"JSON", "JSON(j JSON)", "JSON(j JSON(v String))", "JSON(j Variant(Int64, JSON))"} {
 		src, dst := typedJSON(t, chType), typedJSON(t, chType)
 		require.NoError(t, src.AppendAny(&value), chType)

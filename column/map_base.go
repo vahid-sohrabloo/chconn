@@ -92,15 +92,15 @@ func (c *MapBase) canAppend(value any) bool {
 		return false
 	}
 	if mapVal.Len() == 0 {
-		return canAppendZero(c.keyColumn, mapVal.Type().Key()) && canAppendZero(c.valueColumn, mapVal.Type().Elem())
+		return canAppendZeroKey(c.keyColumn, mapVal.Type().Key()) && canAppendZero(c.valueColumn, mapVal.Type().Elem())
 	}
 
-	for _, key := range mapVal.MapKeys() {
-		k := key.Interface()
+	for iter := mapVal.MapRange(); iter.Next(); {
+		k := fromMapKey(iter.Key().Interface())
 		if !c.keyColumn.canAppend(k) {
 			return false
 		}
-		val := mapVal.MapIndex(key).Interface()
+		val := iter.Value().Interface()
 		if !c.valueColumn.canAppend(val) {
 			return false
 		}
@@ -129,6 +129,17 @@ func canAppendZero(c ColumnCore, t reflect.Type) bool {
 	return c.canAppend(reflect.Zero(t).Interface())
 }
 
+// canAppendZeroKey is canAppendZero for a key, which can be the array of a list.
+func canAppendZeroKey(c ColumnCore, t reflect.Type) bool {
+	if canAppendZero(c, t) {
+		return true
+	}
+	if t.Kind() != reflect.Array || !takesLists(c) {
+		return false
+	}
+	return canAppendZero(c, reflect.TypeOf(fromKey(reflect.Zero(t).Interface())))
+}
+
 func (c *MapBase) AppendAny(value any) error {
 	mapVal := reflect.ValueOf(value)
 	if mapVal.Kind() != reflect.Map {
@@ -136,15 +147,15 @@ func (c *MapBase) AppendAny(value any) error {
 	}
 
 	start := c.keyColumn.NumRow()
-	for _, key := range mapVal.MapKeys() {
-		k := key.Interface()
+	for iter := mapVal.MapRange(); iter.Next(); {
+		k := fromMapKey(iter.Key().Interface())
 		err := c.keyColumn.AppendAny(k)
 		if err != nil {
 			rollback(c.keyColumn, start)
 			rollback(c.valueColumn, start)
 			return fmt.Errorf("could not append key of type %T to key column: %w", k, err)
 		}
-		val := mapVal.MapIndex(key).Interface()
+		val := iter.Value().Interface()
 		err = c.valueColumn.AppendAny(val)
 		if err != nil {
 			rollback(c.keyColumn, start)
@@ -268,6 +279,18 @@ func (c *MapBase) endBatchDelete() {
 	c.valueColumn.endBatchDelete()
 }
 
+// RowAny returns the row as a map[any]any. A key that Go cannot hash is an array
+// of the same values, which AppendAny takes too:
+//   - [2]any{1, "a"} for the []any of a Tuple
+//   - [2]int64{1, 2} for a []int64
+//   - [2]struct{V int64; Valid bool}{{1, true}, {}} for the []*int64 of a list of
+//     Nullable
+//   - [1]struct{V any}{{[2]int64{1, 2}}} for a list of lists or Maps
+//   - [2]struct{V byte}{{1}, {2}} for a list of bytes, as [2]byte is a FixedString
+//   - [1][2]any{{"a", 1}} for a Map, its entries, and [0]struct{Map *map[K]V}{} for
+//     an empty one of a typed column
+//
+// A Nullable element of a Tuple in a key is the value or nil, not a pointer.
 func (c *MapBase) RowAny(row int) any {
 	var lastOffset uint64
 	if row != 0 {
@@ -279,7 +302,7 @@ func (c *MapBase) RowAny(row int) any {
 		if val == nil {
 			val = make(map[any]any)
 		}
-		val[c.keyColumn.RowAny(int(i))] = c.valueColumn.RowAny(int(i))
+		val[mapKey(c.keyColumn.RowAny(int(i)))] = c.valueColumn.RowAny(int(i))
 	}
 	return val
 }
@@ -310,13 +333,48 @@ func (c *MapBase) scanMap(row int, val reflect.Value) error {
 		lastOffset = c.offsetColumn.Row(row - 1)
 	}
 	endOffset := c.offsetColumn.Row(row)
-	if val.Elem().IsNil() {
-		val.Elem().Set(reflect.MakeMap(val.Elem().Type()))
-	}
+	t := val.Elem().Type()
+	m := reflect.MakeMapWithSize(t, int(endOffset-lastOffset))
+	keys, values := itemScanner{t: t.Key()}, itemScanner{t: t.Elem()}
 	for i := lastOffset; i < endOffset; i++ {
-		val.Elem().SetMapIndex(reflect.ValueOf(c.keyColumn.RowAny(int(i))), reflect.ValueOf(c.valueColumn.RowAny(int(i))))
+		key, err := keys.scan(c.keyColumn, int(i))
+		if err != nil {
+			return fmt.Errorf("scan key: %w", err)
+		}
+		if t.Key() == reflect.TypeFor[any]() {
+			k := mapKey(key.Interface())
+			key = reflect.ValueOf(&k).Elem()
+		} else if !key.Comparable() {
+			return fmt.Errorf("scan key: a value of %s cannot be the key of a Go map", key.Type())
+		}
+		value, err := values.scan(c.valueColumn, int(i))
+		if err != nil {
+			return fmt.Errorf("scan value: %w", err)
+		}
+		m.SetMapIndex(key, value)
 	}
+	val.Elem().Set(m)
 	return nil
+}
+
+// itemScanner makes values of type t from the rows of a column.
+type itemScanner struct {
+	t reflect.Type
+	// direct is the type of the last value that was assignable to t.
+	direct reflect.Type
+}
+
+func (s *itemScanner) scan(col ColumnCore, row int) (reflect.Value, error) {
+	if v := reflect.ValueOf(col.RowAny(row)); v.IsValid() {
+		vt := v.Type()
+		if vt == s.direct || vt.AssignableTo(s.t) {
+			s.direct = vt
+			return v, nil
+		}
+	}
+	dest := reflect.New(s.t)
+	err := col.Scan(row, dest.Interface())
+	return dest.Elem(), err
 }
 
 func (c *MapBase) scanStruct(row int, dest reflect.Value) error {

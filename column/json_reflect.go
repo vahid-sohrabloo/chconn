@@ -406,7 +406,7 @@ func (c *JSON) scanSharedPaths(
 		if !ok || inObject(whole, idx) {
 			continue
 		}
-		if err := scanShared(dest.FieldByIndex(idx), data, newJSONKeys(n)); err != nil {
+		if err := scanShared(dest.FieldByIndex(idx), data, newJSONKeys(n), c.zone.loc); err != nil {
 			return nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
 		scanned[path] = true
@@ -580,7 +580,7 @@ func isSharedNull(data []byte) bool {
 	}
 	switch helper.BinaryTypeIndex(data[0]) {
 	case helper.BinaryTypeIndexNothing, helper.BinaryTypeIndexNullable, helper.BinaryTypeIndexVariant:
-		v, err := decodeSharedKeys(data, newJSONKeys(1))
+		v, err := decodeSharedKeys(data, newJSONKeys(1), nil)
 		return v == nil && err == nil
 	}
 	return false
@@ -697,8 +697,8 @@ func (c *JSON) findColumnForPath(row int, path string) (ColumnCore, int, bool) {
 }
 
 // scanShared sets dest to an encoded shared value.
-func scanShared(dest reflect.Value, data []byte, keys *jsonKeys) error {
-	r := newSharedReader(data, keys)
+func scanShared(dest reflect.Value, data []byte, keys *jsonKeys, zone *time.Location) error {
+	r := newSharedReader(data, keys, zone)
 	r.ticks = true
 	v, err := r.decode()
 	if err != nil {

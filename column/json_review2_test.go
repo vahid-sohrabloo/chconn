@@ -3,6 +3,7 @@ package column
 import (
 	"database/sql/driver"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -227,4 +228,36 @@ func TestJSONScanNullBelowTypes(t *testing.T) {
 		require.NoError(t, col.Scan(0, &got), chType)
 		require.Nil(t, got.J, chType)
 	}
+}
+
+// A key that holds a list as an array is a list again, also when the values of the
+// Map can be refused.
+func TestMapListKeyWithRefusableValue(t *testing.T) {
+	type pair struct {
+		Col1 any
+		Col2 int64
+	}
+	key := NewTuple2[pair, any, int64](NewDynamic(New[int64](), NewString().Array()), New[int64]())
+	col := NewMap[pair, any](key, NewDynamic())
+	want := map[pair]any{{Col1: [1]string{"a"}, Col2: 1}: int64(5)}
+	require.NoError(t, col.AppendAny(want))
+	require.Equal(t, want, col.Row(0))
+	require.Equal(t, []any{[]string{"a"}}, key.Columns()[0].(*Dynamic).Data())
+}
+
+// The times in a shared object are in the zone of the server, for a struct too.
+func TestSharedObjectStructZone(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	at := time.Unix(1_700_000_000, 0).In(loc)
+	col := NewSharedVariant()
+	// JSON with no typed paths, and one path p of type DateTime
+	require.NoError(t, col.AppendAny("\x30\x00\x80\x08\x20\x00\x00\x00\x01\x01p\x11\x00\xf1\x53\x65"))
+	col.zone.set("America/New_York")
+	require.Equal(t, map[string]any{"p": at}, col.RowAny(0))
+	var got struct {
+		P time.Time `json:"p"`
+	}
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, at, got.P)
 }
