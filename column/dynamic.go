@@ -541,9 +541,10 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 		}
 	}
 
+	clear(c.sent)
+	c.sent = c.sent[:0]
 	if c.readMode {
-		clear(c.sent)
-		c.sent = append(c.sent[:0], c.variant.columns...)
+		c.sent = append(c.sent, c.variant.columns...)
 	}
 
 	w.Uint64(2)

@@ -92,4 +92,15 @@ func TestDynamicForgetsSentColumns(t *testing.T) {
 	for _, col := range sent {
 		assert.Nil(t, col)
 	}
+
+	require.NoError(t, read.ReadRaw(1))
+	read.HeaderWriter(readerwriter.NewWriter())
+	sent = read.sent
+	require.NotEmpty(t, sent)
+	read.Reset()
+	require.NoError(t, read.AppendAny("x"))
+	read.HeaderWriter(readerwriter.NewWriter())
+	for _, col := range sent {
+		assert.Nil(t, col)
+	}
 }
