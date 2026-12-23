@@ -128,12 +128,23 @@ func (c *Tuple2[T, T1, T2]) appendsExactly(value any) bool {
 	return ok && c.canAppend(value)
 }
 
+// fixedStringSize is the function fixedStringSize for a T, and has isRow false
+// for another value.
+func (c *Tuple2[T, T1, T2]) fixedStringSize(value any) (size int, ok, isRow bool) {
+	v, isRow := value.(T)
+	if !isRow {
+		return 0, false, false
+	}
+	t := tuple2Value[T1, T2](v)
+	size, ok = elementSizes(c.columns, t.Col1, t.Col2)
+	return size, ok, true
+}
+
 func (c *Tuple2[T, T1, T2]) canAppend(value any) bool {
 	switch v := value.(type) {
 	case T:
-		t := tuple2Value[T1, T2](v)
-		return takesElement(c.col1, t.Col1) &&
-			takesElement(c.col2, t.Col2)
+		_, ok, _ := c.fixedStringSize(value)
+		return ok
 	case []any:
 		if len(v) != 2 {
 			return false

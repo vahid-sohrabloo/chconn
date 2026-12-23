@@ -144,13 +144,23 @@ func (c *Tuple3[T, T1, T2, T3]) appendsExactly(value any) bool {
 	return ok && c.canAppend(value)
 }
 
+// fixedStringSize is the function fixedStringSize for a T, and has isRow false
+// for another value.
+func (c *Tuple3[T, T1, T2, T3]) fixedStringSize(value any) (size int, ok, isRow bool) {
+	v, isRow := value.(T)
+	if !isRow {
+		return 0, false, false
+	}
+	t := tuple3Value[T1, T2, T3](v)
+	size, ok = elementSizes(c.columns, t.Col1, t.Col2, t.Col3)
+	return size, ok, true
+}
+
 func (c *Tuple3[T, T1, T2, T3]) canAppend(value any) bool {
 	switch v := value.(type) {
 	case T:
-		t := tuple3Value[T1, T2, T3](v)
-		return takesElement(c.col1, t.Col1) &&
-			takesElement(c.col2, t.Col2) &&
-			takesElement(c.col3, t.Col3)
+		_, ok, _ := c.fixedStringSize(value)
+		return ok
 	case []any:
 		if len(v) != 3 {
 			return false

@@ -121,8 +121,7 @@ func (c *Array[T]) canAppend(value any) bool {
 		}
 		// Elements of a concrete type are alike; ones that hold an
 		// interface may differ, and so may the structs of a typed tuple.
-		_, isTuple := c.dataColumn.(interface{ Columns() []ColumnCore })
-		if !isTuple && !holdsInterface(c.rtype) {
+		if !holdsSizes(c.dataColumn) && !holdsInterface(c.rtype) {
 			return c.dataColumn.canAppend(v[0])
 		}
 		for _, e := range v {

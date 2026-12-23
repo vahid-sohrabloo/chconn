@@ -176,15 +176,23 @@ func (c *Tuple5[T, T1, T2, T3, T4, T5]) appendsExactly(value any) bool {
 	return ok && c.canAppend(value)
 }
 
+// fixedStringSize is the function fixedStringSize for a T, and has isRow false
+// for another value.
+func (c *Tuple5[T, T1, T2, T3, T4, T5]) fixedStringSize(value any) (size int, ok, isRow bool) {
+	v, isRow := value.(T)
+	if !isRow {
+		return 0, false, false
+	}
+	t := tuple5Value[T1, T2, T3, T4, T5](v)
+	size, ok = elementSizes(c.columns, t.Col1, t.Col2, t.Col3, t.Col4, t.Col5)
+	return size, ok, true
+}
+
 func (c *Tuple5[T, T1, T2, T3, T4, T5]) canAppend(value any) bool {
 	switch v := value.(type) {
 	case T:
-		t := tuple5Value[T1, T2, T3, T4, T5](v)
-		return takesElement(c.col1, t.Col1) &&
-			takesElement(c.col2, t.Col2) &&
-			takesElement(c.col3, t.Col3) &&
-			takesElement(c.col4, t.Col4) &&
-			takesElement(c.col5, t.Col5)
+		_, ok, _ := c.fixedStringSize(value)
+		return ok
 	case []any:
 		if len(v) != 5 {
 			return false

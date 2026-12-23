@@ -265,3 +265,56 @@ func TestVariantTupleTakesEmptyMap(t *testing.T) {
 		}
 	}
 }
+
+// Of tuples of one struct, a Variant takes the one with the shortest FixedStrings
+// that hold its strings, also in arrays.
+func TestTypedTupleFixedStringSize(t *testing.T) {
+	type pair = types.Tuple2[string, []map[string]string]
+	newTuple := func(size int) *Tuple2[pair, string, []map[string]string] {
+		return NewTuple2[pair](NewFixedString(size), NewMap[string, string](NewString(), NewFixedString(size)).Array())
+	}
+	row := func(s, inMap string) pair {
+		return pair{Col1: s, Col2: []map[string]string{{"k": "a"}, {"k": inMap}}}
+	}
+	test := func(name string, wrap func(*Tuple2[pair, string, []map[string]string]) ColumnCore, value func(...pair) any) {
+		t.Run(name, func(t *testing.T) {
+			c10, c2, c4 := wrap(newTuple(10)), wrap(newTuple(2)), wrap(newTuple(4))
+			c := NewVariant(c10, c2, c4)
+			for _, rows := range [][]pair{
+				{row("a", "b")},
+				{row("a", "b"), row("abc", "b")},
+				{row("a", "b"), row("a", "abc")},
+				{row("a", "b"), row("a", "abcde")},
+			} {
+				require.NoError(t, c.AppendAny(value(rows...)))
+			}
+			require.Error(t, c.AppendAny(value(row("a", "b"), row("12345678901", "b"))))
+			require.NoError(t, c.ValidateInsert())
+			require.Equal(t, 1, c2.NumRow())
+			require.Equal(t, 2, c4.NumRow())
+			require.Equal(t, 1, c10.NumRow())
+		})
+	}
+	test("row", func(c *Tuple2[pair, string, []map[string]string]) ColumnCore { return c },
+		func(rows ...pair) any { return rows[len(rows)-1] })
+	test("Array", func(c *Tuple2[pair, string, []map[string]string]) ColumnCore { return c.Array() },
+		func(rows ...pair) any { return rows })
+	test("Array2", func(c *Tuple2[pair, string, []map[string]string]) ColumnCore { return c.Array().Array() },
+		func(rows ...pair) any { return [][]pair{rows[:1], {}, rows[1:]} })
+	test("Array3", func(c *Tuple2[pair, string, []map[string]string]) ColumnCore { return c.Array().Array().Array() },
+		func(rows ...pair) any { return [][][]pair{{rows[:1]}, {}, {rows[1:]}} })
+}
+
+// An empty list has no struct that could be refused, though its zero one is.
+func TestTypedTupleEmptyList(t *testing.T) {
+	type pair = types.Tuple2[any, string]
+	newTuple := func() *Tuple2[pair, any, string] { return NewTuple2[pair](NewJSON(), NewString()) }
+	c := NewVariant(New[int64](), newTuple().Array())
+	require.NoError(t, c.AppendAny([]pair{}))
+	require.NoError(t, c.AppendAny([]pair{{Col1: map[string]any{"a": int64(1)}}}))
+	require.Equal(t, 2, c.NumRow())
+	c = NewVariant(New[int64](), newTuple().Array().Array().Array())
+	require.NoError(t, c.AppendAny([][][]pair{}))
+	require.NoError(t, c.AppendAny([][][]pair{{}, {{}}}))
+	require.Equal(t, 2, c.NumRow())
+}

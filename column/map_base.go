@@ -118,11 +118,17 @@ func canAppendZero(c ColumnCore, t reflect.Type) bool {
 	if _, ok := c.(*Tuple); ok || inner.Kind() == reflect.Interface {
 		return true
 	}
+	value := reflect.Zero(t).Interface()
 	if t.Kind() == reflect.Pointer {
 		// A nil pointer reads as NULL, which non-nullable columns reject; probe with a value.
-		return c.canAppend(reflect.New(t.Elem()).Interface())
+		value = reflect.New(t.Elem()).Interface()
 	}
-	return c.canAppend(reflect.Zero(t).Interface())
+	if c, ok := c.(rowSizer); ok {
+		if _, _, isRow := c.fixedStringSize(value); isRow {
+			return true // a column can refuse a zero field, as a JSON does nil
+		}
+	}
+	return c.canAppend(value)
 }
 
 func (c *MapBase) keyAndValue() (key, value ColumnCore) {
