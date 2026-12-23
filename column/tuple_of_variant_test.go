@@ -40,10 +40,10 @@ func TestTupleOfAppendAnyListRefused(t *testing.T) {
 	want := row{1, []any{"a", int8(2)}, map[string]any{"k": "v"}}
 	require.Equal(t, []row{want, want}, c.Data())
 
-	// An error from before is not one of this row, and stays.
+	// An error from before is not one of this row, and stays for the insert.
 	c = newRow()
 	c.columns[1].(*Array[any]).dataColumn.(*Variant).Append(1.5)
-	require.Error(t, c.AppendAny(good))
+	require.NoError(t, c.AppendAny(good))
 	require.Error(t, c.ValidateInsert())
 }
 

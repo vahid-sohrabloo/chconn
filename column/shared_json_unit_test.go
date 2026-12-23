@@ -273,7 +273,7 @@ func TestJSONRefusedTypeKeepsDeferred(t *testing.T) {
 	require.NoError(t, j.AppendAny(map[string]any{"a": int64(1)}))
 	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(a Int64)")}))
 	require.Error(t, j.ValidateInsert())
-	require.Error(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(b Array(JSON))")}))
+	require.Error(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(b Nullable(JSON))")}))
 	require.Error(t, j.ValidateInsert())
 }
 
@@ -675,7 +675,7 @@ func TestJSONRowOrder(t *testing.T) {
 		}
 	}
 	flat := map[string]any{}
-	require.NoError(t, flattenMap(map[string]any{"": map[string]any{"b": 1}, "b": 2}, flat))
+	require.NoError(t, NewJSON().flattenMap(map[string]any{"": map[string]any{"b": 1}, "b": 2}, flat))
 	assert.Equal(t, map[string]any{".b": 1, "b": 2}, flat)
 	j := NewJSON()
 	require.ErrorContains(t, j.AppendAny(map[string]any{"a": map[string]any{"b": 1}, "a.b": 2}), "twice")

@@ -21,7 +21,6 @@ func NewArray[T any](dataColumn Column[T]) *Array[T] {
 			dataColumn:      dataColumn,
 			offsetColumn:    New[uint64](),
 			arrayChconnType: "column.Array[" + rtype.String() + "]",
-			refuser:         rowRefuserOf(dataColumn),
 		},
 	}
 	return a
@@ -109,8 +108,8 @@ func (c *Array[T]) Scan(row int, dest any) error {
 
 // Append value for insert
 func (c *Array[T]) Append(v []T) {
-	if c.refuser != nil {
-		c.refuser.keepAppendErr(c.appendChecked(v))
+	if c.canRefuse() {
+		c.keepAppendErr(c.tryAppend(v))
 		return
 	}
 	c.AppendLen(len(v))
@@ -161,14 +160,14 @@ func (c *Array[T]) appendsExactly(value any) bool {
 	return ok && c.canAppend(value)
 }
 
-func (c *Array[T]) appendChecked(v []T) error {
-	return appendItemsChecked(&c.ArrayBase, v)
+func (c *Array[T]) tryAppend(v []T) error {
+	return appendItems(&c.ArrayBase, v)
 }
 
 func (c *Array[T]) AppendAny(value any) error {
 	if v, ok := value.([]T); ok {
-		if c.refuser != nil {
-			return c.appendChecked(v)
+		if c.canRefuse() {
+			return c.tryAppend(v)
 		}
 		c.Append(v)
 		return nil

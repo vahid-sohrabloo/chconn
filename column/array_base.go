@@ -27,36 +27,6 @@ type ArrayBase struct {
 	resetHook        func()
 	bitmapDeleteKeep bitmap.Bitmap
 	gatherOffsets    []uint64
-	// refuser is the TupleOf in the array if that can refuse a row, or nil.
-	refuser rowRefuser
-}
-
-// rowRefuser is a TupleOf that can refuse a row, whose error it keeps for
-// ValidateInsert.
-type rowRefuser interface {
-	refusesRows() bool
-	keepAppendErr(err error)
-}
-
-func rowRefuserOf(col ColumnCore) rowRefuser {
-	if c, ok := col.(rowRefuser); ok && c.refusesRows() && !isCustomColumn(col) {
-		return c
-	}
-	return nil
-}
-
-// appendItemsChecked appends a row of items, or nothing if one is refused.
-func appendItemsChecked[T any](c *ArrayBase, items []T) error {
-	dataColumn := c.dataColumn.(interface{ appendChecked(v T) error })
-	start := c.dataColumn.NumRow()
-	for _, item := range items {
-		if err := dataColumn.appendChecked(item); err != nil {
-			c.dataColumn.Remove(start)
-			return err
-		}
-	}
-	c.AppendLen(len(items))
-	return nil
 }
 
 // NewArray create a new array column of Array(T) ClickHouse data type
@@ -74,6 +44,29 @@ func (c *ArrayBase) AppendLen(v int) {
 	c.offset += uint64(v)
 	c.offsetColumn.Append(c.offset)
 	c.preHookAppend()
+}
+
+func (c *ArrayBase) canRefuse() bool {
+	return c.dataColumn.canRefuse()
+}
+
+// appendItems appends one row of the items v, or none when one is refused.
+func appendItems[T any](c *ArrayBase, v []T) error {
+	dataColumn, ok := c.dataColumn.(tryAppender[T])
+	if !ok || isCustomColumn(c.dataColumn) {
+		c.AppendLen(len(v))
+		c.dataColumn.(Column[T]).AppendMulti(v...)
+		return nil
+	}
+	start := c.dataColumn.NumRow()
+	for _, item := range v {
+		if err := dataColumn.tryAppend(item); err != nil {
+			c.dataColumn.Remove(start)
+			return fmt.Errorf("cannot append array item of type %T: %w", item, err)
+		}
+	}
+	c.AppendLen(len(v))
+	return nil
 }
 
 func (c *ArrayBase) canAppend(value any) bool {
@@ -298,6 +291,7 @@ func (c *ArrayBase) Array() *ArrayBase {
 // When inserting, buffers are reset only after the operation is successful.
 // If an error occurs, you can safely call insert again.
 func (c *ArrayBase) Reset() {
+	c.appendErr = nil
 	c.offsetColumn.Reset()
 	c.dataColumn.Reset()
 	c.offset = 0
@@ -372,6 +366,7 @@ func (c *ArrayBase) ReadHeader(r *readerwriter.Reader, serverInfo *shared.Server
 		return err
 	}
 
+	c.appendErr = nil
 	c.offsetColumn.r = r
 
 	return c.dataColumn.ReadHeader(r, serverInfo)
@@ -420,6 +415,9 @@ func (c *ArrayBase) SetColumnHeader(ch ColumnHeader) error {
 }
 
 func (c *ArrayBase) ValidateInsert() error {
+	if c.appendErr != nil {
+		return c.appendErr
+	}
 	if err := c.dataColumn.ValidateInsert(); err != nil {
 		return fmt.Errorf("%s: %w", c.FullType(), err)
 	}

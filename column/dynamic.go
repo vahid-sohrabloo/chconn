@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -45,6 +46,10 @@ type Dynamic struct {
 	bitmapDeleteKeep bitmap.Bitmap
 	// sent are the members of the last header written for the block read.
 	sent []ColumnCore
+
+	// pathRow is, for a path of a JSON column that an appended row added, the
+	// number of that row, from 1. It is 0 for another, or when rows moved.
+	pathRow int
 }
 
 // NewDynamic creates a new Dynamic column that can hold values of different types at runtime.
@@ -105,6 +110,7 @@ func (c *Dynamic) NumRow() int {
 // When inserting, buffers are reset only after the operation is successful.
 // If an error occurs, you can safely call insert again.
 func (c *Dynamic) Reset() {
+	c.pathRow = 0
 	c.appendErr = nil
 	if c.withDynamicColumn {
 		c.discriminatorsAppend = c.discriminatorsAppend[:0]
@@ -135,6 +141,7 @@ func (c *Dynamic) SetWriteBufferSize(row int) {
 
 // gather replaces the rows by the rows idx names, in order; -1 is NULL.
 func (c *Dynamic) gather(idx []int) {
+	c.pathRow = 0
 	c.variant.gather(idx)
 }
 
@@ -278,6 +285,14 @@ func (c *Dynamic) Append(v any) {
 	if err != nil {
 		c.appendErr = err
 	}
+}
+
+func (c *Dynamic) canRefuse() bool {
+	return true
+}
+
+func (c *Dynamic) tryAppend(v any) error {
+	return c.AppendAny(v)
 }
 
 func (c *Dynamic) canAppend(value any) bool {
@@ -809,12 +824,47 @@ func (c *Dynamic) Remove(n int) {
 		}
 		c.discriminatorsAppend = c.discriminatorsAppend[:n]
 		c.appendRows = c.appendRows[:n]
-		for _, col := range c.columnsAppend {
+		for rtype, col := range c.columnsAppend {
 			col.Remove(keepCount[col])
+			if keepCount[col] == 0 && !c.inHeader(col) {
+				delete(c.columnsAppend, rtype) // the header names the types
+			}
 		}
 		return
 	}
 	c.variant.Remove(n)
+	if c.withDynamicColumn { // of a block read
+		c.dropAppendedTypes()
+	}
+}
+
+// inHeader reports whether the header that was written last names the type of col.
+func (c *Dynamic) inHeader(col ColumnCore) bool {
+	if c.readMode {
+		return slices.Contains(c.sent, col)
+	}
+	return c.variant != nil && slices.Contains(c.variant.columns, col)
+}
+
+// dropAppendedTypes drops the members that appendRead added and that have no
+// rows now, but for those the header has.
+func (c *Dynamic) dropAppendedTypes() {
+	oldColumns := c.variant.columns
+	var columns []ColumnCore
+	var names [][]byte
+	for i, col := range oldColumns {
+		if _, ok := col.(*SharedVariant); ok || c.variant.names[i] != nil || col.NumRow() > 0 || c.inHeader(col) {
+			columns, names = append(columns, col), append(names, c.variant.names[i])
+		}
+	}
+	if len(columns) == len(oldColumns) {
+		return
+	}
+	c.variant.columns, c.variant.names = columns, names
+	c.variant.reorderColumn()
+	c.variant.moveDiscriminators(oldColumns)
+	c.variant.rebuildPositions()
+	maps.DeleteFunc(c.columnsAppend, func(_ reflect.Type, col ColumnCore) bool { return !slices.Contains(columns, col) })
 }
 
 func (c *Dynamic) Delete(start, end int) {
@@ -828,6 +878,7 @@ func (c *Dynamic) Delete(start, end int) {
 		return
 	}
 
+	c.pathRow = 0
 	if c.withDynamicColumn && !c.readMode {
 		c.dynamicDeleteRows(func(row int) bool {
 			return row >= start && row < end
@@ -841,6 +892,7 @@ func (c *Dynamic) DeleteFunc(del func(row int) bool) {
 	if c.NumRow() == 0 {
 		return
 	}
+	c.pathRow = 0
 	if c.withDynamicColumn && !c.readMode {
 		c.dynamicDeleteRows(del)
 		return
@@ -902,6 +954,7 @@ func (c *Dynamic) batchDeleteKeep(start, end int) {
 }
 
 func (c *Dynamic) endBatchDelete() {
+	c.pathRow = 0
 	if c.withDynamicColumn && !c.readMode {
 		c.dynamicDeleteRows(func(row int) bool { return !c.bitmapDeleteKeep.Contains(uint32(row)) })
 		return

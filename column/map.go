@@ -1,6 +1,7 @@
 package column
 
 import (
+	"fmt"
 	"reflect"
 )
 
@@ -133,6 +134,10 @@ func changeAny(val reflect.Value, change func(any) any) {
 
 // Append value for insert
 func (c *Map[K, V]) Append(v map[K]V) {
+	if c.canRefuse() {
+		c.keepAppendErr(c.tryAppend(v))
+		return
+	}
 	c.AppendLen(len(v))
 	for k, d := range v {
 		c.keyColumn.(Column[K]).Append(unhashed(k))
@@ -149,8 +154,30 @@ func (c *Map[K, V]) canAppend(value any) bool {
 	}
 }
 
+func (c *Map[K, V]) tryAppend(v map[K]V) error {
+	keyColumn, valueColumn := c.keyColumn.(Column[K]), c.valueColumn.(Column[V])
+	start := keyColumn.NumRow()
+	for k, d := range v {
+		if err := tryAppend(keyColumn, unhashed(k)); err != nil {
+			keyColumn.Remove(start)
+			valueColumn.Remove(start)
+			return fmt.Errorf("could not append key of type %T to key column: %w", k, err)
+		}
+		if err := tryAppend(valueColumn, d); err != nil {
+			keyColumn.Remove(start)
+			valueColumn.Remove(start)
+			return fmt.Errorf("could not append value of type %T to value column: %w", d, err)
+		}
+	}
+	c.AppendLen(len(v))
+	return nil
+}
+
 func (c *Map[K, V]) AppendAny(value any) error {
 	if v, ok := value.(map[K]V); ok {
+		if c.canRefuse() {
+			return c.tryAppend(v)
+		}
 		c.Append(v)
 		return nil
 	}
@@ -160,11 +187,7 @@ func (c *Map[K, V]) AppendAny(value any) error {
 // AppendMulti value for insert
 func (c *Map[K, V]) AppendMulti(val ...map[K]V) {
 	for _, v := range val {
-		c.AppendLen(len(v))
-		for k, d := range v {
-			c.keyColumn.(Column[K]).Append(unhashed(k))
-			c.valueColumn.(Column[V]).Append(d)
-		}
+		c.Append(v)
 	}
 }
 

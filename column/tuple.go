@@ -27,6 +27,8 @@ type Tuple struct {
 	column
 	isNamed bool
 	isEmpty bool
+	// refuse is canRefuse once refuseKnown is set.
+	refuse, refuseKnown bool
 	// escapeNames is set when JSON needs one of the names escaped.
 	escapeNames bool
 	columns     []ColumnCore
@@ -358,6 +360,13 @@ func (c *Tuple) chconnType() string {
 	}
 	result := chConn.String()
 	return result[:len(result)-2] + ")"
+}
+
+func (c *Tuple) canRefuse() bool {
+	if !c.refuseKnown {
+		c.refuse, c.refuseKnown = slices.ContainsFunc(c.columns, ColumnCore.canRefuse), true
+	}
+	return c.refuse
 }
 
 // hasNames reports whether the elements have names, by which Scan finds the

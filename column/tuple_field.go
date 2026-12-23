@@ -16,8 +16,9 @@ type fieldAccess interface {
 	readField(p unsafe.Pointer, stride uintptr, n int)
 	rowField(p unsafe.Pointer, row int)
 	appendField(p unsafe.Pointer)
-	// appendAnyField is AppendAny of the field.
-	appendAnyField(p unsafe.Pointer) error
+	// tryField is appendField for a column that can refuse the value: it returns
+	// the error, and the column is then as it was.
+	tryField(p unsafe.Pointer) error
 	fieldValue(p unsafe.Pointer) any
 }
 
@@ -39,10 +40,16 @@ func (f *typedField[V]) readField(p unsafe.Pointer, stride uintptr, n int) {
 	}
 }
 
-func (f *typedField[V]) rowField(p unsafe.Pointer, row int)    { *(*V)(p) = f.Row(row) }
-func (f *typedField[V]) appendField(p unsafe.Pointer)          { f.Append(*(*V)(p)) }
-func (f *typedField[V]) appendAnyField(p unsafe.Pointer) error { return f.col.AppendAny(*(*V)(p)) }
-func (f *typedField[V]) fieldValue(p unsafe.Pointer) any       { return *(*V)(p) }
+func (f *typedField[V]) rowField(p unsafe.Pointer, row int) { *(*V)(p) = f.Row(row) }
+func (f *typedField[V]) appendField(p unsafe.Pointer)       { f.Append(*(*V)(p)) }
+func (f *typedField[V]) fieldValue(p unsafe.Pointer) any    { return *(*V)(p) }
+
+func (f *typedField[V]) tryField(p unsafe.Pointer) error {
+	if c, ok := f.col.(tryAppender[V]); ok {
+		return c.tryAppend(*(*V)(p))
+	}
+	return f.col.AppendAny(*(*V)(p))
+}
 
 // baseField is a typedField without the call through an interface.
 type baseField[T BaseType] struct {
@@ -94,7 +101,7 @@ type anyRows struct{ ColumnCore }
 
 func (c anyRows) Row(row int) any { return c.RowAny(row) }
 
-// Append has no error to return. A TupleOf uses appendAnyField for a field of
+// Append has no error to return. A TupleOf uses tryField for a field of
 // type any.
 func (c anyRows) Append(v any) { _ = c.AppendAny(v) }
 
@@ -167,7 +174,7 @@ func (f *reflectField) rowField(p unsafe.Pointer, row int) {
 
 func (f *reflectField) appendField(p unsafe.Pointer) { f.add.Call([]reflect.Value{f.at(p)}) }
 
-func (f *reflectField) appendAnyField(p unsafe.Pointer) error {
+func (f *reflectField) tryField(p unsafe.Pointer) error {
 	return f.col.AppendAny(f.at(p).Interface())
 }
 

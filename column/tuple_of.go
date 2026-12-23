@@ -53,25 +53,13 @@ type tupleField struct {
 	element string
 	offset  uintptr
 	typ     reflect.Type
-	// takesAny is set when the column can refuse a value of the field's type,
-	// as a Variant does.
-	takesAny bool
 	// custom is set for a column of another package, whose Append can do anything.
 	custom bool
-	// refusers are the columns inside the column that can refuse a value while
-	// the Append of a list or map around them has no error to return.
-	refusers []refuser
 	// canRefuse is set when a value of the field's type can be refused, and
 	// hasSize when it can have a string for a FixedString.
 	canRefuse, hasSize bool
 	// scans is set when the field can hold an any.
 	scans bool
-}
-
-// refuser is a column that keeps the error of a refused value.
-type refuser interface {
-	AppendErr() error
-	clearAppendErr()
 }
 
 // NewTupleOf create a new tuple of Tuple(T1,T2,.....,Tn) ClickHouse data type
@@ -170,7 +158,6 @@ func (c *TupleOf[T]) setFields() error {
 			element:     elements[i],
 			offset:      f.Offset,
 			typ:         f.Type,
-			takesAny:    f.Type.Kind() == reflect.Interface,
 			custom:      isCustomColumn(col),
 		}
 		field.setChecks(f.Type)
@@ -211,59 +198,35 @@ func NewNestedOf[T any](columns ...ColumnCore) *Array[T] {
 // setChecks finds out how the column can refuse a value of the field, which has
 // type t, and whether Scan needs that of the column.
 func (f *tupleField) setChecks(t reflect.Type) {
-	if nested, ok := f.col.(interface{ refusesValues() bool }); ok && nested.refusesValues() {
-		f.takesAny = true
-	}
 	if f.custom {
-		if c, ok := f.col.(refuser); ok {
-			f.refusers = append(f.refusers, c)
-		}
+		return // what is inside can get other values than the field has
 	}
-	f.inspect(f.col)
-	if f.custom {
-		f.hasSize = false // what is inside can get other values than the field has
-		return
-	}
-	f.canRefuse = f.takesAny || len(f.refusers) > 0
+	f.hasSize = hasFixedString(f.col)
+	f.canRefuse = t.Kind() == reflect.Interface || f.col.canRefuse()
 	nested, ok := f.col.(interface{ hasScans() bool })
 	f.scans = holdsInterface(t) || ok && nested.hasScans()
 }
 
-// inspect finds the refusers and FixedStrings in col.
-func (f *tupleField) inspect(col ColumnCore) {
+// hasFixedString reports whether there is a FixedString in col.
+func hasFixedString(col ColumnCore) bool {
 	switch c := col.(type) {
 	case *Variant:
-		f.refusers = append(f.refusers, c)
-		f.inspectAll(c.columns...)
+		return slices.ContainsFunc(c.columns, hasFixedString)
 	case *Dynamic:
-		f.refusers = append(f.refusers, c)
-		if !c.withDynamicColumn {
-			f.inspectAll(c.variant.columns...)
-		}
-	case *JSON:
-		f.refusers = append(f.refusers, c)
-	case interface{ refusesValues() bool }:
-		if c.refusesValues() {
-			f.refusers = append(f.refusers, col.(refuser))
-		}
-		f.inspectAll(col.(interface{ Columns() []ColumnCore }).Columns()...)
+		return !c.withDynamicColumn && slices.ContainsFunc(c.variant.columns, hasFixedString)
 	case interface{ fixedSize() int }:
-		f.hasSize = true
+		return true
 	case interface{ Column() ColumnCore }: // an Array
-		f.inspectAll(c.Column())
+		return hasFixedString(c.Column())
 	case interface {
 		keyAndValue() (key, value ColumnCore)
 	}:
-		f.inspectAll(c.keyAndValue())
+		key, value := c.keyAndValue()
+		return hasFixedString(key) || hasFixedString(value)
 	case interface{ Columns() []ColumnCore }: // a Tuple
-		f.inspectAll(c.Columns()...)
+		return slices.ContainsFunc(c.Columns(), hasFixedString)
 	}
-}
-
-func (f *tupleField) inspectAll(columns ...ColumnCore) {
-	for _, col := range columns {
-		f.inspect(col)
-	}
+	return false
 }
 
 // isNilColumn reports whether col is nil, or a nil pointer.
@@ -272,20 +235,8 @@ func isNilColumn(col ColumnCore) bool {
 	return !v.IsValid() || v.Kind() == reflect.Pointer && v.IsNil()
 }
 
-func (c *TupleOf[T]) refusesValues() bool {
+func (c *TupleOf[T]) canRefuse() bool {
 	return c.checked
-}
-
-// refusesRows reports whether appendChecked can return an error for a row and not
-// for all rows, as it does for a T that does not fit.
-func (c *TupleOf[T]) refusesRows() bool {
-	return c.checked && c.broken == nil
-}
-
-func (c *TupleOf[T]) keepAppendErr(err error) {
-	if err != nil {
-		c.appendErr = err
-	}
 }
 
 // Data get all the data in current block as a slice.
@@ -409,7 +360,7 @@ func (c *TupleOf[T]) Append(v T) {
 			c.broken.rows.Append(0)
 			return
 		}
-		c.keepAppendErr(c.appendChecked(v))
+		c.keepAppendErr(c.tryAppend(v))
 		return
 	}
 	p := noescape(unsafe.Pointer(&v))
@@ -419,8 +370,8 @@ func (c *TupleOf[T]) Append(v T) {
 	}
 }
 
-// appendChecked appends a row, or nothing if a column refuses its value.
-func (c *TupleOf[T]) appendChecked(v T) error {
+// tryAppend appends a row, or nothing if a column refuses its value.
+func (c *TupleOf[T]) tryAppend(v T) error {
 	if c.broken != nil {
 		return c.broken.err
 	}
@@ -432,7 +383,7 @@ func (c *TupleOf[T]) appendChecked(v T) error {
 	}
 	for i := range c.fields {
 		f := &c.fields[i]
-		if err := f.appendChecked(unsafe.Add(p, f.offset)); err != nil {
+		if err := f.tryAppend(unsafe.Add(p, f.offset)); err != nil {
 			removeLast(c.columns[:i]...)
 			return fmt.Errorf("could not append field %s: %w", f.name, err)
 		}
@@ -447,64 +398,57 @@ func (c *TupleOf[T]) AppendMulti(v ...T) {
 	}
 }
 
-// appendChecked appends the field at p, or returns why its column refuses it.
-func (f *tupleField) appendChecked(p unsafe.Pointer) error {
+// tryAppend appends the field at p, or returns why its column refuses it.
+func (f *tupleField) tryAppend(p unsafe.Pointer) error {
 	switch {
-	case f.custom || len(f.refusers) > 0:
-		if err := f.refusedErr(); err != nil { // not of this row
-			return err
-		}
-		rows := f.col.NumRow()
-		if f.takesAny && !f.custom {
-			return f.undoRefused(rows, f.appendAnyField(p))
-		}
-		f.appendField(p)
-		return f.undoRefused(rows, nil)
-	case f.takesAny:
-		return f.appendAnyField(p)
+	case f.custom:
+		return f.tryCustom(func() error {
+			f.appendField(p)
+			return nil
+		})
+	case f.canRefuse:
+		return f.tryField(p)
 	}
 	f.appendField(p)
 	return nil
 }
 
-// appendItem is appendChecked for a value that AppendAny of the column converts.
-func (f *tupleField) appendItem(v any) error {
-	if !f.custom && len(f.refusers) == 0 {
-		return f.col.AppendAny(v)
+// tryAppendAny is tryAppend for a value that AppendAny of the column converts.
+func (f *tupleField) tryAppendAny(v any) error {
+	if f.custom {
+		return f.tryCustom(func() error { return f.col.AppendAny(v) })
 	}
-	if err := f.refusedErr(); err != nil {
-		return err
-	}
-	rows := f.col.NumRow()
-	return f.undoRefused(rows, f.col.AppendAny(v))
+	return f.col.AppendAny(v)
 }
 
-// undoRefused returns why the value after the first rows was refused, if it was,
-// and takes it and its error out of the column. err is what the append returned.
-func (f *tupleField) undoRefused(rows int, err error) error {
-	if err == nil {
-		err = f.refusedErr()
+// tryCustom calls add, which appends a value to a column of another package. If
+// that refuses the value, the row and the error it keeps are taken out again.
+func (f *tupleField) tryCustom(add func() error) error {
+	c, _ := f.col.(interface {
+		AppendErr() error
+		clearAppendErr()
+	})
+	if c != nil {
+		if err := c.AppendErr(); err != nil { // not of this row
+			return err
+		}
 	}
-	if added := f.col.NumRow() - rows; err == nil && f.custom && added != 1 {
+	rows := f.col.NumRow()
+	err := add()
+	if err == nil && c != nil {
+		err = c.AppendErr()
+	}
+	if added := f.col.NumRow() - rows; err == nil && added != 1 {
 		err = fmt.Errorf("the column added %d rows", added)
 	}
 	if err == nil {
 		return nil
 	}
 	f.col.Remove(rows)
-	for _, c := range f.refusers {
+	if c != nil {
 		c.clearAppendErr()
 	}
 	return err
-}
-
-func (f *tupleField) refusedErr() error {
-	for _, c := range f.refusers {
-		if err := c.AppendErr(); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (c *TupleOf[T]) canAppend(value any) bool {
@@ -564,9 +508,9 @@ func (c *TupleOf[T]) AppendAny(value any) error {
 		if v == nil {
 			return fmt.Errorf("cannot append a nil %T to a non-nullable column", value)
 		}
-		return c.appendChecked(*v)
+		return c.tryAppend(*v)
 	case T:
-		return c.appendChecked(v)
+		return c.tryAppend(v)
 	}
 	return c.appendList(value)
 }
@@ -583,7 +527,7 @@ func (c *TupleOf[T]) appendList(value any) error {
 	}
 	for i := range c.fields {
 		item := items.Index(i).Interface()
-		if err := c.fields[i].appendItem(item); err != nil {
+		if err := c.fields[i].tryAppendAny(item); err != nil {
 			removeLast(c.columns[:i]...)
 			return fmt.Errorf("cannot append %dth item to tuple %T: %w", i, item, err)
 		}

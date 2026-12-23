@@ -75,11 +75,6 @@ func TestColumnByTypeError(t *testing.T) {
 			chType:  "Nullable(JSON)",
 			wantErr: "nullable invalid type: nullable JSON is not supported yet",
 		},
-		{
-			name:    "Array JSON",
-			chType:  "Array(JSON)",
-			wantErr: "array invalid type: array of JSON is not supported yet",
-		},
 	}
 
 	for _, tt := range tests {

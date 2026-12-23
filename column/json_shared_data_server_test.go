@@ -249,7 +249,7 @@ func TestJSONReadTypes(t *testing.T) {
 	// A type that is refused stays refused.
 	col := column.NewJSON()
 	for range 2 {
-		require.Error(t, col.SetColumnHeader(column.ColumnHeader{ChType: []byte("JSON(a Int64, b Array(JSON))")}))
+		require.Error(t, col.SetColumnHeader(column.ColumnHeader{ChType: []byte("JSON(a Int64, b Nullable(JSON))")}))
 	}
 }
 

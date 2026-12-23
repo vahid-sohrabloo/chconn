@@ -109,7 +109,7 @@ func TestTupleOfCustomColumnError(t *testing.T) {
 	require.NoError(t, c.ValidateInsert())
 	assert.Equal(t, []row{{1, []any{"a"}}}, c.Data())
 	inner.Append(errors.New("no"))
-	require.Error(t, c.AppendAny(row{3, []any{"a"}}))
+	require.NoError(t, c.AppendAny(row{3, []any{"a"}}))
 	require.Error(t, c.ValidateInsert())
 }
 

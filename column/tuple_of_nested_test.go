@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // Every level of nullable arrays and a nullable map can be a field, with and
@@ -111,7 +113,7 @@ func TestTupleOfRefusedInsideField(t *testing.T) {
 	// The error of a value refused before is not lost.
 	list := c.columns[1].(*Array[inner])
 	list.dataColumn.(*TupleOf[inner]).Append(inner{1.5})
-	require.Error(t, c.AppendAny(good))
+	require.NoError(t, c.AppendAny(good))
 	require.Error(t, c.ValidateInsert())
 	c.Reset()
 	rows = 0
@@ -236,6 +238,28 @@ func TestNestedOfRefused(t *testing.T) {
 	require.NoError(t, c.ValidateInsert())
 }
 
+// A Map, and a list of a Tuple2, with a refused value adds nothing either.
+func TestAppendRefusedInMapAndNested(t *testing.T) {
+	type row struct{ Any any }
+	newTuple := func() *TupleOf[row] { return NewTupleOf[row](NewVariant(NewString())) }
+	type values = map[int8]row
+	testNestedRefused(t, NewMap(New[int8](), newTuple()), values{1: {"a"}, 2: {nil}}, values{1: {"a"}, 2: {1.5}, 3: {"b"}})
+	type keys = map[row]int8
+	testNestedRefused(t, NewMap(newTuple(), New[int8]()), keys{{"a"}: 1, {nil}: 2}, keys{{"a"}: 1, {1.5}: 2, {"b"}: 3})
+	testNestedRefused(t, NewMap(New[int8](), newTuple()).Array(), []values{{1: {"a"}}}, []values{{1: {"a"}}, {2: {1.5}}})
+
+	type nested = types.Tuple2[int8, any]
+	testNestedRefused(t, NewNested2[nested](New[int8](), NewVariant(NewString())),
+		[]nested{{Col1: 1, Col2: "a"}, {Col1: 2}}, []nested{{Col1: 1, Col2: "a"}, {Col1: 2, Col2: 1.5}, {Col1: 3}})
+
+	c := NewMapNullable(NewVariant(NewString()), New[int8]().Nullable())
+	c.AppendP(map[any]*int8{"a": nil})
+	c.AppendP(map[any]*int8{"a": nil, 1.5: nil})
+	require.Equal(t, 1, c.NumRow())
+	require.Equal(t, map[any]*int8{"a": nil}, c.RowP(0))
+	require.Error(t, c.ValidateInsert())
+}
+
 func testNestedRefused[T any](t *testing.T, c Column[T], good, bad T) {
 	t.Helper()
 	check := func(rows int) {
@@ -252,7 +276,7 @@ func testNestedRefused[T any](t *testing.T, c Column[T], good, bad T) {
 	require.NoError(t, c.AppendAny(good))
 	c.AppendMulti(bad, good)
 	check(3)
-	require.ErrorContains(t, c.ValidateInsert(), "could not append field Any")
+	require.ErrorContains(t, c.ValidateInsert(), "could not append")
 	c.Append(bad)
 	c.Append(good)
 	check(4)

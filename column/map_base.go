@@ -82,6 +82,10 @@ func (c *MapBase) AppendLen(v int) {
 	c.offsetColumn.Append(c.offset)
 }
 
+func (c *MapBase) canRefuse() bool {
+	return c.keyColumn.canRefuse() || c.valueColumn.canRefuse()
+}
+
 func (c *MapBase) canAppend(value any) bool {
 	mapVal := reflect.ValueOf(value)
 	if mapVal.Kind() != reflect.Map {
@@ -442,6 +446,7 @@ func (c *MapBase) NumRow() int {
 // When inserting, buffers are reset only after the operation is successful.
 // If an error occurs, you can safely call insert again.
 func (c *MapBase) Reset() {
+	c.appendErr = nil
 	c.offsetColumn.Reset()
 	c.keyColumn.Reset()
 	c.valueColumn.Reset()
@@ -533,6 +538,7 @@ func (c *MapBase) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	if err != nil {
 		return err
 	}
+	c.appendErr = nil
 	c.offsetColumn.r = r
 
 	err = c.keyColumn.ReadHeader(r, serverInfo)
@@ -597,6 +603,9 @@ func (c *MapBase) SetColumnHeader(ch ColumnHeader) error {
 	return nil
 }
 func (c *MapBase) ValidateInsert() error {
+	if c.appendErr != nil {
+		return c.appendErr
+	}
 	if err := c.keyColumn.ValidateInsert(); err != nil {
 		return err
 	}

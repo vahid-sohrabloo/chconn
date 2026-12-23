@@ -41,6 +41,7 @@ type ColumnCore interface {
 	Scan(row int, dest any) error
 	AppendAny(any) error
 	canAppend(any) bool
+	canRefuse() bool
 	FullType() string
 	Remove(n int)
 	Delete(start, end int)
@@ -310,8 +311,39 @@ func (c *column) preHookAppendMulti(n int) {
 	}
 }
 
+// canRefuse reports whether the column can refuse a value of its Go type, as one
+// of type any. Append keeps the error of that for ValidateInsert.
+func (c *column) canRefuse() bool {
+	return false
+}
+
+// tryAppender is a column for which canRefuse can be true. tryAppend returns the
+// error, and the column is then as it was.
+type tryAppender[T any] interface {
+	tryAppend(v T) error
+}
+
+// tryAppend appends v by tryAppend of c, or by Append when c has none or is a column
+// of the user: that one has the tryAppend of the column that it embeds.
+func tryAppend[T any](c Column[T], v T) error {
+	if c.canRefuse() && !isCustomColumn(c) {
+		if t, ok := c.(tryAppender[T]); ok {
+			return t.tryAppend(v)
+		}
+	}
+	c.Append(v)
+	return nil
+}
+
 func (c *column) AppendErr() error {
 	return c.appendErr
+}
+
+// keepAppendErr keeps the error of a refused row for ValidateInsert.
+func (c *column) keepAppendErr(err error) {
+	if err != nil {
+		c.appendErr = err
+	}
 }
 
 func (c *column) clearAppendErr() {
@@ -570,6 +602,9 @@ func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore,
 		}
 		return type2Column(rtype.Elem(), arrayLevel+1, false)
 	case reflect.Pointer:
+		if isPointerCycle(rtype) {
+			return nil, fmt.Errorf("unsupported type: %s", rtype)
+		}
 		return type2Column(rtype.Elem(), arrayLevel, true)
 	// TODO: support map and struct types
 	default:
@@ -886,12 +921,9 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		if nullable {
 			return nil, fmt.Errorf("nullable JSON is not supported yet")
 		}
-		if arrayLevel > 0 {
-			return nil, fmt.Errorf("array of JSON is not supported yet")
-		}
 		c := NewJSON()
 		c.SetType(chType)
-		return c, nil
+		return c.Elem(arrayLevel, false), nil
 	case helper.IsMap(chType):
 		columnsMap, err := helper.TypesInParentheses(chType[helper.LenMapStr : len(chType)-1])
 		if err != nil {
