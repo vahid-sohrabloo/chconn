@@ -86,7 +86,7 @@ func (c *Base[T]) SetColumnHeader(ch ColumnHeader) error {
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 
 	c.isEnum8, c.isEnum16 = false, false
-	c.params = nil
+	c.params, c.decimalType = nil, decimalTypeNone
 	if byteSize, ok := chColumnByteSize[string(chType)]; ok {
 		if c.strict {
 			if goTypeToChType[c.kind.String()] != string(chType) && goTypeToChType[c.rtype.String()] != string(chType) {
@@ -247,7 +247,7 @@ func (c *Base[T]) checkDateTime64(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
-		parts := bytes.Split(chType[helper.DecimalStrLen:len(chType)-1], []byte(", "))
+		parts := bytes.Split(chType[helper.DateTime64StrLen:len(chType)-1], []byte(", "))
 		c.params = []any{
 			parts[0],
 			[]byte{},

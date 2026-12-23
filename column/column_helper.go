@@ -8,6 +8,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -687,15 +688,12 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			params = bytes.Split(chType[len("DateTime("):len(chType)-1], []byte(", "))
 		}
 		col := NewDate[types.DateTime]()
-		if len(params) > 0 && len(params[0]) >= 3 {
-			if loc, err := time.LoadLocation(string(params[0][1 : len(params[0])-1])); err == nil {
-				col.SetLocation(loc)
-			} else if loc, err := time.LoadLocation(serverTimeZone); err == nil {
-				col.SetLocation(loc)
-			}
-		} else if loc, err := time.LoadLocation(serverTimeZone); err == nil {
-			col.SetLocation(loc)
+		zone := ""
+		if len(params) > 0 {
+			zone = strings.Trim(string(params[0]), "'")
 		}
+		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
+		col.setTypeZone(zone)
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 	case helper.IsDateTime64(chType):
@@ -708,14 +706,13 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			return nil, fmt.Errorf("DateTime64 invalid precision (%s): %w", string(chType), err)
 		}
 		col := NewDate[types.DateTime64]()
-		col.SetPrecision(precision)
-		if len(params) > 1 && len(params[1]) >= 3 {
-			if loc, err := time.LoadLocation(string(params[1][1 : len(params[1])-1])); err == nil {
-				col.SetLocation(loc)
-			} else if loc, err := time.LoadLocation(serverTimeZone); err == nil {
-				col.SetLocation(loc)
-			}
+		zone := ""
+		if len(params) > 1 {
+			zone = strings.Trim(string(params[1]), "'")
 		}
+		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
+		col.setTypeZone(zone)
+		col.precision, col.ofType = precision, true
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 

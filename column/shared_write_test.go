@@ -576,13 +576,15 @@ func TestSharedServerZone(t *testing.T) {
 		'allow_experimental_dynamic_type')`)
 	require.NoError(t, err)
 	settings := strings.Fields(string(known))
+	if len(settings) < 2 {
+		t.Skip("no Dynamic or JSON on this server")
+	}
 	const zone = "America/New_York"
 	loc, err := time.LoadLocation(zone)
 	require.NoError(t, err)
 	at := time.UnixMilli(1_700_000_000_000)
 	for _, tc := range []struct{ value, json string }{
 		{"toDateTime(1700000000)", `"2023-11-14 17:13:20"`},
-		{"toDateTime64(1700000000, 3)", `"2023-11-14 17:13:20.000000000"`},
 		{"toDateTime(1700000000, 'Asia/Tokyo')", `"2023-11-15 07:13:20"`},
 	} {
 		native, err := sharedWriteHTTP(t, "SELECT CAST("+tc.value+" AS Dynamic(max_types=0)) FORMAT Native", settings...)

@@ -30,9 +30,7 @@ func NewSharedVariant() *SharedVariant {
 // ReadHeader reads header data from reader
 // it uses internally
 func (c *SharedVariant) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
-	if serverInfo != nil {
-		c.zone.set(serverInfo.Timezone)
-	}
+	c.zone.set(timezoneOf(serverInfo))
 	return c.StringBase.ReadHeader(r, serverInfo)
 }
 
@@ -131,6 +129,14 @@ const (
 type serverZone struct {
 	name string
 	loc  *time.Location
+}
+
+// timezoneOf returns the time zone of the server, "" if it is not known.
+func timezoneOf(info *shared.ServerInfo) string {
+	if info == nil {
+		return ""
+	}
+	return info.Timezone
 }
 
 func (z *serverZone) set(name string) {
@@ -415,7 +421,7 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 	case helper.BinaryTypeIndexDateTimeWithTimezone:
 		t.loc, err = r.location()
 	case helper.BinaryTypeIndexDateTime64UTC:
-		t.loc = r.zone
+		t.loc = time.Local // as a Date column of this type
 		t.precision, err = r.precision(9)
 	case helper.BinaryTypeIndexDateTime64WithTimezone:
 		if t.precision, err = r.precision(9); err == nil {

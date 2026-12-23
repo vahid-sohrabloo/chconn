@@ -658,7 +658,7 @@ func memberType(t helper.ColumnData) []byte {
 	if len(t.Name) == 0 {
 		return t.ChType
 	}
-	return bytes.Join([][]byte{t.Name, t.ChType}, []byte(" "))
+	return []byte(helper.QuoteName(string(t.Name)) + " " + string(t.ChType))
 }
 
 // followHeader puts the columns in the order of the types of a header, when the
@@ -686,6 +686,9 @@ func (c *Variant) followHeader(header []helper.ColumnData) {
 	names := make([]string, len(header))
 	for i, t := range header {
 		names[i] = oneName(memberType(t))
+		if len(byName[names[i]]) == 0 { // the column has no name
+			names[i] = oneName(t.ChType)
+		}
 		if at := byName[names[i]]; len(at) == 1 {
 			order[i] = at[0]
 			delete(byName, names[i])

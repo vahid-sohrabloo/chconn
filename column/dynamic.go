@@ -213,7 +213,7 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
 		}
 
-		column, err := dColumnsPool.getColumn(string(c.columnsType[i]), serverInfo.Timezone)
+		column, err := dColumnsPool.getColumn(string(c.columnsType[i]), timezoneOf(serverInfo))
 		if err != nil {
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
 		}

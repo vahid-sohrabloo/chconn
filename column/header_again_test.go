@@ -39,6 +39,49 @@ func TestDateLocationOfTheLastType(t *testing.T) {
 	setType(t, col64, "Decimal(18, 2)")
 }
 
+// So has one made by the type, with its precision.
+func TestDateOfAnotherType(t *testing.T) {
+	col, err := ColumnByType([]byte("DateTime('UTC')"), 0, false, false, "Asia/Tokyo")
+	require.NoError(t, err)
+	for _, tc := range [][2]string{
+		{"DateTime('America/New_York')", "America/New_York"},
+		{"DateTime", "Asia/Tokyo"},
+		{"DateTime('UTC')", "UTC"},
+	} {
+		setType(t, col, tc[0])
+		assert.Equal(t, tc[1], col.(*Date[types.DateTime]).Location().String(), tc[0])
+	}
+
+	col, err = ColumnByType([]byte("DateTime64(3, 'UTC')"), 0, false, false, "Asia/Tokyo")
+	require.NoError(t, err)
+	setType(t, col, "DateTime64(6, 'UTC')")
+	date := col.(*Date[types.DateTime64])
+	date.values, date.numRow = []types.DateTime64{1_234_567}, 1
+	assert.Equal(t, time.UnixMicro(1_234_567).UTC(), date.Row(0))
+}
+
+func TestNumberAfterDecimalType(t *testing.T) {
+	col := New[int32]()
+	col.Append(123)
+	setType(t, col, "Decimal(9, 2)")
+	assert.Equal(t, `"1.23"`, string(col.ToJSON(0, false, nil)))
+	setType(t, col, "Int32")
+	assert.Equal(t, "123", string(col.ToJSON(0, false, nil)))
+	var got any
+	require.NoError(t, col.Scan(0, &got))
+	assert.Equal(t, int32(123), got)
+}
+
+// A time in the shared data of a Dynamic reads as one of a member.
+func TestDynamicSharedDateTime64Zone(t *testing.T) {
+	col, err := ColumnByType([]byte("DateTime64(3)"), 0, false, false, "Asia/Tokyo")
+	require.NoError(t, err)
+	r := &sharedReader{data: []byte{byte(helper.BinaryTypeIndexDateTime64UTC), 3}, zone: time.UTC}
+	shared, err := r.readType(0)
+	require.NoError(t, err)
+	assert.Equal(t, col.(*Date[types.DateTime64]).Location(), shared.loc)
+}
+
 // The same header again keeps members with names in place.
 func TestVariantNamedMembersKeepTheirRows(t *testing.T) {
 	const chType = "Variant(a Tuple(select UInt8), b Tuple(a UInt8))"
@@ -55,6 +98,25 @@ func TestVariantNamedMembersKeepTheirRows(t *testing.T) {
 		assert.JSONEq(t, `{"select":11}`, string(v.ToJSON(0, false, nil)))
 		assert.JSONEq(t, `{"a":22}`, string(v.ToJSON(1, false, nil)))
 	}
+}
+
+// Members made without names take a header that has names.
+func TestVariantHeaderWithNames(t *testing.T) {
+	member := func(name string) *Tuple {
+		col := NewTuple(New[uint8]())
+		setType(t, col, "Tuple("+name+" UInt8)")
+		return col
+	}
+	selected, a := member("select"), member("a")
+	v := NewVariant(selected, a)
+	require.NoError(t, selected.AppendAny([]any{uint8(11)}))
+	v.AppendDiscriminators(selected.getLocationInParent())
+	require.NoError(t, a.AppendAny([]any{uint8(22)}))
+	v.AppendDiscriminators(a.getLocationInParent())
+	setType(t, v, "Variant(a Tuple(select UInt8), `b,c` Tuple(a UInt8))")
+	assert.JSONEq(t, `{"select":11}`, string(v.ToJSON(0, false, nil)))
+	assert.JSONEq(t, `{"a":22}`, string(v.ToJSON(1, false, nil)))
+	assert.Equal(t, "`b,c` Tuple(a UInt8)", string(memberType(helper.ColumnData{Name: []byte("b,c"), ChType: []byte("Tuple(a UInt8)")})))
 }
 
 func TestDynamicReadHeaderWithoutServerInfo(t *testing.T) {

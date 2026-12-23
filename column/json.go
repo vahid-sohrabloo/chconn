@@ -242,8 +242,8 @@ func (c *JSON) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo)
 	if err := c.column.ReadHeader(r, serverInfo); err != nil {
 		return err
 	}
-	c.serverTimeZone = serverInfo.Timezone
-	c.zone.set(serverInfo.Timezone)
+	c.serverTimeZone = timezoneOf(serverInfo)
+	c.zone.set(timezoneOf(serverInfo))
 
 	version, err := r.Uint64()
 	if err != nil {
