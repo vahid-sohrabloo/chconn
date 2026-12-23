@@ -265,6 +265,13 @@ func (c *Base[T]) checkDateTime(chType []byte) (bool, error) {
 	return false, nil
 }
 
+// dateTime64Params returns the precision and the quoted time zone, if there is
+// one, of a DateTime64 type.
+func dateTime64Params(chType []byte) (precision, zone []byte) {
+	precision, zone, _ = bytes.Cut(chType[helper.DateTime64StrLen:len(chType)-1], []byte(","))
+	return bytes.TrimSpace(precision), bytes.TrimSpace(zone)
+}
+
 func (c *Base[T]) checkDateTime64(chType []byte) (bool, error) {
 	if helper.IsDateTime64(chType) {
 		if c.strict {
@@ -282,14 +289,8 @@ func (c *Base[T]) checkDateTime64(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
-		parts := bytes.Split(chType[helper.DateTime64StrLen:len(chType)-1], []byte(", "))
-		c.params = []any{
-			parts[0],
-			[]byte{},
-		}
-		if len(parts) > 1 {
-			c.params[1] = parts[1]
-		}
+		digits, zone := dateTime64Params(chType)
+		c.params = []any{digits, zone}
 		return true, nil
 	}
 	return false, nil

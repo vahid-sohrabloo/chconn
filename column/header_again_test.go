@@ -186,3 +186,19 @@ func TestDynamicOfTwoSharedVariants(t *testing.T) {
 	require.ErrorContains(t, NewDynamic(New[uint8](), NewSharedVariant(), NewSharedVariant()).ValidateInsert(), "one SharedVariant")
 	require.NoError(t, NewDynamic(New[uint8](), NewSharedVariant()).ValidateInsert())
 }
+
+// The server writes a space after the comma, a type made by hand may not.
+func TestDateTime64TypeWithoutSpace(t *testing.T) {
+	for _, chType := range []string{"DateTime64(3,'Asia/Tokyo')", "DateTime64( 3 , 'Asia/Tokyo' )"} {
+		byType, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+		require.NoError(t, err, chType)
+		header := NewDate[types.DateTime64]()
+		setType(t, header, chType)
+		inside := NewDate[types.DateTime64]()
+		setType(t, inside.Array(), "Array("+chType+")")
+		for _, c := range []*Date[types.DateTime64]{byType.(*Date[types.DateTime64]), header, inside} {
+			assert.Equal(t, "Asia/Tokyo", c.Location().String(), chType)
+			assert.Equal(t, 3, c.precision, chType)
+		}
+	}
+}

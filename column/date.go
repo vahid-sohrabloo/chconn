@@ -143,8 +143,8 @@ func (c *Date[T]) typePrecision() (int, error) {
 	if !helper.IsDateTime64(chType) {
 		return c.precision, nil
 	}
-	digits, _, _ := bytes.Cut(chType[helper.DateTime64StrLen:len(chType)-1], []byte(","))
-	precision, err := strconv.Atoi(string(bytes.TrimSpace(digits)))
+	digits, _ := dateTime64Params(chType)
+	precision, err := strconv.Atoi(string(digits))
 	if err != nil {
 		return 0, fmt.Errorf("DateTime64 invalid precision (%s): %w", chType, err)
 	}

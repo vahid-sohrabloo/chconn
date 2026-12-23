@@ -856,18 +856,16 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 	case helper.IsDateTime64(chType):
-		params := bytes.Split(chType[helper.DateTime64StrLen:len(chType)-1], []byte(", "))
-		if len(params) == 0 || len(params[0]) == 0 {
+		digits, zone := dateTime64Params(chType)
+		if len(digits) == 0 {
 			return nil, fmt.Errorf("DateTime64 invalid params: precision is required: %s", string(chType))
 		}
-		precision, err := strconv.Atoi(string(params[0]))
+		precision, err := strconv.Atoi(string(digits))
 		if err != nil {
 			return nil, fmt.Errorf("DateTime64 invalid precision (%s): %w", string(chType), err)
 		}
 		col := NewDate[types.DateTime64]()
-		if len(params) > 1 {
-			col.typeZone = strings.Trim(string(params[1]), "'")
-		}
+		col.typeZone = strings.Trim(string(zone), "'")
 		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
 		col.setTypeZone()
 		col.setPrecision(precision)
