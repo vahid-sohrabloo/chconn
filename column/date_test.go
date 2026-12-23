@@ -623,7 +623,7 @@ func TestInvalidNegativeTimes(t *testing.T) {
 	colDate := column.NewDate[types.Date]()
 	colDate32 := column.NewDate[types.Date32]()
 	colDateTime := column.NewDate[types.DateTime]()
-	colDateTime64 := column.NewDate[types.DateTime64]()
+	colDateTime64 := column.NewDate[types.DateTime64]().SetPrecision(3)
 	invalidTime := time.Unix(-3208988700, 0) // 1868
 	colDate.Append(invalidTime)
 	colDate32.Append(invalidTime)
