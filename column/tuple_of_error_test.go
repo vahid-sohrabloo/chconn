@@ -180,9 +180,9 @@ func newOrderAB() *TupleOf[orderAB] { return NewTupleOf[orderAB](NewString(), Ne
 
 func TestTupleOfNames(t *testing.T) {
 	type tagged struct {
-		First  string `db:"user_name,omitempty"`
+		First  string `db:"user_name"`
 		Skip   int    `db:"-"`
-		Second string `db:",omitempty"`
+		Second string `db:""`
 	}
 	type same struct {
 		UserID string
@@ -197,6 +197,11 @@ func TestTupleOfNames(t *testing.T) {
 		First  string `db:"name"`
 		Second string `db:"name"`
 	}
+	type quoted struct {
+		A string `db:"a,b"`
+		B string `db:"c,d"`
+	}
+	newQuoted := func() ColumnCore { return NewTupleOf[quoted](NewString(), NewString()) }
 	newTwice := func() ColumnCore { return NewTupleOf[twiceNamed](NewString(), NewString()) }
 	newAB := func() ColumnCore { return newOrderAB() }
 	for _, tt := range []struct {
@@ -226,6 +231,8 @@ func TestTupleOfNames(t *testing.T) {
 		{newAB(), "String", "does not match the expected ClickHouse type"},
 		{newTagged(), "Tuple(UserName String, second String)", ""},
 		{newTagged(), "Tuple(skip String, first String)", ""},
+		{newQuoted(), "Tuple(`a,b` String, `c,d` String)", ""},
+		{newQuoted(), "Tuple(`c,d` String, `a,b` String)", `element 1 is "c,d", but field 1 of column.quoted is a,b and field 2 is c,d`},
 		{newTagged(), "Tuple(second String, user_name String)",
 			`element 1 is "second", but field 1 of column.tagged is user_name and field 2 is Second`},
 		{newIDs(), "Tuple(UserID String, User_ID String)", ""},

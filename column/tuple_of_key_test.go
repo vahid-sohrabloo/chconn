@@ -181,8 +181,89 @@ func TestTupleOfMapKeyType(t *testing.T) {
 		require.Equal(t, key, mapKey(key))
 	}
 	p := int8(3)
-	require.Equal(t, [2]any{plain{A: 1}, p}, mapKey(pointer{plain{A: 1}, &p}))
-	require.Equal(t, [2]any{plain{A: 1}, nil}, mapKey(pointer{plain{A: 1}, nil}))
-	require.Equal(t, [3]any{int64(1), [2]byte{}, p}, mapKey(plain{A: 1, V: &p}))
-	require.Equal(t, [1]any{[2]any{plain{A: 1}, p}}, mapKey([1]pointer{{plain{A: 1}, &p}}))
+	type pointerKey struct {
+		Of *pointer
+		V  [2]any
+	}
+	key := func(k pointerKey) any {
+		return struct {
+			Of *pointer
+			V  [2]any
+		}(k)
+	}
+	require.Equal(t, key(pointerKey{V: [2]any{plain{A: 1}, p}}), mapKey(pointer{plain{A: 1}, &p}))
+	require.Equal(t, key(pointerKey{V: [2]any{plain{A: 1}, nil}}), mapKey(pointer{plain{A: 1}, nil}))
+	require.Equal(t, struct {
+		Of *plain
+		V  [3]any
+	}{V: [3]any{int64(1), [2]byte{}, p}}, mapKey(plain{A: 1, V: &p}))
+	require.Equal(t, struct {
+		Of *[1]pointer
+		V  [1]any
+	}{V: [1]any{key(pointerKey{V: [2]any{plain{A: 1}, p}})}}, mapKey([1]pointer{{plain{A: 1}, &p}}))
+}
+
+// Keys of two types, or that differ in any field, are two keys.
+func TestMapKeyMergesNothing(t *testing.T) {
+	type p struct{ P *int64 }
+	type q struct{ Q *int64 }
+	type lp struct{ L []int64 }
+	type lq struct{ L []int64 }
+	type skip struct {
+		B  []byte
+		ID int `db:"-"`
+	}
+	type hidden struct {
+		P  *int64
+		id int
+	}
+	type hiddenList struct {
+		L  []int64
+		id int
+	}
+	n := func() *int64 { return new(int64(10)) }
+	l := []int64{1}
+	values := []any{
+		p{n()}, q{n()}, p{nil}, q{nil}, []any{int64(10)}, lp{l}, lq{l}, []any{l}, lp{[]int64{}}, lq{[]int64{}},
+		skip{B: []byte{7}}, skip{[]byte{7}, 1}, skip{[]byte{7}, 2},
+		hidden{P: n()}, hidden{n(), 1}, hidden{n(), 2}, hiddenList{L: l}, hiddenList{l, 1}, hiddenList{l, 2},
+		[1]p{{n()}}, [1]q{{n()}}, [1]*int64{n()}, []p{{n()}}, []q{{n()}}, []p{}, []q{}, []lp{{l}}, []lq{{l}},
+	}
+	keys := map[any]any{}
+	for _, v := range values {
+		k := mapKey(v)
+		require.NotContains(t, keys, k, "%#v", v)
+		require.Equal(t, k, mapKey(k), "the key of a key")
+		keys[k] = v
+		require.Equal(t, v, fromMapKey(k))
+	}
+	require.Len(t, keys, len(values))
+}
+
+// Each member of a Variant has its own keys, and takes them back.
+func TestTupleOfMapKeysInVariant(t *testing.T) {
+	type p struct{ P *int64 }
+	type q struct {
+		Q *int64
+		M map[string]*int8
+		L []p
+	}
+	type r struct{ R *int64 }
+	members := func() (*TupleOf[p], *TupleOf[r], *TupleOf[q]) {
+		return NewTupleOf[p](New[int64]().Nullable()), NewTupleOf[r](New[int64]().Nullable()), NewTupleOf[q](New[int64]().Nullable(),
+			NewMapNullable(NewString(), New[int8]().Nullable()), NewTupleOf[p](New[int64]().Nullable()).Array())
+	}
+	ps, rs, qs := members()
+	c := NewMapBase(NewVariant(ps, rs, qs), NewString())
+	ten := int64(10)
+	q1 := q{&ten, map[string]*int8{"a": nil, "b": new(int8(1))}, []p{{&ten}, {nil}}}
+	require.NoError(t, c.AppendAny(map[any]string{p{&ten}: "p", r{&ten}: "r", &q1: "q"}))
+	row := c.RowAny(0).(map[any]any)
+	require.Len(t, row, 3)
+	require.Equal(t, row, c.RowAny(0))
+	require.NoError(t, c.AppendAny(row))
+	require.NoError(t, c.ValidateInsert())
+	require.Equal(t, []p{{&ten}, {&ten}}, ps.Data())
+	require.Equal(t, []r{{&ten}, {&ten}}, rs.Data())
+	require.Equal(t, []q{q1, q1}, qs.Data())
 }

@@ -27,6 +27,36 @@ type ArrayBase struct {
 	resetHook        func()
 	bitmapDeleteKeep bitmap.Bitmap
 	gatherOffsets    []uint64
+	// refuser is the TupleOf in the array if that can refuse a row, or nil.
+	refuser rowRefuser
+}
+
+// rowRefuser is a TupleOf that can refuse a row, whose error it keeps for
+// ValidateInsert.
+type rowRefuser interface {
+	refusesRows() bool
+	keepAppendErr(err error)
+}
+
+func rowRefuserOf(col ColumnCore) rowRefuser {
+	if c, ok := col.(rowRefuser); ok && c.refusesRows() && !isCustomColumn(col) {
+		return c
+	}
+	return nil
+}
+
+// appendItemsChecked appends a row of items, or nothing if one is refused.
+func appendItemsChecked[T any](c *ArrayBase, items []T) error {
+	dataColumn := c.dataColumn.(interface{ appendChecked(v T) error })
+	start := c.dataColumn.NumRow()
+	for _, item := range items {
+		if err := dataColumn.appendChecked(item); err != nil {
+			c.dataColumn.Remove(start)
+			return err
+		}
+	}
+	c.AppendLen(len(items))
+	return nil
 }
 
 // NewArray create a new array column of Array(T) ClickHouse data type

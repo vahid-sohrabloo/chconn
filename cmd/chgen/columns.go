@@ -481,7 +481,7 @@ func (r *resolver) tupleConstructor(elem types.Type, name, chType string) (strin
 // and the names it compares with those of the elements.
 func tupleFields(st *types.Struct) (fields []*types.Var, names []string) {
 	for i := range st.NumFields() {
-		db, _, _ := strings.Cut(reflect.StructTag(st.Tag(i)).Get("db"), ",")
+		db := reflect.StructTag(st.Tag(i)).Get("db")
 		if f := st.Field(i); f.Exported() && db != "-" {
 			fields = append(fields, f)
 			names = append(names, cmp.Or(db, f.Name()))

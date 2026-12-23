@@ -366,7 +366,10 @@ func TestMapKeysOfTypedTuples(t *testing.T) {
 		return column.NewTuple2[pair](column.NewDynamic(), column.New[int64]().Array())
 	}
 	p := pair{[]string{"a"}, []int64{1, 2}}
-	pairKey := [2]any{[1]string{"a"}, [2]int64{1, 2}}
+	pairKey := struct {
+		Of *pair
+		V  [2]any
+	}{V: [2]any{[1]string{"a"}, [2]int64{1, 2}}}
 	for _, tc := range []struct {
 		col        column.ColumnCore
 		value, key any

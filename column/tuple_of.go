@@ -187,11 +187,17 @@ func (c *TupleOf[T]) setFields() error {
 // elementName returns the name of the element of a field, or false for a field
 // without a column.
 func elementName(f *reflect.StructField) (string, bool) {
-	name, _, _ := strings.Cut(f.Tag.Get("db"), ",")
+	name := dbTag(f)
 	if name == "" {
 		name = f.Name
 	}
 	return name, f.IsExported() && name != "-"
+}
+
+// dbTag returns the name in the db tag of a field: all of it, as the name of an
+// element can have a comma.
+func dbTag(f *reflect.StructField) string {
+	return f.Tag.Get("db")
 }
 
 // NewNestedOf create a new nested of Nested(T1,T2,.....,Tn) ClickHouse data type
@@ -268,6 +274,18 @@ func isNilColumn(col ColumnCore) bool {
 
 func (c *TupleOf[T]) refusesValues() bool {
 	return c.checked
+}
+
+// refusesRows reports whether appendChecked can return an error for a row and not
+// for all rows, as it does for a T that does not fit.
+func (c *TupleOf[T]) refusesRows() bool {
+	return c.checked && c.broken == nil
+}
+
+func (c *TupleOf[T]) keepAppendErr(err error) {
+	if err != nil {
+		c.appendErr = err
+	}
 }
 
 // Data get all the data in current block as a slice.
@@ -391,9 +409,7 @@ func (c *TupleOf[T]) Append(v T) {
 			c.broken.rows.Append(0)
 			return
 		}
-		if err := c.appendChecked(v); err != nil {
-			c.appendErr = err
-		}
+		c.keepAppendErr(c.appendChecked(v))
 		return
 	}
 	p := noescape(unsafe.Pointer(&v))

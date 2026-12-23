@@ -214,3 +214,52 @@ func TestTupleOfPointerAndListInVariant(t *testing.T) {
 	require.Error(t, c.AppendAny([]string{"xyz"}))
 	require.Equal(t, 1, fixed.NumRow())
 }
+
+// A list with a refused tuple adds no tuple and no row, at every level.
+func TestNestedOfRefused(t *testing.T) {
+	type row struct {
+		ID  int64
+		Any any
+	}
+	newList := func() *Array[row] { return NewNestedOf[row](New[int64](), NewVariant(NewString())) }
+	good, bad := []row{{1, "a"}, {2, nil}}, []row{{3, "b"}, {4, 1.5}, {5, "c"}}
+	testNestedRefused(t, newList(), good, bad)
+	testNestedRefused(t, newList().Array(), [][]row{good, nil}, [][]row{good, bad, good})
+	testNestedRefused(t, newList().Array().Array(), [][][]row{{good}, nil}, [][][]row{{good}, {good, bad}})
+
+	list := newList()
+	c := NewVariant(New[int64](), list)
+	require.NoError(t, c.AppendAny(good))
+	require.Error(t, c.AppendAny(bad))
+	require.NoError(t, c.AppendAny(int64(1)))
+	require.Equal(t, []any{good, int64(1)}, c.Data())
+	require.NoError(t, c.ValidateInsert())
+}
+
+func testNestedRefused[T any](t *testing.T, c Column[T], good, bad T) {
+	t.Helper()
+	check := func(rows int) {
+		t.Helper()
+		require.Equal(t, rows, c.NumRow())
+		for i := range rows {
+			require.Equal(t, good, c.Row(i))
+		}
+	}
+	c.Append(good)
+	require.Error(t, c.AppendAny(bad))
+	check(1)
+	require.NoError(t, c.ValidateInsert()) // AppendAny returned the error
+	require.NoError(t, c.AppendAny(good))
+	c.AppendMulti(bad, good)
+	check(3)
+	require.ErrorContains(t, c.ValidateInsert(), "could not append field Any")
+	c.Append(bad)
+	c.Append(good)
+	check(4)
+	c.DeleteFunc(func(row int) bool { return row%2 == 0 })
+	check(2)
+	c.Reset()
+	c.Append(good)
+	check(1)
+	require.NoError(t, c.ValidateInsert())
+}

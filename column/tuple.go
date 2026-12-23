@@ -234,7 +234,7 @@ func (c *Tuple) scanSlice(row int, val reflect.Value) error {
 
 func getStructFieldValue(field reflect.Value, name string) (reflect.Value, bool) {
 	for sf, v := range field.Fields() {
-		if tag := sf.Tag.Get("db"); tag == name {
+		if dbTag(&sf) == name {
 			return v, true
 		}
 		if tag := sf.Tag.Get("json"); tag == name {

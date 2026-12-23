@@ -21,6 +21,7 @@ func NewArray2[T any](array *Array[T]) *Array2[T] {
 			dataColumn:      array,
 			offsetColumn:    New[uint64](),
 			arrayChconnType: "column.Array2[" + rtype.String() + "]",
+			refuser:         array.refuser,
 		},
 	}
 	return a
@@ -94,6 +95,10 @@ func (c *Array2[T]) Scan(row int, dest any) error {
 }
 
 func (c *Array2[T]) Append(v [][]T) {
+	if c.refuser != nil {
+		c.refuser.keepAppendErr(c.appendChecked(v))
+		return
+	}
 	c.AppendLen(len(v))
 	c.dataColumn.(Column[[]T]).AppendMulti(v...)
 }
@@ -105,8 +110,15 @@ func (c *Array2[T]) appendsExactly(value any) bool {
 	return ok && c.canAppend(value)
 }
 
+func (c *Array2[T]) appendChecked(v [][]T) error {
+	return appendItemsChecked(&c.ArrayBase, v)
+}
+
 func (c *Array2[T]) AppendAny(value any) error {
 	if v, ok := value.([][]T); ok {
+		if c.refuser != nil {
+			return c.appendChecked(v)
+		}
 		c.Append(v)
 		return nil
 	}
@@ -119,8 +131,7 @@ func (c *Array2[T]) AppendAny(value any) error {
 // AppendMulti value for insert
 func (c *Array2[T]) AppendMulti(v ...[][]T) {
 	for _, v := range v {
-		c.AppendLen(len(v))
-		c.dataColumn.(Column[[]T]).AppendMulti(v...)
+		c.Append(v)
 	}
 }
 

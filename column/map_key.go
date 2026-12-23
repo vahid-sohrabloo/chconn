@@ -46,19 +46,125 @@ func hashableKey(v any) any {
 	if val.Comparable() && (!canHoldPointer(val.Type()) || !hasPointer(val)) {
 		return v
 	}
+	return itemKeys(v, val)
+}
+
+// itemKeys is hashableKey for a struct or array that cannot be the key itself: a
+// typedKey, or for one with values in fields that are not exported, a key that no
+// other value has.
+func itemKeys(v any, val reflect.Value) any {
+	var items []reflect.Value
 	if val.Kind() == reflect.Array {
-		return itemsKey(val.Len(), val.Index)
+		for i := range val.Len() {
+			items = append(items, val.Index(i))
+		}
+		return typedKey(val.Type(), items)
 	}
-	var fields []reflect.Value
 	for f, field := range val.Fields() {
-		if _, ok := elementName(&f); ok {
-			fields = append(fields, field)
+		switch {
+		case f.IsExported():
+			items = append(items, field)
+		case field.IsZero():
+		case val.Comparable():
+			return v
+		default:
+			return &v
 		}
 	}
-	if len(fields) == 0 {
-		return &v
+	return typedKey(val.Type(), items)
+}
+
+// typedKeys has the types of typedKey seen.
+var typedKeys sync.Map // reflect.Type -> reflect.Type
+
+// typedKey returns a struct{Of *T; V [n]any} with the items of an array, or of
+// the exported fields of a struct, of type t. Of is nil: two types that have the
+// same items do not have the same key.
+func typedKey(t reflect.Type, items []reflect.Value) any {
+	keyType, ok := typedKeys.Load(t)
+	if !ok {
+		keyType, _ = typedKeys.LoadOrStore(t, reflect.StructOf([]reflect.StructField{
+			{Name: "Of", Type: reflect.PointerTo(t)},
+			{Name: "V", Type: reflect.ArrayOf(len(items), anyType)},
+		}))
 	}
-	return itemsKey(len(fields), func(i int) reflect.Value { return fields[i] })
+	key := reflect.New(keyType.(reflect.Type)).Elem()
+	setItemKeys(key.Field(1), func(i int) reflect.Value { return items[i] })
+	return key.Interface()
+}
+
+func isTypedKey(t reflect.Type) bool {
+	return t.Kind() == reflect.Struct && t.Name() == "" && t.NumField() == 2 &&
+		t.Field(0).Name == "Of" && t.Field(0).Type.Kind() == reflect.Pointer &&
+		t.Field(1).Name == "V" && t.Field(1).Type.Kind() == reflect.Array && t.Field(1).Type.Elem() == anyType
+}
+
+// fromTypedKey returns the array or struct of a typedKey, or key if an item does
+// not fit, as in a key that mapKey did not make.
+func fromTypedKey(key reflect.Value) any {
+	val, items := reflect.New(key.Type().Field(0).Type.Elem()).Elem(), key.Field(1)
+	var fields []reflect.Value
+	switch val.Kind() {
+	case reflect.Array:
+		for i := range val.Len() {
+			fields = append(fields, val.Index(i))
+		}
+	case reflect.Struct:
+		for f, field := range val.Fields() {
+			if f.IsExported() {
+				fields = append(fields, field)
+			}
+		}
+	}
+	if len(fields) != items.Len() {
+		return key.Interface()
+	}
+	for i, field := range fields {
+		if !setFromKey(field, items.Index(i).Interface()) {
+			return key.Interface()
+		}
+	}
+	return val.Interface()
+}
+
+// setFromKey sets dest to the value that mapKey made v of, or returns false if
+// that has another type.
+func setFromKey(dest reflect.Value, v any) bool {
+	if v == nil {
+		return true
+	}
+	if val := reflect.ValueOf(v); val.Type() == dest.Type() {
+		dest.Set(val)
+		return true
+	}
+	if dest.Kind() == reflect.Pointer {
+		dest.Set(reflect.New(dest.Type().Elem()))
+		return setFromKey(dest.Elem(), v)
+	}
+	val := reflect.ValueOf(fromKey(v))
+	switch {
+	case val.Type().AssignableTo(dest.Type()):
+		dest.Set(val)
+	case dest.Kind() == reflect.Slice && val.Kind() == reflect.Slice:
+		dest.Set(reflect.MakeSlice(dest.Type(), val.Len(), val.Len()))
+		for i := range val.Len() {
+			if !setFromKey(dest.Index(i), val.Index(i).Interface()) {
+				return false
+			}
+		}
+	case dest.Kind() == reflect.Map && val.Kind() == reflect.Map:
+		dest.Set(reflect.MakeMapWithSize(dest.Type(), val.Len()))
+		for iter := val.MapRange(); iter.Next(); {
+			k, item := reflect.New(dest.Type().Key()).Elem(), reflect.New(dest.Type().Elem()).Elem()
+			if !setFromKey(k, iter.Key().Interface()) || !k.Comparable() || !setFromKey(item, iter.Value().Interface()) {
+				return false
+			}
+			dest.SetMapIndex(k, item)
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 // pointerStructs has canHoldPointer of the struct types seen.
@@ -100,6 +206,9 @@ func hasPointer(val reflect.Value) bool {
 			}
 		}
 	case reflect.Struct:
+		if isTypedKey(val.Type()) {
+			return false // Of is always nil
+		}
 		for f, field := range val.Fields() {
 			if _, ok := elementName(&f); ok && hasPointer(field) {
 				return true
@@ -181,12 +290,16 @@ func wrapped(t reflect.Type) reflect.Type {
 
 func itemsKey(n int, item func(int) reflect.Value) any {
 	key := reflect.New(reflect.ArrayOf(n, anyType)).Elem()
-	for i := range n {
+	setItemKeys(key, item)
+	return key.Interface()
+}
+
+func setItemKeys(keys reflect.Value, item func(int) reflect.Value) {
+	for i := range keys.Len() {
 		if k := mapKey(item(i).Interface()); k != nil {
-			key.Index(i).Set(reflect.ValueOf(k))
+			keys.Index(i).Set(reflect.ValueOf(k))
 		}
 	}
-	return key.Interface()
 }
 
 // entriesKey sorts the entries, as a Go map has no order. An empty map of a type
@@ -270,7 +383,13 @@ func hasAny(t reflect.Type) bool {
 }
 
 func fromKey(v any) any {
+	if p, ok := v.(*any); ok && p != nil {
+		return *p // hashableKey found no key for it
+	}
 	t := reflect.TypeOf(v)
+	if t != nil && isTypedKey(t) {
+		return fromTypedKey(reflect.ValueOf(v))
+	}
 	if t == nil || t.Kind() != reflect.Array || t.Name() != "" {
 		return v
 	}
