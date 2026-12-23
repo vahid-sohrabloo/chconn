@@ -52,7 +52,12 @@ func (c *ArrayBase) canRefuse() bool {
 
 // appendItems appends one row of the items v, or none when one is refused.
 func appendItems[T any](c *ArrayBase, v []T) error {
-	dataColumn := c.dataColumn.(tryAppender[T])
+	dataColumn, ok := c.dataColumn.(tryAppender[T])
+	if !ok || isCustomColumn(c.dataColumn) {
+		c.AppendLen(len(v))
+		c.dataColumn.(Column[T]).AppendMulti(v...)
+		return nil
+	}
 	start := c.dataColumn.NumRow()
 	for _, item := range v {
 		if err := dataColumn.tryAppend(item); err != nil {

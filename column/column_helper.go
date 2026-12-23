@@ -318,8 +318,10 @@ type tryAppender[T any] interface {
 	tryAppend(v T) error
 }
 
+// tryAppend appends v by tryAppend of c, or by Append when c has none or is a column
+// of the user: that one has the tryAppend of the column that it embeds.
 func tryAppend[T any](c Column[T], v T) error {
-	if c.canRefuse() {
+	if c.canRefuse() && !isCustomColumn(c) {
 		if t, ok := c.(tryAppender[T]); ok {
 			return t.tryAppend(v)
 		}
