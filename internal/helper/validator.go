@@ -3,6 +3,8 @@ package helper
 import (
 	"bytes"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 )
 
@@ -218,6 +220,81 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 		return nil, err
 	}
 	return append(columns, colData), nil
+}
+
+// The server writes a name that is plain without quotes, but for some words:
+// which ones depends on its version.
+var (
+	plainName    = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
+	reservedName = regexp.MustCompile("(?i)^(all|distinct|from|null|select|table|values)$")
+)
+
+// ServerType returns the type b as the server writes it: one space after each
+// comma and around the = of an Enum, no quotes around a plain name, the types
+// of a Variant by name, the values of an Enum by number. What a server wrote
+// stays as it is.
+func ServerType(b []byte) []byte {
+	types, rest := serverTypes(b)
+	if len(rest) != 0 {
+		return b
+	}
+	return bytes.Join(types, []byte(", "))
+}
+
+// serverTypes returns the types in b up to the parenthesis that closes them,
+// and what is left from there.
+func serverTypes(b []byte) (types [][]byte, rest []byte) {
+	var t []byte
+	word := 0 // where the last word of t starts
+	for len(b) > 0 {
+		n := 1
+		switch b[0] {
+		case '\'', '`':
+			for n < len(b) && b[n] != b[0] {
+				if b[n] == '\\' {
+					n++
+				}
+				n++
+			}
+			n = min(n+1, len(b))
+			if name := bytes.Trim(b[:n], "`"); len(name) == n-2 && plainName.Match(name) && !reservedName.Match(name) {
+				t, b = append(t, name...), b[n:]
+				continue
+			}
+		case ' ':
+			word = len(t) + 1
+		case ',':
+			types, t, word = append(types, t), nil, 0
+			b = bytes.TrimLeft(b[1:], " ")
+			continue
+		case ')':
+			return append(types, t), b
+		case '(':
+			var args [][]byte
+			args, b = serverTypes(b[1:])
+			switch string(t[word:]) {
+			case "Variant":
+				slices.SortFunc(args, bytes.Compare)
+			case "Enum8", "Enum16":
+				for i, arg := range args {
+					if name, value, ok := bytes.CutLast(arg, []byte("=")); ok {
+						args[i] = fmt.Appendf(nil, "%s = %s", bytes.TrimSpace(name), bytes.TrimSpace(value))
+					}
+				}
+				slices.SortStableFunc(args, func(x, y []byte) int { return enumValue(x) - enumValue(y) })
+			}
+			t = append(append(t, '('), bytes.Join(args, []byte(", "))...)
+			n = min(1, len(b)) // the closing parenthesis
+		}
+		t = append(t, b[:n]...)
+		b = b[n:]
+	}
+	return append(types, t), nil
+}
+
+func enumValue(item []byte) int {
+	v, _ := strconv.Atoi(string(item[bytes.LastIndexByte(item, ' ')+1:]))
+	return v
 }
 
 func SplitNameType(b []byte) (ColumnData, error) {
