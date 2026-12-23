@@ -288,7 +288,7 @@ func (c *Dynamic) AppendAny(value any) error {
 	column, ok := c.columnsAppend[rtype]
 	if !ok {
 		var err error
-		column, err = newDynamicMember(rtype)
+		column, err = type2Column(rtype, 0, false)
 		if err != nil {
 			return err
 		}
@@ -335,7 +335,7 @@ func (c *Dynamic) appendRead(value any) error {
 	col, ok := c.columnsAppend[rtype]
 	if !ok {
 		var err error
-		col, err = newDynamicMember(rtype)
+		col, err = type2Column(rtype, 0, false)
 		if err != nil {
 			return err
 		}
@@ -377,34 +377,6 @@ func (c *Dynamic) appendRead(value any) error {
 		c.columnsAppend[rtype] = col
 	}
 	return col.AppendAny(value)
-}
-
-// newDynamicMember returns a column for the values of rtype. A list type is tried
-// with an element: an empty list does not tell that the column refuses them.
-func newDynamicMember(rtype reflect.Type) (ColumnCore, error) {
-	col, err := type2Column(rtype, 0, false)
-	if err != nil || rtype.Kind() != reflect.Slice {
-		return col, err
-	}
-	if err := col.AppendAny(filledValue(rtype).Interface()); err != nil {
-		return nil, err
-	}
-	col.Reset()
-	return col, nil
-}
-
-// filledValue returns a value of type t in which no list is empty and no pointer nil.
-func filledValue(t reflect.Type) reflect.Value {
-	v := reflect.New(t).Elem()
-	switch t.Kind() {
-	case reflect.Slice:
-		v.Set(reflect.MakeSlice(t, 1, 1))
-		v.Index(0).Set(filledValue(t.Elem()))
-	case reflect.Pointer:
-		v.Set(reflect.New(t.Elem()).Convert(t))
-		v.Elem().Set(filledValue(t.Elem()))
-	}
-	return v
 }
 
 // AppendMulti append multiple value to the column
