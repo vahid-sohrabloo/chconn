@@ -3,6 +3,7 @@ package column
 import (
 	"cmp"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -183,12 +184,20 @@ func (c *JSON) flattenBelow(m, out map[string]any, prefix string, depth int) err
 				continue
 			}
 			v = own
+		} else if len(c.typedPaths) > 0 {
+			if rv := reflect.ValueOf(v); rv.Kind() == reflect.Struct || rv.Kind() == reflect.Pointer {
+				split, err := c.flattenObject(rv, out, path, depth)
+				if err != nil {
+					return err
+				}
+				if split {
+					continue
+				}
+			}
 		}
-		if _, ok := out[path]; ok {
-			//nolint:err113
-			return fmt.Errorf("json: path %q is given twice", path)
+		if err := setJSONPath(out, path, v); err != nil {
+			return err
 		}
-		out[path] = v
 	}
 	return nil
 }

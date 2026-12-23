@@ -655,14 +655,22 @@ func (c *JSON) NumRow() int {
 // Go types of a SharedVariant: a date is a time.Time, an array an []any. The error is that of the first
 // shared value that cannot be decoded, which is nil in the map.
 func (c *JSON) rowObject(row int) (map[string]any, error) {
+	return c.rowObjectBelow(row, "")
+}
+
+// rowObjectBelow is rowObject for the paths that start with prefix, without it.
+func (c *JSON) rowObjectBelow(row int, prefix string) (map[string]any, error) {
 	n := c.sharedPathCount(row)
 	pooled := jsonLeaves.Get().(*[]jsonLeaf)
 	leaves := (*pooled)[:0]
 	for i, path := range c.typedPaths {
-		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.typedColumns[i].RowAny(row)})
+		if path, ok := strings.CutPrefix(path, prefix); ok {
+			leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.typedColumns[i].RowAny(row)})
+		}
 	}
 	for i, path := range c.dynamicPaths {
-		if c.dynamicColumns[i].RowIsNil(row) {
+		path, ok := strings.CutPrefix(path, prefix)
+		if !ok || c.dynamicColumns[i].RowIsNil(row) {
 			continue
 		}
 		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.dynamicColumns[i].RowAny(row)})
@@ -670,9 +678,13 @@ func (c *JSON) rowObject(row int) (map[string]any, error) {
 	var firstErr error
 	keys := newJSONKeys(1)
 	for path, data := range c.sharedPaths(row) {
+		path, ok := strings.CutPrefix(path, prefix)
+		if !ok {
+			continue
+		}
 		val, err := decodeSharedKeys(data, newJSONKeys(n))
 		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("json: path %q: %w", path, err)
+			firstErr = fmt.Errorf("json: path %q: %w", prefix+path, err)
 		}
 		leaves = append(leaves, jsonLeaf{path, keys.split(path), val})
 	}
@@ -782,7 +794,7 @@ func (c *JSON) Scan(row int, dest any) error {
 			// Try struct scan via reflection
 			rv := reflect.ValueOf(dest)
 			if rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Struct {
-				return c.scanIntoStruct(row, rv)
+				return c.scanIntoStruct(row, rv, "")
 			}
 			if rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Map {
 				return c.scanIntoMap(row, rv.Elem())

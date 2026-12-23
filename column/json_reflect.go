@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -69,8 +70,7 @@ func collectStructFields(t reflect.Type, index []int, prefix string, out *struct
 			continue
 		}
 
-		if f.Type.Kind() == reflect.Struct && f.Type != reflect.TypeFor[time.Time]() &&
-			!reflect.PointerTo(f.Type).Implements(reflect.TypeFor[sql.Scanner]()) {
+		if isObjectType(f.Type) {
 			out.objects[path] = fieldIndex
 			collectStructFields(f.Type, fieldIndex, path, out)
 			continue
@@ -80,15 +80,41 @@ func collectStructFields(t reflect.Type, index []int, prefix string, out *struct
 	}
 }
 
+// isObjectType reports whether the fields of t are paths of their own.
+func isObjectType(t reflect.Type) bool {
+	return t.Kind() == reflect.Struct && t != reflect.TypeFor[time.Time]() &&
+		!reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
+}
+
 func (c *JSON) structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
 	}
-	info := getStructFieldInfo(rv.Type())
 	jv := NewJSONValue()
-	var whole [][]int // the values of typed paths
+	if err := c.flattenStruct(rv, jv.valuesByPath, "", 1); err != nil {
+		return nil, err
+	}
+	return jv, nil
+}
+
+func prefixed(prefix, name string) string {
+	if prefix == "" { // the most common, and quicker so
+		return name
+	}
+	return prefix + name
+}
+
+// flattenTypedObjects adds the values of the typed paths that a struct in rv is
+// at. It returns the index chains of the structs that are such a value.
+func (c *JSON) flattenTypedObjects(
+	rv reflect.Value, info *structFieldInfo, out map[string]any, prefix string,
+) (whole [][]int, err error) {
 	for _, path := range c.typedPaths {
-		idx, ok := info.objects[path]
+		name, ok := strings.CutPrefix(path, prefix)
+		if !ok {
+			continue
+		}
+		idx, ok := info.objects[name]
 		if !ok {
 			continue
 		}
@@ -98,13 +124,25 @@ func (c *JSON) structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 		}
 		own, isWhole := c.objectAt(path, object.Interface())
 		if own != nil {
-			jv.SetValueAtPath(path, own)
+			if err := setJSONPath(out, path, own); err != nil {
+				return nil, err
+			}
 		}
 		if isWhole {
 			whole = append(whole, idx)
 		}
 	}
-	for path, idx := range info.fields {
+	return whole, nil
+}
+
+// flattenStruct is flattenBelow for a struct.
+func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string, depth int) error {
+	info := getStructFieldInfo(rv.Type())
+	whole, err := c.flattenTypedObjects(rv, info, out, prefix)
+	if err != nil {
+		return err
+	}
+	for name, idx := range info.fields {
 		if inObject(whole, idx) {
 			continue
 		}
@@ -118,6 +156,7 @@ func (c *JSON) structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 			}
 			fv = fv.Elem()
 		}
+		path := prefixed(prefix, name)
 		val := fv.Interface()
 		valuer, ok := val.(driver.Valuer)
 		if !ok && fv.CanAddr() {
@@ -128,16 +167,69 @@ func (c *JSON) structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 			// Such as a sql.NullString.
 			v, err := valuer.Value()
 			if err != nil {
-				return nil, fmt.Errorf("json: value of path %q: %w", path, err)
+				return fmt.Errorf("json: value of path %q: %w", path, err)
 			}
 			val = v
+		} else if len(c.typedPaths) > 0 {
+			split, err := c.flattenObject(fv, out, path, depth)
+			if err != nil {
+				return err
+			}
+			if split {
+				continue
+			}
 		}
-		jv.SetValueAtPath(path, val)
+		if err := setJSONPath(out, path, val); err != nil {
+			return err
+		}
 	}
-	return jv, nil
+	return nil
 }
 
-func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
+// flattenObject adds the paths of v when it is an object with typed paths below
+// path. It returns false for another value, which is that of path.
+func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, depth int) (bool, error) {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return false, nil
+		}
+		v = v.Elem()
+	}
+	if (v.Type() != reflect.TypeFor[map[string]any]() && !isObjectType(v.Type())) || !c.typedBelow(path) {
+		return false, nil
+	}
+	object := v.Interface()
+	if _, ok := object.(driver.Valuer); ok {
+		return false, nil
+	}
+	if own, _ := c.objectAt(path, object); own != nil {
+		if err := setJSONPath(out, path, own); err != nil {
+			return true, err
+		}
+	}
+	switch object := object.(type) {
+	case map[string]any:
+		return true, c.flattenBelow(object, out, path+".", depth+1)
+	case JSONValue:
+		return true, c.flattenBelow(object.valuesByPath, out, path+".", depth+1)
+	}
+	return true, c.flattenStruct(v, out, path+".", depth+1)
+}
+
+// setJSONPath sets the value of a path, which has none yet.
+func setJSONPath(out map[string]any, path string, v any) error {
+	n := len(out)
+	out[path] = v
+	if len(out) == n {
+		//nolint:err113
+		return fmt.Errorf("json: path %q is given twice", path)
+	}
+	return nil
+}
+
+// scanIntoStruct fills the struct dest from the paths of the row that start with
+// prefix.
+func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error {
 	if dest.Kind() == reflect.Pointer {
 		if dest.IsNil() {
 			dest.Set(reflect.New(dest.Type().Elem()))
@@ -145,7 +237,7 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 		dest = dest.Elem()
 	}
 	info := getStructFieldInfo(dest.Type())
-	objects, err := c.scanTypedObjects(row, info, dest)
+	objects, err := c.scanTypedObjects(row, info, dest, prefix)
 	if err != nil {
 		return err
 	}
@@ -155,7 +247,11 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 		scanned = make(map[string]bool, n)
 	}
 	for path, data := range c.sharedPaths(row) {
-		idx, ok := info.fields[path]
+		name, ok := strings.CutPrefix(path, prefix)
+		if !ok {
+			continue
+		}
+		idx, ok := info.fields[name]
 		if !ok {
 			continue
 		}
@@ -165,7 +261,8 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 		scanned[path] = true
 	}
 
-	for path, idx := range info.fields {
+	for name, idx := range info.fields {
+		path := prefixed(prefix, name)
 		col, colRow, found := c.findColumnForPath(row, path)
 		fv := dest.FieldByIndex(idx)
 		if !found {
@@ -181,20 +278,58 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value) error {
 			} else if fv.Kind() == reflect.Pointer && !scanned[path] && fv.Type().Implements(reflect.TypeFor[sql.Scanner]()) {
 				fv.SetZero()
 			}
-			continue
-		}
-		if err := col.Scan(colRow, fv.Addr().Interface()); err != nil {
+		} else if err := col.Scan(colRow, fv.Addr().Interface()); err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
+		}
+		if err := c.scanBelow(row, fv, path); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
+// scanBelow adds to the field of path, a map or a pointer to a struct, the paths
+// below it, when flattenObject would have made them of its value.
+func (c *JSON) scanBelow(row int, field reflect.Value, path string) error {
+	if len(c.typedPaths) == 0 {
+		return nil
+	}
+	t := field.Type()
+	isMap := t == reflect.TypeFor[map[string]any]()
+	if !isMap && (t.Kind() != reflect.Pointer || !isObjectType(t.Elem())) || !c.typedBelow(path) {
+		return nil
+	}
+	below, err := c.rowObjectBelow(row, path+".")
+	if err != nil {
+		return err
+	}
+	maps.DeleteFunc(below, func(_ string, v any) bool { return v == nil || isNilPointer(v) })
+	if len(below) == 0 {
+		return nil
+	}
+	if !isMap {
+		if field.IsNil() {
+			field.Set(reflect.New(t.Elem()))
+		}
+		return c.scanIntoStruct(row, field.Elem(), path+".")
+	}
+	if field.IsNil() {
+		field.Set(reflect.ValueOf(below))
+		return nil
+	}
+	maps.Copy(field.Interface().(map[string]any), below)
+	return nil
+}
+
 // scanTypedObjects reads the structs that have an object at a typed path, j
 // before j.k, and returns their index chains.
-func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Value) (objects [][]int, err error) {
+func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Value, prefix string) (objects [][]int, err error) {
 	for i, path := range c.typedPaths {
-		idx, ok := info.objects[path]
+		name, ok := strings.CutPrefix(path, prefix)
+		if !ok {
+			continue
+		}
+		idx, ok := info.objects[name]
 		if !ok {
 			continue
 		}

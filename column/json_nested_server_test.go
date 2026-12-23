@@ -42,12 +42,15 @@ func TestJSONObjectAtTypedPathOnServer(t *testing.T) {
 		require.NoError(t, col.SetColumnHeader(column.ColumnHeader{ChType: []byte(typ)}))
 		require.NoError(t, col.AppendAny(asMap), typ)
 		require.NoError(t, col.AppendAny(value), typ)
+		require.NoError(t, col.AppendAny(struct {
+			J *nested `json:"j"`
+		}{&value.J}), typ)
 		require.NoError(t, conn.InsertWithOption(ctx, "INSERT INTO "+table+" VALUES", o, col), typ)
 
 		const read = "concat(toString(d), toString(JSONAllPathsWithTypes(d)), toString(d.j))"
 		want := selectStrings(t, conn, o, "SELECT "+read+" FROM (SELECT '"+string(text)+"'::"+typ+" AS d)")[0]
 		if chVersionAtLeast(conn.ServerInfo(), 26, 3) || !strings.Contains(typ, "j.") { // see objectAt
-			assert.Equal(t, []string{want, want}, selectStrings(t, conn, o, "SELECT "+read+" FROM "+table), typ)
+			assert.Equal(t, []string{want, want, want}, selectStrings(t, conn, o, "SELECT "+read+" FROM "+table), typ)
 		}
 
 		stmt, err := conn.SelectWithOption(ctx, "SELECT d FROM "+table, o, col)

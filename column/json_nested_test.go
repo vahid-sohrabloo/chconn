@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/binary"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -118,7 +120,8 @@ func TestJSONObjectAtTypedPath(t *testing.T) {
 
 // The JSON in an array has its type, with the typed paths, too.
 func TestJSONInArraysType(t *testing.T) {
-	for level, chType := range []string{"JSON(a Int64)", "Array(JSON(a Int64))", "Array(Array(JSON(a Int64)))", "Array(Array(Array(JSON(a Int64))))"} {
+	for level := range 4 {
+		chType := strings.Repeat("Array(", level) + "JSON(a Int64)" + strings.Repeat(")", level)
 		col, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
 		require.NoError(t, err)
 		require.Equal(t, chType, col.FullType())
@@ -326,4 +329,70 @@ func TestJSONScanSharedDynamicObject(t *testing.T) {
 	got.J.T = 1
 	require.NoError(t, read("\x01\x05").Scan(0, &got)) // a UInt8 is not an object
 	require.Equal(t, uint8(1), got.J.T)
+}
+
+// Whatever holds an object, its typed paths get their values.
+func TestJSONObjectWithTypedPathsBelow(t *testing.T) {
+	type object = map[string]any
+	type nested struct {
+		A int64  `json:"a"`
+		B string `json:"b"`
+	}
+	type pointer struct {
+		J *nested `json:"j"`
+	}
+	type mapped struct {
+		J object `json:"j"`
+	}
+	type deep struct {
+		D *mapped `json:"d"`
+	}
+	for _, tc := range []struct {
+		chType string
+		value  any
+	}{
+		{"JSON(j JSON, j.a Nullable(Int64))", pointer{&nested{7, "b"}}},
+		{"JSON(j JSON, j.a Nullable(Int64))", &pointer{&nested{7, "b"}}},
+		{"JSON(j JSON, j.a Int64)", mapped{object{"a": int64(7), "b": "b"}}},
+		{"JSON(j JSON, j.a Nullable(Int64))", object{"j": nested{7, "b"}}},
+		{"JSON(j JSON, j.a Nullable(Int64))", object{"j": &nested{7, "b"}}},
+		{"JSON(j JSON, j.a Nullable(Int64))", object{"j": &JSONValue{map[string]any{"a": int64(7), "b": "b"}}}},
+		{"JSON(j.a Nullable(Int64))", pointer{&nested{7, "b"}}},
+		{"JSON(j.a Int64)", mapped{object{"a": int64(7), "b": "b"}}},
+		{"JSON(j Dynamic, j.a Int64)", mapped{object{"a": int64(7), "b": "b"}}},
+		{"JSON(d JSON, d.j JSON, d.j.a Int64)", deep{&mapped{object{"a": int64(7), "b": "b"}}}},
+	} {
+		inner := object{"j": object{"a": int64(7), "b": "b"}}
+		if _, ok := tc.value.(deep); ok {
+			inner = object{"d": inner}
+		}
+		want, src, dst := typedJSON(t, tc.chType), typedJSON(t, tc.chType), typedJSON(t, tc.chType)
+		require.NoError(t, want.AppendAny(inner))
+		require.NoError(t, src.AppendAny(tc.value), "%s %T", tc.chType, tc.value)
+		require.Equal(t, want.RowAny(0), src.RowAny(0), "%s %T", tc.chType, tc.value)
+		roundTripDynamicJSON(t, src, dst)
+
+		// Scan puts the paths together again.
+		if reflect.TypeOf(tc.value).Kind() == reflect.Struct {
+			got := reflect.New(reflect.TypeOf(tc.value))
+			require.NoError(t, dst.Scan(0, got.Interface()), tc.chType)
+			require.Equal(t, tc.value, got.Elem().Interface(), tc.chType)
+		}
+	}
+
+	// A row without the object keeps the pointer and the map nil.
+	col := typedJSON(t, "JSON(j.a Nullable(Int64))")
+	require.NoError(t, col.AppendAny(object{"x": "y"}))
+	var p pointer
+	require.NoError(t, col.Scan(0, &p))
+	require.Nil(t, p.J)
+	var m mapped
+	require.NoError(t, col.Scan(0, &m))
+	require.Nil(t, m.J)
+
+	require.ErrorContains(t, col.AppendAny(struct {
+		J object `json:"j"`
+		A int64  `json:"j.a"`
+	}{object{"a": int64(1)}, 2}), `path "j.a" is given twice`)
+	require.Equal(t, 1, col.NumRow())
 }
