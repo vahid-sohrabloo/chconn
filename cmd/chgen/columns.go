@@ -381,26 +381,34 @@ func (r *resolver) mapType(t types.Type, goType, chType string) (mapped, error) 
 // enumErr returns an error if an Enum in chType is not an integer of its size in
 // t: column.New takes no other type, and colMapping knows only names of types.
 func enumErr(t types.Type, goType, chType string) error {
-	chType = strings.TrimSpace(chType)
-	for _, wrapper := range []string{"Nullable(", "LowCardinality(", "Array("} {
-		inner, ok := strings.CutPrefix(chType, wrapper)
-		if !ok {
-			continue
-		}
-		switch u := t.Underlying().(type) {
-		case *types.Pointer:
-			if wrapper != "Array(" {
-				t = u.Elem()
-			}
-		case *types.Slice:
-			if wrapper == "Array(" {
-				t = u.Elem()
-			}
-		}
-		if wrapper == "LowCardinality(" && strings.HasPrefix(inner, "Nullable(") {
-			t = types.NewPointer(t) // the Nullable takes it off again
+	chType, err := unwrapSimpleAggregate(strings.TrimSpace(chType))
+	if err != nil {
+		return err
+	}
+	if inner, ok := strings.CutPrefix(chType, "LowCardinality("); ok {
+		return enumErr(t, goType, strings.TrimSuffix(inner, ")"))
+	}
+	if inner, ok := strings.CutPrefix(chType, "Nullable("); ok {
+		if p, isPointer := t.Underlying().(*types.Pointer); isPointer {
+			t = p.Elem()
 		}
 		return enumErr(t, goType, strings.TrimSuffix(inner, ")"))
+	}
+	if inner, ok := strings.CutPrefix(chType, "Array("); ok {
+		if s, isSlice := t.Underlying().(*types.Slice); isSlice {
+			t = s.Elem()
+		}
+		return enumErr(t, goType, strings.TrimSuffix(inner, ")"))
+	}
+	if key, value, ok := mapArgs(chType); ok {
+		m, isMap := t.Underlying().(*types.Map)
+		if !isMap {
+			return nil // colMapping has the error for that
+		}
+		if err := enumErr(m.Key(), goType, key); err != nil {
+			return err
+		}
+		return enumErr(m.Elem(), goType, value)
 	}
 	want := types.Int8
 	switch {

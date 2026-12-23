@@ -320,6 +320,12 @@ func unwrapSimpleAggregate(chType string) (string, error) {
 
 // mapTupleArgs returns the key and value chtypes of a Map(K, Tuple(...)) chtype.
 func mapTupleArgs(chType string) (keyChType, valChType string, ok bool) {
+	keyChType, valChType, ok = mapArgs(chType)
+	return keyChType, valChType, ok && strings.HasPrefix(valChType, "Tuple(") && strings.HasSuffix(valChType, ")")
+}
+
+// mapArgs returns the key and value types of a Map, and ok false for another type.
+func mapArgs(chType string) (keyChType, valChType string, ok bool) {
 	chType, err := unwrapSimpleAggregate(strings.TrimSpace(chType))
 	if err != nil || !strings.HasPrefix(chType, "Map(") || !strings.HasSuffix(chType, ")") {
 		return "", "", false
@@ -331,7 +337,7 @@ func mapTupleArgs(chType string) (keyChType, valChType string, ok bool) {
 	}
 	keyChType = strings.TrimSpace(args[:comma])
 	valChType = strings.TrimSpace(args[comma+1:])
-	return keyChType, valChType, strings.HasPrefix(valChType, "Tuple(") && strings.HasSuffix(valChType, ")")
+	return keyChType, valChType, true
 }
 
 // tupleElems returns the element types of Tuple(T1, ...) or Tuple(a T1, ...), and

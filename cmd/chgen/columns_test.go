@@ -111,6 +111,13 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		{"map_tuple_enum.go", `MapTupleEnum.V: map value: EnumScore.Kind: incompatible: ` +
 			`Go type "**int8" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
 		{"enum_width.go", `EnumWidth.V: incompatible: Go type "[]Wide" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
+		{"enum_map.go", `EnumMap.V: incompatible: Go type "map[string]**int8" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
+		{"enum_map_key.go", `EnumMapKey.V: incompatible: Go type "map[string]int8" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
+		{"map_tuple_enum_key.go", `MapTupleEnumKey.V: incompatible: ` +
+			`Go type "map[int16]EnumKeyScore" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
+		{"map_tuple_enum_map.go", `MapTupleEnumMap.V: map value: EnumMapScore.Kinds: incompatible: ` +
+			`Go type "map[string]**int8" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
+		{"enum_low_cardinality.go", `EnumLowCardinality.V: incompatible: Go type "*int8" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
 		{"map_tuple_array.go", `MapTupleArray.V: map value: ArrayScore.List: unsupported: "Tuple(Int8)" in an Array`},
 		{"map_tuple_names.go", `MapTupleNames.V: map value: incompatible: "Tuple(label String, name String)": element 1 is "label", ` +
 			`but field 1 of SwappedScore is Name and field 2 is label; put the fields and columns in the server's order`},
