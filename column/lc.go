@@ -141,7 +141,7 @@ func (c *LowCardinality[T]) addLastDictRow() uint32 {
 		key--
 	}
 	c.readDict = append(c.readDict, stored)
-	if !refused {
+	if !refused && stored == stored { //nolint:gocritic // a NaN could not be deleted
 		c.dict[stored] = key
 	}
 	return key
@@ -204,6 +204,15 @@ func (c *LowCardinality[T]) dropUnused() {
 	}
 	if !slices.Contains(newKeys, unused) {
 		return
+	}
+	if fixed := c.fixedDict(); len(c.dict) < len(c.readDict)-mapOffset && (fixed == nil || len(fixed.tooLong) == 0) {
+		// A dictionary that was read can have a value twice. The map has the last
+		// one: change it to one that stays.
+		for i, stored := range c.readDict[mapOffset:] {
+			if key, ok := c.dict[stored]; ok && newKeys[i+mapOffset] != unused && newKeys[int(key)+mapOffset] == unused {
+				c.dict[stored] = uint32(i)
+			}
+		}
 	}
 
 	kept := 0
@@ -667,7 +676,7 @@ func (c *LowCardinality[T]) WriteTo(w io.Writer) (int64, error) {
 	c.indices.setKeys(c.keys)
 	nwt, err := c.indices.WriteTo(w)
 	if err != nil {
-		return n, fmt.Errorf("error writing indices: %w", err)
+		return n + nwt, fmt.Errorf("error writing indices: %w", err)
 	}
 	return n + nwt, err
 }
