@@ -374,6 +374,7 @@ func TestMapKeysOfTypedTuples(t *testing.T) {
 		{newPair(), p, pairKey},
 		{newPair().Array(), []pair{p}, [1]listKey{{pairKey}}},
 		{column.NewTuple1(column.New[int64]().Array()), []int64{1}, [1]int64{1}},
+		{column.NewTuple1(column.NewDynamic()), []int64{1, 2}, [2]int64{1, 2}},
 	} {
 		require.NoError(t, tc.col.AppendAny(tc.value))
 		col := column.NewMapBase(tc.col, column.New[int64]())
@@ -469,4 +470,31 @@ func TestMapKeysOfStructWithAny(t *testing.T) {
 	again := newColumn()
 	require.NoError(t, again.AppendAny(c.RowAny(1)))
 	assert.Equal(t, want, again.Row(0))
+	anyValues := make(map[pair]any, len(want))
+	for k, v := range want {
+		anyValues[k] = v
+	}
+	require.NoError(t, again.AppendAny(anyValues))
+	assert.Equal(t, want, again.Row(1))
+}
+
+// An empty list of Maps keeps its type in a key.
+func TestMapKeysOfEmptyListsOfMaps(t *testing.T) {
+	newColumn := func() *column.MapBase {
+		return column.NewMapBase(column.NewVariant(
+			column.NewMap[string, int64](column.NewString(), column.New[int64]()).Array(),
+			column.NewMap[int64, string](column.New[int64](), column.NewString()).Array(),
+		), column.New[int64]())
+	}
+	c := newColumn()
+	keys := c.KeyColumn().(*column.Variant)
+	require.NoError(t, keys.AppendAny([]map[string]int64{}))
+	require.NoError(t, keys.AppendAny([]map[int64]string{}))
+	c.ValueColumn().(*column.Base[int64]).AppendMulti(1, 2)
+	c.AppendLen(2)
+	read := c.RowAny(0).(map[any]any)
+	require.Len(t, read, 2)
+	again := newColumn()
+	require.NoError(t, again.AppendAny(read))
+	assert.Equal(t, read, again.RowAny(0))
 }

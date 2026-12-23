@@ -115,7 +115,11 @@ func emptyItemType(elem reflect.Type) reflect.Type {
 	if elem.Kind() == reflect.Slice {
 		return wrapped(reflect.ArrayOf(0, emptyItemType(elem.Elem())))
 	}
-	return itemType(elem)
+	item := itemType(elem)
+	if item == wrapped(anyType) {
+		return wrapped(reflect.PointerTo(elem)) // Go can hash a pointer to any type
+	}
+	return item
 }
 
 func wrapped(t reflect.Type) reflect.Type {
@@ -177,15 +181,26 @@ func writeKeyText(b *strings.Builder, key reflect.Value) {
 	}
 }
 
-// fromMapKey returns the value that mapKey made v of, and v if col takes it as it is.
-func fromMapKey(col ColumnCore, v any) any {
-	if t := reflect.TypeOf(v); t == nil || t.Kind() != reflect.Array {
-		return v
+// fromMapKey returns the value that mapKey made v of.
+func fromMapKey(v any) any {
+	t := reflect.TypeOf(v)
+	if t == nil || t.Kind() != reflect.Struct || !hasAny(t) {
+		return fromKey(v)
 	}
-	if _, ok := col.(*Dynamic); !ok && col.canAppend(v) {
-		return v
+	val := reflect.New(t).Elem()
+	val.Set(reflect.ValueOf(v))
+	changeAny(val, fromKey)
+	return val.Interface()
+}
+
+// hasAny reports whether changeAny can find an any in a struct of type t.
+func hasAny(t reflect.Type) bool {
+	for field := range t.Fields() {
+		if field.IsExported() && (field.Type == anyType || field.Type.Kind() == reflect.Struct && hasAny(field.Type)) {
+			return true
+		}
 	}
-	return fromKey(v)
+	return false
 }
 
 func fromKey(v any) any {
@@ -244,6 +259,9 @@ func fromWrapped(key reflect.Value) any {
 			}
 		}
 		return list.Interface()
+	}
+	if key.Len() == 0 && itemType.Kind() == reflect.Pointer { // see emptyItemType
+		return reflect.MakeSlice(reflect.SliceOf(itemType.Elem()), 0, 0).Interface()
 	}
 	items := make([]any, key.Len())
 	for i := range items {

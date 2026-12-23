@@ -100,9 +100,9 @@ func hashable[K any](k K) K {
 }
 
 // unhashed is fromMapKey when K is any or a struct with an any.
-func unhashed[K any](col ColumnCore, k K) K {
+func unhashed[K any](k K) K {
 	if v, ok := any(&k).(*any); ok {
-		*v = fromMapKey(col, *v)
+		*v = fromKey(*v)
 	} else if reflect.TypeFor[K]().Kind() == reflect.Struct {
 		return changeAnyFields(k, fromKey)
 	}
@@ -135,7 +135,7 @@ func changeAny(val reflect.Value, change func(any) any) {
 func (c *Map[K, V]) Append(v map[K]V) {
 	c.AppendLen(len(v))
 	for k, d := range v {
-		c.keyColumn.(Column[K]).Append(unhashed(c.keyColumn, k))
+		c.keyColumn.(Column[K]).Append(unhashed(k))
 		c.valueColumn.(Column[V]).Append(d)
 	}
 }
@@ -162,7 +162,7 @@ func (c *Map[K, V]) AppendMulti(val ...map[K]V) {
 	for _, v := range val {
 		c.AppendLen(len(v))
 		for k, d := range v {
-			c.keyColumn.(Column[K]).Append(unhashed(c.keyColumn, k))
+			c.keyColumn.(Column[K]).Append(unhashed(k))
 			c.valueColumn.(Column[V]).Append(d)
 		}
 	}

@@ -92,7 +92,7 @@ func (c *MapBase) canAppend(value any) bool {
 	}
 
 	for iter := mapVal.MapRange(); iter.Next(); {
-		k := fromMapKey(c.keyColumn, iter.Key().Interface())
+		k := fromMapKey(iter.Key().Interface())
 		if !c.keyColumn.canAppend(k) {
 			return false
 		}
@@ -144,7 +144,7 @@ func (c *MapBase) AppendAny(value any) error {
 
 	start := c.keyColumn.NumRow()
 	for iter := mapVal.MapRange(); iter.Next(); {
-		k := fromMapKey(c.keyColumn, iter.Key().Interface())
+		k := fromMapKey(iter.Key().Interface())
 		err := c.keyColumn.AppendAny(k)
 		if err != nil {
 			c.keyColumn.Remove(start)
