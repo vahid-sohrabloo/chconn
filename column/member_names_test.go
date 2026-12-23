@@ -142,6 +142,10 @@ func TestDynamicKeepsReadNames(t *testing.T) {
 	_, err := d.WriteTo(io.Discard)
 	require.NoError(t, err)
 
+	d = read(aggregate)
+	require.NoError(t, d.AppendAny("x"))
+	assert.Equal(t, []string{aggregate, "String"}, dynamicNames(t, d))
+
 	names = names[:0]
 	for i := 1; i < maxDynamicTypes; i++ {
 		names = append(names, fmt.Sprintf("FixedString(%d)", i))

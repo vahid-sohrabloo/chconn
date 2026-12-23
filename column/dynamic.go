@@ -5,6 +5,7 @@ import (
 	"io"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/kelindar/bitmap"
@@ -313,18 +314,23 @@ func (c *Dynamic) appendRead(value any) error {
 		if err != nil {
 			return err
 		}
-		existing := slices.IndexFunc(c.variant.columns, func(member ColumnCore) bool {
-			return member.FullType() == col.FullType()
-		})
-		// A String goes to the String before a SimpleAggregateFunction of it.
-		for i := range c.variant.columns {
-			if c.variant.memberName(i) == col.FullType() {
+		// Discriminator 255 means NULL, so a Variant holds at most 255 members.
+		full := len(c.variant.columns) >= 255
+		existing := -1
+		for i, member := range c.variant.columns {
+			name := c.variant.memberName(i)
+			if name == col.FullType() {
+				existing = i
+				break
+			}
+			// A SimpleAggregateFunction of the type is only for when it is full.
+			aggregate := strings.HasPrefix(name, "SimpleAggregateFunction(")
+			if existing < 0 && (full || !aggregate) && member.FullType() == col.FullType() {
 				existing = i
 			}
 		}
 		if existing < 0 {
-			// Discriminator 255 means NULL, so a Variant holds at most 255 members.
-			if len(c.variant.columns) >= 255 {
+			if full {
 				return fmt.Errorf("dynamic: cannot add type %s: no discriminator left", col.FullType())
 			}
 			// Append before attaching, so a value the column rejects adds no member type.
