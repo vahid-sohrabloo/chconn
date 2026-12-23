@@ -1038,6 +1038,21 @@ func TestScanNullRows(t *testing.T) {
 		}
 	})
 
+	t.Run("nil skips the value", func(t *testing.T) {
+		conn := getConnection(t)
+		defer conn.Close()
+		rows, err := conn.Query(context.Background(), "select nullIf(number, 1), toString(number), number from numbers(2)")
+		require.NoError(t, err)
+		var got []uint64
+		for rows.Next() {
+			var n uint64
+			require.NoError(t, rows.Scan(nil, nil, &n))
+			got = append(got, n)
+		}
+		require.NoError(t, rows.Err())
+		assert.Equal(t, []uint64{0, 1}, got)
+	})
+
 	t.Run("RowTo any", func(t *testing.T) {
 		conn := getConnection(t)
 		defer conn.Close()

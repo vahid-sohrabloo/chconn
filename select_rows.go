@@ -185,6 +185,9 @@ func (r *baseRows) Scan(dest ...any) error {
 		return err
 	}
 	for i, dst := range dest {
+		if dst == nil {
+			continue
+		}
 		if err := columns[i].Scan(r.currentRow, dst); err != nil {
 			err := ScanArgError{ColumnIndex: i, Err: err}
 			r.fatal(err)
