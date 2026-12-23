@@ -193,6 +193,11 @@ func TestTupleOfNames(t *testing.T) {
 	newSame := func() ColumnCore { return NewTupleOf[same](NewString(), NewString(), NewString()) }
 	type ids struct{ UserID, User_ID string } //nolint:revive // the names differ in _ only
 	newIDs := func() ColumnCore { return NewTupleOf[ids](NewString(), NewString()) }
+	type twiceNamed struct {
+		First  string `db:"name"`
+		Second string `db:"name"`
+	}
+	newTwice := func() ColumnCore { return NewTupleOf[twiceNamed](NewString(), NewString()) }
 	newAB := func() ColumnCore { return newOrderAB() }
 	for _, tt := range []struct {
 		col    ColumnCore
@@ -204,7 +209,12 @@ func TestTupleOfNames(t *testing.T) {
 		{newAB(), "Tuple(_A String, B_ String)", ""},
 		{newAB(), "Tuple(x String, y String)", ""},
 		{newAB(), "Tuple(x String, b String)", ""},
-		{newAB(), "Tuple(a String, A String)", `element 2 is "A", but field 2 of column.orderAB is B and field 1 is A`},
+		{newAB(), "Tuple(a String, A String)", `elements 1 "a" and 2 "A" can both be field 1 (A) of column.orderAB`},
+		{newAB(), "Tuple(A String, a String)", `elements 1 "A" and 2 "a" can both be field 1 (A) of column.orderAB`},
+		{newAB(), "Tuple(B String, b String)", "column.orderAB"},
+		{newTwice(), "Tuple(name String, other String)", `element 1 "name" can be field 1 (name) or 2 (name) of column.twiceNamed`},
+		{newTwice(), "Tuple(other String, name String)", `element 2 "name" can be field 1 (name) or 2 (name) of column.twiceNamed`},
+		{newTwice(), "Tuple(x String, y String)", ""},
 		{newAB(), "Tuple(a String, _a String)", `elements 1 "a" and 2 "_a" can both be field 1 (A) of column.orderAB`},
 		{newAB(), "Tuple(b String, a String)", "tuple t" + orderErr},
 		{newAB(), "Tuple(`b` String, x String)", "tuple t" + orderErr},

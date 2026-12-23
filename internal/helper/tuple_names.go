@@ -28,20 +28,28 @@ func CheckTupleNames(elements, fields []string, structName string) error {
 		if len(found) > 0 {
 			return found
 		}
+		var taken []int
 		for j, field := range fields {
-			if loose(field) == loose(name) && !slices.Contains(elements, field) {
+			switch {
+			case loose(field) != loose(name):
+			case slices.Contains(elements, field):
+				taken = append(taken, j)
+			default:
 				found = append(found, j)
 			}
+		}
+		if len(found) == 0 {
+			return taken
 		}
 		return found
 	}
 	for i, name := range elements {
 		found := fieldsOf(i)
-		if len(found) == 0 || slices.Contains(found, i) && fields[i] == name {
+		if len(found) == 0 {
 			continue
 		}
 		const tags = "; give the fields the names of the elements with db tags"
-		if len(found) > 1 && fields[found[0]] != name {
+		if len(found) > 1 {
 			return fmt.Errorf("element %d %q can be field %d (%s) or %d (%s) of %s"+tags,
 				i+1, name, found[0]+1, fields[found[0]], found[1]+1, fields[found[1]], structName)
 		}

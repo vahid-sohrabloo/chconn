@@ -48,6 +48,9 @@ func (c labels) Append(v any) {
 	c.Variant.Append(v)
 }
 
+// labelList is a list of a column that can refuse a value.
+type labelList struct{ *column.Array[any] }
+
 // positive has no row for some values.
 type positive struct{ *column.Base[int8] }
 
@@ -83,8 +86,31 @@ func TestTupleOfCustomColumns(t *testing.T) {
 	assert.Equal(t, [][]row{want}, a.Data())
 
 	require.Error(t, c.AppendAny(row{Label: errors.New("no")}))
+	require.Error(t, c.AppendAny([]any{int64(1), "a", "x", int64(1), errors.New("no")}))
 	assert.Equal(t, 2, c.NumRow())
 	assert.Equal(t, want, c.Data())
+	require.NoError(t, c.ValidateInsert())
+	var got row
+	require.NoError(t, c.Scan(1, &got))
+	assert.Equal(t, want[1], got)
+}
+
+// The error of a refused row goes with it, one from before stays.
+func TestTupleOfCustomColumnError(t *testing.T) {
+	type row struct {
+		ID     int64
+		Labels []any
+	}
+	id := column.New[int64]()
+	inner := column.NewVariant(column.NewString())
+	c := column.NewTupleOf[row](id, labelList{inner.Array()})
+	require.NoError(t, c.AppendAny(row{1, []any{"a"}}))
+	require.Error(t, c.AppendAny(row{2, []any{"a", errors.New("no")}}))
+	require.NoError(t, c.ValidateInsert())
+	assert.Equal(t, []row{{1, []any{"a"}}}, c.Data())
+	inner.Append(errors.New("no"))
+	require.Error(t, c.AppendAny(row{3, []any{"a"}}))
+	require.Error(t, c.ValidateInsert())
 }
 
 func TestTupleOfCustomColumnWithoutRow(t *testing.T) {
