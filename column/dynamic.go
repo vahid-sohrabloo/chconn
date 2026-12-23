@@ -287,13 +287,33 @@ func (c *Dynamic) AppendAny(value any) error {
 		if err != nil {
 			return err
 		}
-		c.columnsAppend[rtype] = column
+		// A named Go type has the column of its type.
+		members := c.appendMembers()
+		if i := slices.IndexFunc(members, func(m ColumnCore) bool { return m.FullType() == column.FullType() }); i >= 0 {
+			column = members[i]
+		}
 	}
 	if err := column.AppendAny(value); err != nil {
 		return err
 	}
+	if !ok {
+		// Only now, so a value the column rejects adds no member type.
+		c.columnsAppend[rtype] = column
+	}
 	c.discriminatorsAppend = append(c.discriminatorsAppend, column)
 	return nil
+}
+
+// appendMembers returns the columns of the appended rows. Go types with the same
+// column type, such as int64 and a named one, have one column.
+func (c *Dynamic) appendMembers() []ColumnCore {
+	columns := make([]ColumnCore, 0, len(c.columnsAppend)+1)
+	for _, col := range c.columnsAppend {
+		if !slices.Contains(columns, col) {
+			columns = append(columns, col)
+		}
+	}
+	return columns
 }
 
 // appendRead preserves the decoded member columns, including shared values, and
@@ -499,11 +519,7 @@ func (c *Dynamic) WriteTo(w io.Writer) (int64, error) {
 // it uses internally
 func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 	if c.withDynamicColumn && !c.readMode {
-		columns := make([]ColumnCore, 0, len(c.columnsAppend))
-		for _, col := range c.columnsAppend {
-			columns = append(columns, col)
-		}
-		columns = append(columns, c.sharedVariant)
+		columns := append(c.appendMembers(), c.sharedVariant)
 		c.variant = NewVariant(columns...)
 		c.variant.discriminators.SetWriteBufferSize(len(c.discriminatorsAppend))
 		c.variant.discriminators.Reset()

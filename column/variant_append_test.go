@@ -217,3 +217,17 @@ func TestVariantTimesInLists(t *testing.T) {
 		assert.Equal(t, tc.member, v.Columns()[i].FullType(), "%T", tc.value)
 	}
 }
+
+func TestDynamicAppendMembers(t *testing.T) {
+	type name string
+	type number int64
+	d := NewDynamic()
+	require.Error(t, d.AppendAny(name("bad")))
+	d.AppendMulti("ok", int64(1), number(2), int64(3))
+	require.NoError(t, d.ValidateInsert())
+	require.NoError(t, d.SetColumnHeader(ColumnHeader{ChType: []byte("Dynamic")}))
+	out := NewDynamic()
+	roundTripDynamicJSON(t, d, out)
+	assert.Len(t, d.variant.Columns(), 3, "String, Int64 and the shared one")
+	assert.Equal(t, []any{"ok", int64(1), int64(2), int64(3)}, out.Data())
+}
