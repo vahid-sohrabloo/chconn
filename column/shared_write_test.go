@@ -333,3 +333,159 @@ func TestJSONWriteUnencodableType(t *testing.T) {
 		assert.Equal(t, 1, j.NumRow())
 	}
 }
+
+// In the shared data the server does not check a type, so one it refuses must
+// not get there.
+func TestEncodeSharedRefusedTypes(t *testing.T) {
+	allowed := map[string]bool{
+		"Array(Nullable(Array(UInt8)))":                false,
+		"Nullable(Map(String, UInt8))":                 false,
+		"Nullable(Nullable(UInt8))":                    false,
+		"Nullable(LowCardinality(String))":             false,
+		"Nullable(Variant(String, UInt8))":             false,
+		"Nullable(Dynamic)":                            false,
+		"Nullable(Ring)":                               false,
+		"LowCardinality(DateTime64(3))":                false,
+		"LowCardinality(Decimal(9, 2))":                false,
+		"LowCardinality(Enum8('a' = 1))":               false,
+		"LowCardinality(Array(String))":                false,
+		"LowCardinality(Nullable(DateTime64(3)))":      false,
+		"LowCardinality(LowCardinality(String))":       false,
+		"Map(Nullable(String), UInt8)":                 false,
+		"Map(LowCardinality(Nullable(String)), UInt8)": false,
+		"Tuple(a UInt8, a String)":                     false,
+		"Tuple(a UInt8, String)":                       false,
+		"Tuple(UInt8, a String)":                       false,
+		"Nested(a UInt8, a String)":                    false,
+		"Enum8('a' = 1, 'a' = 2)":                      false,
+		"Enum8('a' = 1, 'b' = 1)":                      false,
+		"Enum16('a' = 1, 'b' = 1)":                     false,
+		"DateTime('Nowhere/Land')":                     false,
+		"DateTime('Local')":                            false,
+		"DateTime64(3, 'Nowhere/Land')":                false,
+		"FixedString(0)":                               false,
+		"Decimal(0, 0)":                                false,
+		"Variant(Nullable(UInt8), String)":             false,
+		"Variant(LowCardinality(Nullable(String)))":    false,
+		"Variant(Dynamic)":                             false,
+		"JSON(a Nullable(Array(UInt8)))":               false,
+
+		"Array(Nullable(UInt8))":                         true,
+		"Nullable(DateTime64(3, 'Asia/Tehran'))":         true,
+		"Nullable(Enum8('a' = 1))":                       true,
+		"LowCardinality(Bool)":                           true,
+		"LowCardinality(Int256)":                         true,
+		"LowCardinality(DateTime('UTC'))":                true,
+		"LowCardinality(Nullable(UUID))":                 true,
+		"LowCardinality(IPv6)":                           true,
+		"LowCardinality(FixedString(2))":                 true,
+		"Map(LowCardinality(String), Map(Date, String))": true,
+		"Tuple(a UInt8, A String)":                       true,
+		"Enum8('a' = 1, 'A' = -1)":                       true,
+		"Variant(LowCardinality(String), JSON)":          true,
+	}
+	known, err := sharedWriteHTTP(t, `SELECT name FROM system.settings WHERE name IN ('allow_experimental_json_type',
+		'allow_experimental_dynamic_type', 'allow_experimental_variant_type',
+		'allow_suspicious_low_cardinality_types')`)
+	require.NoError(t, err)
+	settings := strings.Fields(string(known))
+	quote := strings.NewReplacer(`\`, `\\`, `'`, `\'`)
+	for chType, ok := range allowed {
+		_, serverErr := sharedWriteHTTP(t, "SELECT defaultValueOfTypeName('"+quote.Replace(chType)+"') FORMAT Null", settings...)
+		assert.Equal(t, ok, serverErr == nil, "the server: %s: %v", chType, serverErr)
+		_, err := appendBinaryType(nil, []byte(chType))
+		assert.Equal(t, ok, err == nil, "%s: %v", chType, err)
+	}
+}
+
+// A path in the shared data of a row of the column stays there for the whole
+// block, and every row is read with its own value, before the insert and after.
+func TestJSONWriteSharedPathReadAppendWrite(t *testing.T) {
+	want := []any{
+		map[string]any{"a": int64(1), "s": "read"},
+		map[string]any{"s": int64(2)},
+		map[string]any{"n": true},
+		map[string]any{"s": "again", "n": false},
+	}
+	j := rereadJSON(t, jsonOfType(t, "JSON(max_dynamic_paths=1)", want[0].(map[string]any)))
+	j = rereadJSON(t, j)
+	if sharedPathNames(j, 0)[0] == "a" {
+		// Which of a row's new paths is the dynamic one is not fixed.
+		want[1], want[3] = map[string]any{"a": int64(2)}, map[string]any{"a": "again", "n": false}
+	}
+	kept := sharedPathNames(j, 0)
+	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON")})) // room for more
+	for _, row := range want[1:] {
+		require.NoError(t, j.AppendAny(row))
+		assert.Equal(t, want[:j.NumRow()], j.Data())
+	}
+	out := rereadJSON(t, j)
+	assert.Equal(t, want, out.Data())
+	assert.NotContains(t, out.dynamicPaths, kept[0])
+	assert.Contains(t, out.dynamicPaths, "n")
+	for _, row := range []int{0, 1, 3} {
+		assert.Equal(t, kept, sharedPathNames(out, row))
+	}
+}
+
+// The limit holds for a block read with more dynamic paths than the type has.
+func TestJSONWriteReadPastLimit(t *testing.T) {
+	want := []any{map[string]any{"a": int64(1), "b": "x", "c": 1.5}, map[string]any{"b": "y", "d": true}}
+	j := rereadJSON(t, jsonOfType(t, "JSON", want[0].(map[string]any), want[1].(map[string]any)))
+	require.Len(t, j.dynamicPaths, 4)
+	require.NoError(t, j.SetColumnHeader(ColumnHeader{ChType: []byte("JSON(max_dynamic_paths=2)")}))
+	for range 2 {
+		out := rereadJSON(t, j)
+		assert.Len(t, out.dynamicPaths, 2)
+		assert.Equal(t, want, out.Data())
+		require.NoError(t, j.AppendAny(map[string]any{"e": int64(1)}))
+		want = append(want, map[string]any{"e": int64(1)})
+	}
+}
+
+// A row that is refused half way leaves nothing in the rows after it.
+func TestJSONAppendRefusedHalfWay(t *testing.T) {
+	five := int64(5)
+	for _, tc := range []struct {
+		typ       string
+		good, bad any
+	}{
+		{"Array(Int64)", []int64{7}, []any{int64(1), int64(2), "x"}},
+		{"Array(Array(Int64))", [][]int64{{7}, {8, 9}}, []any{[]int64{1}, []int64{2}, []any{int64(3), "x"}}},
+		{"Array(Nullable(Int64))", []*int64{nil, &five}, []any{&five, &five, "x"}},
+		{"Array(LowCardinality(String))", []string{"g"}, []any{"a", "b", 1.5}},
+		{"Array(Tuple(Int64, String))", []any{[]any{int64(7), "g"}}, []any{[]any{int64(1), "a"}, []any{int64(2), "b"}, []any{int64(3), 1.5}}},
+		{"Map(String, Int64)", map[string]int64{"g": 7}, map[string]any{"a": int64(1), "b": int64(2), "c": "x"}},
+		{"Map(String, Array(Int64))", map[string][]int64{"g": {7}}, map[string]any{"a": []int64{1}, "c": []any{int64(2), "x"}}},
+		{"Tuple(Int64, String)", []any{int64(7), "g"}, []any{int64(1), 1.5}},
+		{"Tuple(Array(Int64), String)", []any{[]int64{7}, "g"}, []any{[]int64{1, 2}, 1.5}},
+		{"Variant(Array(Int64), UInt8)", []int64{7}, []any{int64(1), int64(2), "x"}},
+	} {
+		for _, path := range []string{"p", "z"} { // typed before and after the bad one
+			typ := fmt.Sprintf("JSON(max_dynamic_paths=1, m %s, %s Int64)", tc.typ, path)
+			row := func(v any) map[string]any { return map[string]any{"m": v, path: int64(1), "d": "s", "e": []int64{4}} }
+			want := jsonOfType(t, typ, row(tc.good), row(tc.good))
+			for range 10 { // the paths of a row are in no order
+				j := jsonOfType(t, typ, row(tc.good))
+				for range 3 {
+					require.Error(t, j.AppendAny(row(tc.bad)), typ)
+				}
+				require.NoError(t, j.AppendAny(row(tc.good)), typ)
+				require.NoError(t, j.ValidateInsert(), typ)
+				out := rereadJSON(t, j)
+				for i := range 2 {
+					require.JSONEq(t, string(want.ToJSON(i, false, nil)), string(out.ToJSON(i, false, nil)), typ)
+				}
+			}
+		}
+	}
+
+	// A path bound for the shared data.
+	j := jsonOfType(t, "JSON(max_dynamic_paths=0)", map[string]any{"a": []int64{1}})
+	require.Error(t, j.AppendAny(map[string]any{"a": []any{int64(1), int64(2), struct{}{}}, "b": []int64{6}}))
+	require.NoError(t, j.AppendAny(map[string]any{"a": []int64{3}, "b": []int64{4}}))
+	assert.Equal(t, []any{
+		map[string]any{"a": []any{int64(1)}},
+		map[string]any{"a": []any{int64(3)}, "b": []any{int64(4)}},
+	}, rereadJSON(t, j).Data())
+}

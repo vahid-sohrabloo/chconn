@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 )
@@ -29,8 +31,52 @@ func appendBinaryString[S ~string | ~[]byte](b []byte, s S) []byte {
 	return append(binary.AppendUvarint(b, uint64(len(s))), s...)
 }
 
+// typeFits reports whether the server allows a type, given in its binary
+// encoding, as the parameter of outer; for a Map, as its key.
+func typeFits(outer helper.BinaryTypeIndex, inner []byte) bool {
+	in := helper.BinaryTypeIndex(inner[0])
+	nullable := in == helper.BinaryTypeIndexNullable ||
+		in == helper.BinaryTypeIndexLowCardinality && helper.BinaryTypeIndex(inner[1]) == helper.BinaryTypeIndexNullable
+	switch outer {
+	case helper.BinaryTypeIndexMap:
+		return !nullable
+	case helper.BinaryTypeIndexVariant:
+		return !nullable && in != helper.BinaryTypeIndexVariant && in != helper.BinaryTypeIndexDynamic
+	case helper.BinaryTypeIndexNullable:
+		switch in {
+		case helper.BinaryTypeIndexArray, helper.BinaryTypeIndexNested, helper.BinaryTypeIndexMap,
+			helper.BinaryTypeIndexNullable, helper.BinaryTypeIndexLowCardinality,
+			helper.BinaryTypeIndexVariant, helper.BinaryTypeIndexDynamic:
+			return false
+		case helper.BinaryTypeIndexCustom:
+			return helper.IsPoint(inner[2:]) // a Tuple; the others are Arrays
+		}
+	case helper.BinaryTypeIndexLowCardinality:
+		switch in {
+		case helper.BinaryTypeIndexNullable:
+			return typeFits(outer, inner[1:])
+		case helper.BinaryTypeIndexString, helper.BinaryTypeIndexFixedString, helper.BinaryTypeIndexUUID,
+			helper.BinaryTypeIndexIPv4, helper.BinaryTypeIndexIPv6, helper.BinaryTypeIndexBool,
+			helper.BinaryTypeIndexBFloat16, helper.BinaryTypeIndexTime:
+			return true
+		}
+		return in >= helper.BinaryTypeIndexUInt8 && in <= helper.BinaryTypeIndexDateTimeWithTimezone
+	}
+	return true
+}
+
+func isTimeZone(name []byte) bool {
+	if _, err := time.LoadLocation(string(name)); err == nil {
+		return len(name) > 0 && string(name) != "Local"
+	}
+	// Without a time zone database there is nothing to check the name with.
+	_, err := time.LoadLocation("Europe/London")
+	return err != nil
+}
+
 // appendBinaryType appends the type in the server's binary type encoding, as
-// sharedReader.readType reads it.
+// sharedReader.readType reads it. A type the server refuses is an error: it
+// does not check those in shared data, and cannot read their values.
 //
 //nolint:gocyclo,funlen
 func appendBinaryType(b, chType []byte) ([]byte, error) {
@@ -43,9 +89,9 @@ func appendBinaryType(b, chType []byte) ([]byte, error) {
 		params = chType[open+1 : len(chType)-1]
 	}
 	errType := func() error { return fmt.Errorf("type %s has no binary encoding", chType) }
-	number := func(s []byte, limit uint64) (uint64, error) {
+	number := func(s []byte, least, most uint64) (uint64, error) {
 		n, err := strconv.ParseUint(string(bytes.TrimSpace(s)), 10, 32)
-		if err != nil || n > limit {
+		if err != nil || n < least || n > most {
 			return 0, errType()
 		}
 		return n, nil
@@ -55,13 +101,13 @@ func appendBinaryType(b, chType []byte) ([]byte, error) {
 		return appendBinaryString(append(b, byte(helper.BinaryTypeIndexCustom)), chType), nil
 	case helper.IsDateTimeWithParam(chType):
 		zone, _, err := cutQuoted(params)
-		if err != nil {
+		if err != nil || !isTimeZone(zone) {
 			return nil, errType()
 		}
 		return appendBinaryString(append(b, byte(helper.BinaryTypeIndexDateTimeWithTimezone)), zone), nil
 	case helper.IsDateTime64(chType):
 		precision, zone, hasZone := bytes.Cut(params, []byte(","))
-		p, err := number(precision, 9)
+		p, err := number(precision, 0, 9)
 		if err != nil {
 			return nil, err
 		}
@@ -69,23 +115,23 @@ func appendBinaryType(b, chType []byte) ([]byte, error) {
 			return append(b, byte(helper.BinaryTypeIndexDateTime64UTC), byte(p)), nil
 		}
 		name, _, err := cutQuoted(bytes.TrimSpace(zone))
-		if err != nil {
+		if err != nil || !isTimeZone(name) {
 			return nil, errType()
 		}
 		return appendBinaryString(append(b, byte(helper.BinaryTypeIndexDateTime64WithTimezone), byte(p)), name), nil
 	case helper.IsTime64(chType):
-		p, err := number(params, 9)
+		p, err := number(params, 0, 9)
 		return append(b, byte(helper.BinaryTypeIndexTime64), byte(p)), err
 	case helper.IsFixedString(chType):
-		n, err := number(params, 1<<32-1)
+		n, err := number(params, 1, 1<<32-1)
 		return binary.AppendUvarint(append(b, byte(helper.BinaryTypeIndexFixedString)), n), err
 	case helper.IsDecimal(chType):
 		precision, scale, _ := bytes.Cut(params, []byte(","))
-		p, err := number(precision, 76)
+		p, err := number(precision, 1, 76)
 		if err != nil {
 			return nil, err
 		}
-		s, err := number(scale, p)
+		s, err := number(scale, 0, p)
 		if err != nil {
 			return nil, err
 		}
@@ -103,15 +149,22 @@ func appendBinaryType(b, chType []byte) ([]byte, error) {
 		return appendBinaryEnum(b, params, helper.IsEnum16(chType))
 	case helper.IsArray(chType):
 		return appendBinaryType(append(b, byte(helper.BinaryTypeIndexArray)), params)
-	case helper.IsNullable(chType):
-		return appendBinaryType(append(b, byte(helper.BinaryTypeIndexNullable)), params)
-	case helper.IsLowCardinality(chType):
-		return appendBinaryType(append(b, byte(helper.BinaryTypeIndexLowCardinality)), params)
+	case helper.IsNullable(chType), helper.IsLowCardinality(chType):
+		idx := helper.BinaryTypeIndexNullable
+		if helper.IsLowCardinality(chType) {
+			idx = helper.BinaryTypeIndexLowCardinality
+		}
+		inner := len(b) + 1
+		b, err := appendBinaryType(append(b, byte(idx)), params)
+		if err == nil && !typeFits(idx, b[inner:]) {
+			return nil, errType()
+		}
+		return b, err
 	case helper.IsDynamic(chType):
 		n := uint64(defaultMaxDynamicTypes)
 		if _, val, ok := bytes.Cut(params, []byte("=")); ok {
 			var err error
-			if n, err = number(val, maxDynamicTypes); err != nil {
+			if n, err = number(val, 0, maxDynamicTypes); err != nil {
 				return nil, err
 			}
 		}
@@ -139,7 +192,8 @@ func appendBinaryType(b, chType []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if idx == helper.BinaryTypeIndexUnnamedTuple && len(elems) > 0 && (len(elems[0].Name) > 0 || elems[0].Quoted) {
+	isNamed := func(e helper.ColumnData) bool { return len(e.Name) > 0 || e.Quoted }
+	if idx == helper.BinaryTypeIndexUnnamedTuple && slices.ContainsFunc(elems, isNamed) {
 		idx = helper.BinaryTypeIndexNamedTuple
 		named = true
 	}
@@ -147,12 +201,20 @@ func appendBinaryType(b, chType []byte) ([]byte, error) {
 	if idx != helper.BinaryTypeIndexMap {
 		b = binary.AppendUvarint(b, uint64(len(elems)))
 	}
-	for _, e := range elems {
+	for i, e := range elems {
 		if named {
+			if len(e.Name) == 0 || slices.ContainsFunc(elems[:i], func(o helper.ColumnData) bool { return bytes.Equal(o.Name, e.Name) }) {
+				return nil, errType()
+			}
 			b = appendBinaryString(b, e.Name)
 		}
+		inner := len(b)
 		if b, err = appendBinaryType(b, e.ChType); err != nil {
 			return nil, err
+		}
+		isMapValue := idx == helper.BinaryTypeIndexMap && i > 0
+		if !isMapValue && !typeFits(idx, b[inner:]) {
+			return nil, errType()
 		}
 	}
 	return b, nil
@@ -165,6 +227,7 @@ func appendBinaryEnum(b, params []byte, is16 bool) ([]byte, error) {
 		idx, bits = helper.BinaryTypeIndexEnum16, 16
 	}
 	var values []byte
+	names, numbers := make(map[string]bool), make(map[int64]bool)
 	n := uint64(0)
 	for rest := params; len(rest) > 0; n++ {
 		name, after, err := cutQuoted(rest)
@@ -177,6 +240,10 @@ func appendBinaryEnum(b, params []byte, is16 bool) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid Enum value of %q: %w", name, err)
 		}
+		if names[string(name)] || numbers[v] {
+			return nil, fmt.Errorf("an Enum has %q = %d twice", name, v)
+		}
+		names[string(name)], numbers[v] = true, true
 		values = append(appendBinaryString(values, name), byte(v))
 		if is16 {
 			values = append(values, byte(v>>8))
