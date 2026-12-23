@@ -898,7 +898,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		}
 		columns := make([]ColumnCore, len(columnsMap))
 		for i, col := range columnsMap {
-			c, err := ColumnByType(col.ChType, arrayLevel, nullable, lc, serverTimeZone)
+			c, err := ColumnByType(col.ChType, 0, false, false, serverTimeZone)
 			if err != nil {
 				return nil, err
 			}
@@ -907,6 +907,9 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		}
 		c := NewMapBase(columns[0], columns[1])
 		c.SetType(chType)
+		if arrayLevel > 0 {
+			return NewArrayBase(c).elem(arrayLevel - 1), nil
+		}
 		return c, nil
 	case helper.IsNested(chType):
 		c, err := ColumnByType(helper.NestedToArrayType(chType), arrayLevel, nullable, lc, serverTimeZone)
