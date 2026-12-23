@@ -56,6 +56,7 @@ type Base[T BaseType] struct {
 	isEnum8              bool
 	isEnum16             bool
 	enumStringMap        map[int16]string
+	enumOf               []byte // the values enumStringMap is of
 	gatherData           []T
 	indexRemoveKeepIndex int
 }
@@ -432,17 +433,11 @@ func (c *Base[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 		}
 	case reflect.Int8:
 		if c.isEnum8 {
-			if c.enumStringMap == nil {
-				c.enumStringMap, _, _ = helper.ExtractEnum(c.columnHeader.ChType[helper.Enum8StrLen : len(c.columnHeader.ChType)-1])
-			}
 			return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(c.enumStringMap[int16(*(*int8)(unsafe.Pointer(&val)))]))
 		}
 		return strconv.AppendInt(b, int64(*(*int8)(unsafe.Pointer(&val))), 10)
 	case reflect.Int16:
 		if c.isEnum16 {
-			if c.enumStringMap == nil {
-				c.enumStringMap, _, _ = helper.ExtractEnum(c.columnHeader.ChType[helper.Enum16StrLen : len(c.columnHeader.ChType)-1])
-			}
 			return helper.AppendJSONSting(b, ignoreDoubleQuotes, []byte(c.enumStringMap[*(*int16)(unsafe.Pointer(&val))]))
 		}
 		return strconv.AppendInt(b, int64(*(*int16)(unsafe.Pointer(&val))), 10)

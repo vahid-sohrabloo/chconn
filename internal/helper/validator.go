@@ -12,26 +12,55 @@ func IsEnum8(chType []byte) bool {
 	return len(chType) > Enum8StrLen && (string(chType[:Enum8StrLen]) == Enum8Str)
 }
 
-func ExtractEnum(data []byte) (intToStringMap map[int16]string, stringToIntMap map[string]int16, err error) {
-	enums := bytes.Split(data, []byte(", "))
-	intToStringMap = make(map[int16]string)
-	stringToIntMap = make(map[string]int16)
-	for _, enum := range enums {
-		parts := bytes.SplitN(enum, []byte(" = "), 2)
-		if len(parts) != 2 {
-			return nil, nil, fmt.Errorf("invalid enum: %s", enum)
-		}
-
-		id, err := strconv.ParseInt(string(parts[1]), 10, 8)
+// ExtractEnum returns the names of the values of an Enum, from what is between
+// its parentheses.
+func ExtractEnum(data []byte) (map[int16]string, error) {
+	names := make(map[int16]string)
+	for len(data) > 0 {
+		name, rest, err := quotedName(data)
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid enum id: %s", parts[1])
+			return nil, err
 		}
-
-		val := string(parts[0][1 : len(parts[0])-1])
-		intToStringMap[int16(id)] = val
-		stringToIntMap[val] = int16(id)
+		number, next, more := bytes.Cut(bytes.TrimLeft(rest, " ="), []byte(","))
+		id, err := strconv.ParseInt(string(bytes.TrimSpace(number)), 10, 16)
+		if err != nil {
+			return nil, fmt.Errorf("invalid enum id of %q: %s", name, number)
+		}
+		names[int16(id)] = name
+		data = bytes.TrimLeft(next, " ")
+		if more && len(data) == 0 {
+			return nil, fmt.Errorf("invalid enum: nothing after the last comma")
+		}
 	}
-	return intToStringMap, stringToIntMap, nil
+	return names, nil
+}
+
+// enumEscapes are what stands for another byte after a backslash.
+var enumEscapes = map[byte]byte{'0': 0, 'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+
+// quotedName returns the name in single quotes that data starts with, without
+// its escapes, and what follows it.
+func quotedName(data []byte) (name string, rest []byte, err error) {
+	if data[0] == '\'' {
+		var b []byte
+		for i := 1; i < len(data); i++ {
+			switch data[i] {
+			case '\'':
+				return string(b), data[i+1:], nil
+			case '\\':
+				i++
+				if i == len(data) {
+					continue
+				}
+				if c, ok := enumEscapes[data[i]]; ok {
+					b = append(b, c)
+					continue
+				}
+			}
+			b = append(b, data[i])
+		}
+	}
+	return "", nil, fmt.Errorf("invalid enum name: %s", data)
 }
 
 func IsEnum16(chType []byte) bool {

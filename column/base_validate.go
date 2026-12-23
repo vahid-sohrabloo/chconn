@@ -85,6 +85,7 @@ func (c *Base[T]) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 
+	c.isEnum8, c.isEnum16 = false, false
 	if byteSize, ok := chColumnByteSize[string(chType)]; ok {
 		if c.strict {
 			if goTypeToChType[c.kind.String()] != string(chType) && goTypeToChType[c.rtype.String()] != string(chType) {
@@ -151,7 +152,7 @@ func (c *Base[T]) checkEnum8(chType []byte) (bool, error) {
 					chconnType: c.chconnType(),
 				}
 			}
-			return true, nil
+			return true, c.setEnumNames(chType[helper.Enum8StrLen : len(chType)-1])
 		}
 		if c.size != Int8Size {
 			return true, &ErrInvalidType{
@@ -160,9 +161,19 @@ func (c *Base[T]) checkEnum8(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
-		return true, nil
+		return true, c.setEnumNames(chType[helper.Enum8StrLen : len(chType)-1])
 	}
 	return false, nil
+}
+
+// setEnumNames sets the names of the values for ToJSON, once for each type.
+func (c *Base[T]) setEnumNames(values []byte) (err error) {
+	if c.enumStringMap != nil && bytes.Equal(c.enumOf, values) {
+		return nil
+	}
+	c.enumOf = bytes.Clone(values)
+	c.enumStringMap, err = helper.ExtractEnum(values)
+	return err
 }
 
 func (c *Base[T]) checkEnum16(chType []byte) (bool, error) {
@@ -176,7 +187,7 @@ func (c *Base[T]) checkEnum16(chType []byte) (bool, error) {
 					chconnType: c.chconnType(),
 				}
 			}
-			return true, nil
+			return true, c.setEnumNames(chType[helper.Enum16StrLen : len(chType)-1])
 		}
 		if c.size != Int16Size {
 			return true, &ErrInvalidType{
@@ -185,7 +196,7 @@ func (c *Base[T]) checkEnum16(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
-		return true, nil
+		return true, c.setEnumNames(chType[helper.Enum16StrLen : len(chType)-1])
 	}
 	return false, nil
 }
