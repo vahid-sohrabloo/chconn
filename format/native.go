@@ -45,6 +45,12 @@ func (n *NativeWriter) WriteBlock(columns ...column.ColumnCore) error {
 		}
 	}
 	for _, col := range columns {
+		// As in an insert: the columns inside have to know the type, too.
+		if len(col.Type()) > 0 {
+			if err := col.SetColumnHeader(column.ColumnHeader{Name: col.Name(), ChType: col.Type()}); err != nil {
+				return fmt.Errorf("native: column %q: %w", string(col.Name()), err)
+			}
+		}
 		if err := col.ValidateInsert(); err != nil {
 			return fmt.Errorf("native: column %q: %w", string(col.Name()), err)
 		}

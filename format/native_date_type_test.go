@@ -1,0 +1,59 @@
+package format
+
+import (
+	"bytes"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
+)
+
+// The type of a file is that of SetType on the column, also for a date inside it.
+func TestWriteBlockDateInAnotherColumn(t *testing.T) {
+	type date = *column.Date[types.DateTime64]
+	v := time.UnixMilli(1234).UTC()
+	for _, tc := range []struct {
+		chType string
+		of     func(date) column.ColumnCore
+		row    any
+	}{
+		{"DateTime64(3, 'UTC')", func(d date) column.ColumnCore { return d }, v},
+		{"Nullable(DateTime64(3, 'UTC'))", func(d date) column.ColumnCore { return d.Nullable() }, v},
+		{"Array(DateTime64(3, 'UTC'))", func(d date) column.ColumnCore { return d.Array() }, []time.Time{v}},
+		{"Map(UInt8, DateTime64(3, 'UTC'))", func(d date) column.ColumnCore {
+			return column.NewMap[uint8, time.Time](column.New[uint8](), d)
+		}, map[uint8]time.Time{1: v}},
+		{"Tuple(UInt8, DateTime64(3, 'UTC'))", func(d date) column.ColumnCore {
+			return column.NewTuple(column.New[uint8](), d)
+		}, []any{uint8(1), v}},
+		{"Variant(DateTime64(3, 'UTC'), UInt8)", func(d date) column.ColumnCore {
+			return column.NewVariant(d, column.New[uint8]())
+		}, v},
+	} {
+		t.Run(tc.chType, func(t *testing.T) {
+			write := func(d date) (*bytes.Buffer, error) {
+				col := tc.of(d)
+				col.SetName([]byte("d"))
+				col.SetType([]byte(tc.chType))
+				require.NoError(t, col.AppendAny(tc.row))
+				var buf bytes.Buffer
+				err := NewNativeWriter(&buf).WriteBlock(col)
+				return &buf, err
+			}
+			buf, err := write(column.NewDate[types.DateTime64]())
+			require.ErrorContains(t, err, "SetPrecision(3)")
+			assert.Zero(t, buf.Len())
+
+			buf, err = write(column.NewDate[types.DateTime64]().SetPrecision(3))
+			require.NoError(t, err)
+			columns, err := NewNativeReader().ReadBlock(buf, shared.EmptyServerInfo())
+			require.NoError(t, err)
+			assert.Contains(t, string(columns[0].ToJSON(0, false, nil)), "1970-01-01 00:00:01.234")
+		})
+	}
+}
