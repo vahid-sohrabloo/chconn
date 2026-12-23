@@ -598,6 +598,7 @@ func (c *MapBase) SetColumnHeader(ch ColumnHeader) error {
 		return fmt.Errorf("columns number is not equal to map columns number: %d != %d", len(columnsMap), 2)
 	}
 
+	otherType := false // returned after both columns know their type
 	if err := c.keyColumn.SetColumnHeader(ColumnHeader{
 		ChType: columnsMap[0].ChType,
 		Name:   columnsMap[0].Name,
@@ -605,11 +606,7 @@ func (c *MapBase) SetColumnHeader(ch ColumnHeader) error {
 		if !isInvalidType(err) {
 			return fmt.Errorf("set key column header: %w", err)
 		}
-		return &ErrInvalidType{
-			chType:     string(c.columnHeader.ChType),
-			chconnType: c.chconnType(),
-			goToChType: c.structType(),
-		}
+		otherType = true
 	}
 
 	if err := c.valueColumn.SetColumnHeader(ColumnHeader{
@@ -619,6 +616,9 @@ func (c *MapBase) SetColumnHeader(ch ColumnHeader) error {
 		if !isInvalidType(err) {
 			return fmt.Errorf("set value column header: %w", err)
 		}
+		otherType = true
+	}
+	if otherType {
 		return &ErrInvalidType{
 			chType:     string(c.columnHeader.ChType),
 			chconnType: c.chconnType(),
