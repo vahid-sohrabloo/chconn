@@ -6,6 +6,7 @@ import (
 	"io"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/kelindar/bitmap"
@@ -183,6 +184,7 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 		c.variant.columns[0] = c.sharedVariant
 		c.variant.columns = c.variant.columns[:1]
 	}
+	c.variant.names = append(c.variant.names[:0], nil)
 
 	for i := range totalTypes {
 		strLen, err := r.Uvarint()
@@ -218,6 +220,7 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 			return fmt.Errorf("dynamic: set header column for %s: %w", string(c.columnsType[i]), err)
 		}
 		c.variant.columns = append(c.variant.columns, column)
+		c.variant.names = append(c.variant.names, c.columnsType[i])
 	}
 
 	c.variant.reorderColumn()
@@ -315,12 +318,24 @@ func (c *Dynamic) appendRead(value any) error {
 		if err != nil {
 			return err
 		}
-		existing := slices.IndexFunc(c.variant.columns, func(member ColumnCore) bool {
-			return member.FullType() == col.FullType()
-		})
+		// Discriminator 255 means NULL, so a Variant holds at most 255 members.
+		full := len(c.variant.columns) >= 255
+		existing := -1
+		for i, member := range c.variant.columns {
+			name := c.variant.memberName(i)
+			if name == col.FullType() {
+				existing = i
+				break
+			}
+			// A type with a SimpleAggregateFunction is only for when it is full.
+			aggregate := strings.Contains(name, "SimpleAggregateFunction(")
+			inner := string(helper.FilterSimpleAggregate([]byte(member.FullType())))
+			if existing < 0 && (full || !aggregate) && inner == col.FullType() {
+				existing = i
+			}
+		}
 		if existing < 0 {
-			// Discriminator 255 means NULL, so a Variant holds at most 255 members.
-			if len(c.variant.columns) >= 255 {
+			if full {
 				return fmt.Errorf("dynamic: cannot add type %s: no discriminator left", col.FullType())
 			}
 			// Append before attaching, so a value the column rejects adds no member type.
@@ -329,12 +344,9 @@ func (c *Dynamic) appendRead(value any) error {
 			}
 			oldColumns := slices.Clone(c.variant.columns)
 			c.variant.columns = append(c.variant.columns, col)
+			c.variant.names = append(c.variant.names, nil)
 			c.variant.reorderColumn()
-			for i, disc := range c.variant.discriminators.values {
-				if disc != 255 {
-					c.variant.discriminators.values[i] = oldColumns[disc].getLocationInParent()
-				}
-			}
+			c.variant.moveDiscriminators(oldColumns)
 			c.variant.rebuildPositions()
 			c.variant.AppendDiscriminators(col.getLocationInParent())
 			c.columnsAppend[rtype] = col
@@ -536,11 +548,11 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 	// -1 because of shared variant
 	w.Uvarint(uint64(len(c.variant.columns)) - 1)
 
-	for _, col := range c.variant.columns {
+	for i, col := range c.variant.columns {
 		if _, ok := col.(*SharedVariant); ok {
 			continue
 		}
-		w.String(col.FullType())
+		w.String(c.variant.memberName(i))
 	}
 	c.variant.HeaderWriter(w)
 }

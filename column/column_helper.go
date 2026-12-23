@@ -857,7 +857,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		if len(columnsVariant) == 0 {
 			return nil, fmt.Errorf("variant without types: %s", chType)
 		}
-		columns := make([]ColumnCore, len(columnsVariant))
+		columns, names := make([]ColumnCore, len(columnsVariant)), make([][]byte, len(columnsVariant))
 		for i, c := range columnsVariant {
 			col, err := ColumnByType(c.ChType, 0, false, false, serverTimeZone)
 			if err != nil {
@@ -866,9 +866,12 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			col.SetName(c.Name)
 			col.SetType(c.ChType)
 			columns[i] = col
+			if len(c.Name) == 0 { // else the name is a part of the order
+				names[i] = helper.ServerType(c.ChType)
+			}
 		}
 
-		c := NewVariant(columns...).Elem(arrayLevel)
+		c := newVariant(columns, names).Elem(arrayLevel)
 		c.SetType(chType)
 		return c, nil
 
