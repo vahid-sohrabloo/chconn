@@ -188,8 +188,7 @@ func (c *Date[T]) timeScore(times []time.Time) timeScore {
 		score.precision = 2
 	}
 	for _, t := range times {
-		// Out of range, a value is the nearest one the type has. As it is
-		// read: a DateTime64 of 1970-01-01 is read as no time.
+		// Out of range, a value is the nearest one the type has.
 		held := zero.FromTime(t, c.precision).ToTime(time.UTC, c.precision)
 		lost := held.Sub(t).Abs()
 		clamped := score.precision == 3 && held.After(t) // to 1970, by less than a second
@@ -198,9 +197,6 @@ func (c *Date[T]) timeScore(times []time.Time) timeScore {
 		}
 		if lost == 0 {
 			score.exact++
-		}
-		if held.IsZero() && !t.IsZero() {
-			score.zero++ // any other column keeps more
 		}
 	}
 	return score
