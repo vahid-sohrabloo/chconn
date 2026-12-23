@@ -136,8 +136,13 @@ func itemsKey(n int, item func(int) reflect.Value) any {
 	return key.Interface()
 }
 
-// entriesKey sorts the entries, as a Go map has no order.
+// entriesKey sorts the entries, as a Go map has no order. An empty map of a type
+// that says more than map[any]any is a [0]struct{Map *map[K]V}.
 func entriesKey(val reflect.Value) any {
+	if val.Len() == 0 && val.Type() != reflect.TypeFor[map[any]any]() {
+		item := reflect.StructOf([]reflect.StructField{{Name: emptyMapField, Type: reflect.PointerTo(val.Type())}})
+		return reflect.Zero(reflect.ArrayOf(0, item)).Interface()
+	}
 	type sortedEntry struct {
 		text  string
 		entry mapEntry
@@ -155,6 +160,14 @@ func entriesKey(val reflect.Value) any {
 		key.Index(i).Set(reflect.ValueOf(e.entry))
 	}
 	return key.Interface()
+}
+
+const emptyMapField = "Map"
+
+// isEmptyMap reports whether t is the item of the key of an empty map.
+func isEmptyMap(t reflect.Type) bool {
+	return t.Kind() == reflect.Struct && t.Name() == "" && t.NumField() == 1 && t.Field(0).Name == emptyMapField &&
+		t.Field(0).Type.Kind() == reflect.Pointer && t.Field(0).Type.Elem().Kind() == reflect.Map
 }
 
 // writeKeyText writes a text that differs for keys that differ, also in type only.
@@ -227,6 +240,8 @@ func fromKey(v any) any {
 		return list
 	case isWrapped(elem):
 		return fromWrapped(key)
+	case key.Len() == 0 && isEmptyMap(elem):
+		return reflect.MakeMap(elem.Field(0).Type.Elem()).Interface()
 	default:
 		list := reflect.MakeSlice(reflect.SliceOf(elem), key.Len(), key.Len())
 		reflect.Copy(list, key)

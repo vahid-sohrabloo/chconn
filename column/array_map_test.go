@@ -488,13 +488,19 @@ func TestMapKeysOfEmptyListsOfMaps(t *testing.T) {
 	}
 	c := newColumn()
 	keys := c.KeyColumn().(*column.Variant)
-	require.NoError(t, keys.AppendAny([]map[string]int64{}))
-	require.NoError(t, keys.AppendAny([]map[int64]string{}))
-	c.ValueColumn().(*column.Base[int64]).AppendMulti(1, 2)
-	c.AppendLen(2)
+	for _, key := range []any{
+		[]map[string]int64{}, []map[int64]string{}, []map[string]int64{{}}, []map[int64]string{{}},
+	} {
+		require.NoError(t, keys.AppendAny(key))
+	}
+	c.ValueColumn().(*column.Base[int64]).AppendMulti(0, 1, 2, 3)
+	c.AppendLen(4)
 	read := c.RowAny(0).(map[any]any)
-	require.Len(t, read, 2)
-	again := newColumn()
-	require.NoError(t, again.AppendAny(read))
-	assert.Equal(t, read, again.RowAny(0))
+	require.Len(t, read, 4)
+	for key, i := range read {
+		again := newColumn()
+		require.NoError(t, again.AppendAny(map[any]any{key: i}))
+		assert.Equal(t, map[any]any{key: i}, again.RowAny(0))
+		assert.Equal(t, keys.RowAny(int(i.(int64))), again.KeyColumn().RowAny(0))
+	}
 }

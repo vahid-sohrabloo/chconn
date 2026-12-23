@@ -283,7 +283,8 @@ func (c *MapBase) endBatchDelete() {
 //     Nullable
 //   - [1]struct{V any}{{[2]int64{1, 2}}} for a list of lists or Maps
 //   - [2]struct{V byte}{{1}, {2}} for a list of bytes, as [2]byte is a FixedString
-//   - [1][2]any{{"a", 1}} for a Map, its entries
+//   - [1][2]any{{"a", 1}} for a Map, its entries, and [0]struct{Map *map[K]V}{} for
+//     an empty one of a typed column
 //
 // A Nullable element of a Tuple in a key is the value or nil, not a pointer.
 func (c *MapBase) RowAny(row int) any {
