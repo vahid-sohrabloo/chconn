@@ -37,6 +37,7 @@ type Dynamic struct {
 	columnsType [][]byte
 	// columnsRead          map[string]ColumnCore
 	sharedVariant *SharedVariant
+	zone          string // of the server the header was read from
 	// asShared has the members whose values WriteTo sends as shared ones; it is
 	// empty when there are none.
 	asShared         []bool
@@ -182,13 +183,16 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	if c.variant == nil {
 		c.variant = NewVariant(c.sharedVariant)
 	} else {
-		for _, col := range c.variant.columns {
-			dColumnsPool.putColumn(string(col.Type()), col)
+		for i, col := range c.variant.columns {
+			if c.isRead(i) { // another is the caller's, or of a value appended
+				dColumnsPool.putColumn(string(col.Type()), c.zone, col)
+			}
 		}
 		c.variant.columns[0] = c.sharedVariant
 		c.variant.columns = c.variant.columns[:1]
 	}
 	c.variant.names = append(c.variant.names[:0], nil)
+	c.zone = timezoneOf(serverInfo)
 
 	for i := range totalTypes {
 		strLen, err := r.Uvarint()
@@ -213,7 +217,7 @@ func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
 		}
 
-		column, err := dColumnsPool.getColumn(string(c.columnsType[i]), timezoneOf(serverInfo))
+		column, err := dColumnsPool.getColumn(string(c.columnsType[i]), c.zone)
 		if err != nil {
 			return fmt.Errorf("dynamic: read variant type at index %d: %w", i, err)
 		}
@@ -918,14 +922,17 @@ func (c *Dynamic) writeBinaryDataTo(w *readerwriter.Writer) {
 	w.Uint8(255)
 }
 
+// poolKey has the time zone too: a column keeps the one it was made with.
+type poolKey struct{ colType, timezone string }
+
 type dynamicColumnPool struct {
-	pools map[string]*sync.Pool
+	pools map[poolKey]*sync.Pool
 	mu    sync.Mutex
 }
 
 func newDynamicColumnPool() *dynamicColumnPool {
 	return &dynamicColumnPool{
-		pools: make(map[string]*sync.Pool),
+		pools: make(map[poolKey]*sync.Pool),
 	}
 }
 
@@ -933,12 +940,13 @@ var dColumnsPool = newDynamicColumnPool()
 
 // getColumn fetches an object from the pool based on type
 func (cp *dynamicColumnPool) getColumn(colType, timezone string) (ColumnCore, error) {
+	key := poolKey{colType, timezone}
 	cp.mu.Lock()
-	pool, exists := cp.pools[colType]
+	pool, exists := cp.pools[key]
 	if !exists {
 		// Create a new pool for this type
 		pool = &sync.Pool{}
-		cp.pools[colType] = pool
+		cp.pools[key] = pool
 	}
 	cp.mu.Unlock()
 
@@ -950,13 +958,14 @@ func (cp *dynamicColumnPool) getColumn(colType, timezone string) (ColumnCore, er
 	return col.(ColumnCore), nil
 }
 
-func (cp *dynamicColumnPool) putColumn(colType string, col ColumnCore) {
+func (cp *dynamicColumnPool) putColumn(colType, timezone string, col ColumnCore) {
+	key := poolKey{colType, timezone}
 	cp.mu.Lock()
-	pool, exists := cp.pools[colType]
+	pool, exists := cp.pools[key]
 	if !exists {
 		// If a pool for this type does not exist, create one
 		pool = &sync.Pool{}
-		cp.pools[colType] = pool
+		cp.pools[key] = pool
 	}
 	cp.mu.Unlock()
 

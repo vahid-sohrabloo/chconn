@@ -78,26 +78,22 @@ func NewDate[T DateType[T]]() *Date[T] {
 // SetLocation set the location of the time.Time. Only use for `DateTime` and `DateTime64`
 func (c *Date[T]) SetLocation(loc *time.Location) *Date[T] {
 	c.loc, c.ownLoc = loc, loc != nil
+	if !c.ownLoc {
+		c.setTypeZone()
+	}
 	return c
 }
 
-// setTypeZone sets the location of a type with the given time zone, "" for none.
-func (c *Date[T]) setTypeZone(zone string) {
-	c.typeZone, c.loc = zone, nil
-	if zone == "" {
-		var zero T
-		if _, ok := any(zero).(types.DateTime); ok {
-			c.loc = c.serverLoc
-		}
+// setTypeZone sets the location of typeZone, or for a type without one that of
+// the server.
+func (c *Date[T]) setTypeZone() {
+	c.loc = c.serverLoc
+	if c.typeZone == "" {
 		return
 	}
-	loc, err := time.LoadLocation(zone)
-	if err != nil {
-		if loc = c.serverLoc; loc == nil {
-			loc = time.Local
-		}
+	if loc, err := time.LoadLocation(c.typeZone); err == nil {
+		c.loc = loc
 	}
-	c.loc = loc
 }
 
 // Location get location
@@ -126,8 +122,11 @@ func (c *Date[T]) SetColumnHeader(ch ColumnHeader) error {
 	if len(c.params) >= 2 {
 		zone, _ = c.params[1].([]byte) // a Decimal has a number there
 	}
-	if zone = bytes.Trim(zone, "'"); !c.ownLoc && c.typeZone != string(zone) {
-		c.setTypeZone(string(zone))
+	if zone = bytes.Trim(zone, "'"); c.typeZone != string(zone) {
+		c.typeZone = string(zone)
+		if !c.ownLoc {
+			c.setTypeZone()
+		}
 	}
 	return nil
 }

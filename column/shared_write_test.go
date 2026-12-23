@@ -585,6 +585,7 @@ func TestSharedServerZone(t *testing.T) {
 	at := time.UnixMilli(1_700_000_000_000)
 	for _, tc := range []struct{ value, json string }{
 		{"toDateTime(1700000000)", `"2023-11-14 17:13:20"`},
+		{"toDateTime64(1700000000, 3)", `"2023-11-14 17:13:20.000000000"`},
 		{"toDateTime(1700000000, 'Asia/Tokyo')", `"2023-11-15 07:13:20"`},
 	} {
 		native, err := sharedWriteHTTP(t, "SELECT CAST("+tc.value+" AS Dynamic(max_types=0)) FORMAT Native", settings...)

@@ -688,12 +688,11 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			params = bytes.Split(chType[len("DateTime("):len(chType)-1], []byte(", "))
 		}
 		col := NewDate[types.DateTime]()
-		zone := ""
 		if len(params) > 0 {
-			zone = strings.Trim(string(params[0]), "'")
+			col.typeZone = strings.Trim(string(params[0]), "'")
 		}
 		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
-		col.setTypeZone(zone)
+		col.setTypeZone()
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 	case helper.IsDateTime64(chType):
@@ -706,12 +705,11 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			return nil, fmt.Errorf("DateTime64 invalid precision (%s): %w", string(chType), err)
 		}
 		col := NewDate[types.DateTime64]()
-		zone := ""
 		if len(params) > 1 {
-			zone = strings.Trim(string(params[1]), "'")
+			col.typeZone = strings.Trim(string(params[1]), "'")
 		}
 		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
-		col.setTypeZone(zone)
+		col.setTypeZone()
 		col.precision, col.ofType = precision, true
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil

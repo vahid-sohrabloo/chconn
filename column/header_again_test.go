@@ -60,6 +60,35 @@ func TestDateOfAnotherType(t *testing.T) {
 	assert.Equal(t, time.UnixMicro(1_234_567).UTC(), date.Row(0))
 }
 
+// SetLocation(nil) gives back the time zone of the type.
+func TestDateClearLocation(t *testing.T) {
+	col := NewDate[types.DateTime]()
+	setType(t, col, "DateTime('UTC')")
+	col.SetLocation(time.FixedZone("own", 3600))
+	setType(t, col, "DateTime('Asia/Tokyo')")
+	assert.Equal(t, "own", col.Location().String())
+	col.SetLocation(nil)
+	assert.Equal(t, "Asia/Tokyo", col.Location().String())
+	setType(t, col, "DateTime")
+	assert.Equal(t, time.Local, col.Location())
+}
+
+func TestDynamicPoolKeepsTimeZone(t *testing.T) {
+	pool := newDynamicColumnPool()
+	for _, zone := range []string{"Asia/Tokyo", "America/New_York", ""} {
+		for range 2 {
+			col, err := pool.getColumn("DateTime", zone)
+			require.NoError(t, err)
+			want := zone
+			if zone == "" {
+				want = "UTC"
+			}
+			assert.Equal(t, want, col.(*Date[types.DateTime]).Location().String())
+			pool.putColumn("DateTime", zone, col)
+		}
+	}
+}
+
 func TestNumberAfterDecimalType(t *testing.T) {
 	col := New[int32]()
 	col.Append(123)
@@ -74,12 +103,15 @@ func TestNumberAfterDecimalType(t *testing.T) {
 
 // A time in the shared data of a Dynamic reads as one of a member.
 func TestDynamicSharedDateTime64Zone(t *testing.T) {
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	require.NoError(t, err)
 	col, err := ColumnByType([]byte("DateTime64(3)"), 0, false, false, "Asia/Tokyo")
 	require.NoError(t, err)
-	r := &sharedReader{data: []byte{byte(helper.BinaryTypeIndexDateTime64UTC), 3}, zone: time.UTC}
+	assert.Equal(t, tokyo, col.(*Date[types.DateTime64]).Location())
+	r := &sharedReader{data: []byte{byte(helper.BinaryTypeIndexDateTime64UTC), 3}, zone: tokyo}
 	shared, err := r.readType(0)
 	require.NoError(t, err)
-	assert.Equal(t, col.(*Date[types.DateTime64]).Location(), shared.loc)
+	assert.Equal(t, tokyo, shared.loc)
 }
 
 // The same header again keeps members with names in place.

@@ -421,7 +421,7 @@ func (r *sharedReader) readType(depth int) (sharedType, error) {
 	case helper.BinaryTypeIndexDateTimeWithTimezone:
 		t.loc, err = r.location()
 	case helper.BinaryTypeIndexDateTime64UTC:
-		t.loc = time.Local // as a Date column of this type
+		t.loc = r.zone
 		t.precision, err = r.precision(9)
 	case helper.BinaryTypeIndexDateTime64WithTimezone:
 		if t.precision, err = r.precision(9); err == nil {
