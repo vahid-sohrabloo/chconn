@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,9 @@ type Tuple struct {
 	column
 	isNamed bool
 	isEmpty bool
-	columns []ColumnCore
+	// escapeNames is set when JSON needs one of the names escaped.
+	escapeNames bool
+	columns     []ColumnCore
 	// elementTypes are the element types split from typesOf, a copy of the
 	// type they point into, kept so the header of each block of the same
 	// type is set without splitting it again.
@@ -279,6 +282,9 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 			return fmt.Errorf("tuple invalid types %w", err)
 		}
 		c.elementTypes, c.typesOf = types, of
+		c.escapeNames = slices.ContainsFunc(types, func(t helper.ColumnData) bool {
+			return len(helper.AppendJSONSting(nil, true, t.Name)) != len(t.Name)
+		})
 	}
 	columnsTuple := c.elementTypes
 	if len(columnsTuple) == 0 {
@@ -501,7 +507,11 @@ func (c *Tuple) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 			if !ignoreDoubleQuotes {
 				b = append(b, '"')
 			}
-			b = append(b, col.Name()...)
+			if c.escapeNames {
+				b = helper.AppendJSONSting(b, true, col.Name())
+			} else {
+				b = append(b, col.Name()...)
+			}
 			if !ignoreDoubleQuotes {
 				b = append(b, '"')
 			}
