@@ -3,6 +3,7 @@ package column
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"slices"
 	"testing"
 
@@ -57,6 +58,20 @@ func TestBaseReusesMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}))
+}
+
+// A block that ends early leaves no rows, of this block or the last one.
+func TestFailedReadLeavesNoRows(t *testing.T) {
+	numbers, fixed := New[uint64](), NewFixedString(8)
+	for _, c := range []ColumnCore{numbers, fixed} {
+		readBlock(t, c, 2, uint64Block(1, 2))
+		// Not a bytes.Reader, whose length would tell at once.
+		short := struct{ io.Reader }{bytes.NewReader(uint64Block(9, 1))}
+		require.NoError(t, c.ReadHeader(readerwriter.NewReader(short), &shared.ServerInfo{}))
+		require.Error(t, c.ReadRaw(2))
+		assert.Equal(t, 0, c.NumRow())
+	}
+	assert.Empty(t, numbers.Data())
 }
 
 // Rows of arrays, strings and nullable values are copies: they stay as they

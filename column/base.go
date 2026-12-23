@@ -78,7 +78,7 @@ func New[T BaseType]() *Base[T] {
 // NOTE: the slice is only valid until the next block is read: the column reads the next block into the
 // same memory. To keep the values, copy the slice or use Read.
 func (c *Base[T]) Data() []T {
-	return c.values
+	return slices.Clip(c.values)
 }
 
 // Read reads all the data in current block and append to the input.
@@ -278,6 +278,7 @@ func (c *Base[T]) ReadRaw(num int) error {
 	c.Reset()
 	c.numRow = num
 	if err := c.readBuffer(); err != nil {
+		c.Reset() // part of this block over the last one
 		return fmt.Errorf("read data: %w", err)
 	}
 	c.readBufferHook()

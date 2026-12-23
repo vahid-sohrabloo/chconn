@@ -238,6 +238,17 @@ func (n *NativeReader) ReadBlockColumns(
 	return int(numRows), columns, nil
 }
 
+// resetAfter empties columns whose read failed, which hold a part of the block
+// over the last one. At the end of the data they keep the last block.
+func resetAfter(err error, columns []column.ColumnCore) {
+	if err == nil || errors.Is(err, io.EOF) {
+		return
+	}
+	for _, col := range columns {
+		col.Reset()
+	}
+}
+
 // midBlock turns an end of input inside a block into io.ErrUnexpectedEOF, so
 // only an end at a block boundary reads as io.EOF.
 func midBlock(err error) error {
@@ -252,7 +263,10 @@ func midBlock(err error) error {
 // Returns io.EOF when no more data is available, and io.ErrUnexpectedEOF when
 // the data ends inside a block or does not hold what its counts and offsets
 // claim, as in a corrupt block.
-func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo, columns ...column.ColumnCore) error {
+func (n *NativeReader) ReadBlockInto(
+	r io.Reader, serverInfo *shared.ServerInfo, columns ...column.ColumnCore,
+) (err error) {
+	defer func() { resetAfter(err, columns) }()
 	if serverInfo == nil {
 		serverInfo = shared.EmptyServerInfo()
 	}
@@ -305,7 +319,6 @@ func (n *NativeReader) ReadBlockInto(r io.Reader, serverInfo *shared.ServerInfo,
 				return fmt.Errorf("native: read header for column %q: %w", string(name), midBlock(err))
 			}
 			if err := col.ReadRaw(int(numRows)); err != nil {
-				col.Reset() // part of this block over the last one
 				return fmt.Errorf("native: read data for column %q: %w", string(name), midBlock(err))
 			}
 			if got := col.NumRow(); got != int(numRows) {
