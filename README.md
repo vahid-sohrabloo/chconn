@@ -304,7 +304,7 @@ The pool implements the same `Select`, `Insert`, `Query`, `Exec` methods as a si
 | JSON | `column.NewJSON()` |
 | Variant(T1, ..., Tn) | `column.NewVariant(cols...)` |
 | Dynamic | `column.NewDynamic(cols...)` |
-| Point, Ring, Polygon, MultiPolygon | `column.NewPoint()` |
+| Point, Ring, LineString, Polygon, MultiLineString, MultiPolygon | `column.NewPoint()` |
 | Nothing | `column.NewNothing()` |
 
 `Array()`, `Nullable()`, `LC()` and `LowCardinality()` are generic methods. Call them without type arguments, for example `column.NewString().LowCardinality().Array()`. Go builds a wrapper type only in the packages that call these methods, so a package that uses `column.New[uint64]()` does not also compile the nullable, array and low-cardinality types of `uint64`.

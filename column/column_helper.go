@@ -762,7 +762,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		}
 		c.SetType(chType)
 		return c, nil
-	case string(chType) == "Ring":
+	case helper.IsRing(chType), helper.IsLineString(chType):
 		c := NewPoint().Array()
 		if arrayLevel > 0 {
 			c2 := c.Array()
@@ -771,7 +771,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		}
 		c.SetType(chType)
 		return c, nil
-	case string(chType) == "Polygon":
+	case helper.IsPolygon(chType), helper.IsMultiLineString(chType):
 		c := NewPoint().Array().Array()
 		if arrayLevel > 0 {
 			c2 := c.Array()

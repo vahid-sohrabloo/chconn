@@ -583,8 +583,8 @@ func TestSharedGeoTypes(t *testing.T) {
 		{"Point", "(1.5, 2.5)", a, "[1.5,2.5]", true},
 		{"Ring", "[(1.5, 2.5), (-3, 4)]", []types.Point{a, b}, "[[1.5,2.5],[-3,4]]", false},
 		{"Ring", "[]", []types.Point(nil), "[]", false},
-		{"LineString", "[(1.5, 2.5), (-3, 4)]", []types.Point{a, b}, "[[1.5,2.5],[-3,4]]", true},
-		{"MultiLineString", "[[(1.5, 2.5)], [(-3, 4)]]", [][]types.Point{{a}, {b}}, "[[[1.5,2.5]],[[-3,4]]]", true},
+		{"LineString", "[(1.5, 2.5), (-3, 4)]", []types.Point{a, b}, "[[1.5,2.5],[-3,4]]", false},
+		{"MultiLineString", "[[(1.5, 2.5)], [(-3, 4)]]", [][]types.Point{{a}, {b}}, "[[[1.5,2.5]],[[-3,4]]]", false},
 		{"Polygon", "[[(1.5, 2.5), (-3, 4)], []]", [][]types.Point{{a, b}, nil}, "[[[1.5,2.5],[-3,4]],[]]", false},
 		{"MultiPolygon", "[[[(1.5, 2.5)], [(-3, 4)]]]", [][][]types.Point{{{a}, {b}}}, "[[[[1.5,2.5]],[[-3,4]]]]", false},
 	} {

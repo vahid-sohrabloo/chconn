@@ -103,7 +103,8 @@ func appendNestedType(b, chType []byte, depth int) ([]byte, error) {
 		return n, nil
 	}
 	switch {
-	case helper.IsPoint(chType), helper.IsRing(chType), helper.IsPolygon(chType), helper.IsMultiPolygon(chType):
+	case helper.IsPoint(chType), helper.IsRing(chType), helper.IsLineString(chType), helper.IsPolygon(chType),
+		helper.IsMultiLineString(chType), helper.IsMultiPolygon(chType):
 		return appendBinaryString(append(b, byte(helper.BinaryTypeIndexCustom)), chType), nil
 	case helper.IsDateTimeWithParam(chType):
 		zone, _, err := cutQuoted(params)

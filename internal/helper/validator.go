@@ -66,6 +66,14 @@ func IsMultiPolygon(chType []byte) bool {
 	return string(chType) == MultiPolygonStr
 }
 
+func IsLineString(chType []byte) bool {
+	return string(chType) == LineStringStr
+}
+
+func IsMultiLineString(chType []byte) bool {
+	return string(chType) == MultiLineStringStr
+}
+
 func IsNothing(chType []byte) bool {
 	return string(chType) == NothingStr
 }

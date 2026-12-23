@@ -181,9 +181,9 @@ func chTypeToGo(chType string, timeAsUint bool) (goTypeInfo, error) { //nolint:g
 	switch chType {
 	case "Point":
 		return goTypeInfo{goType: "types.Point"}, nil
-	case "Ring":
+	case "Ring", "LineString":
 		return goTypeInfo{goType: "[]types.Point"}, nil
-	case "Polygon":
+	case "Polygon", "MultiLineString":
 		return goTypeInfo{goType: "[][]types.Point"}, nil
 	case "MultiPolygon":
 		return goTypeInfo{goType: "[][][]types.Point"}, nil
