@@ -214,3 +214,12 @@ func TestJSONRefusedRowAddsNoPath(t *testing.T) {
 	require.Error(t, d.AppendAny((*int64)(nil)))
 	require.Equal(t, want, header(d))
 }
+
+func TestJSONTypedBelow(t *testing.T) {
+	col := typedJSON(t, "JSON(j Int64, j-x Int64, j.a Int64, j.b.c Int64, `j/` Int64, k Int64, l.a Int64, jj Int64)")
+	for path, want := range map[string]bool{
+		"j": true, "j.b": true, "l": true, "j.a": false, "j-x": false, "k": false, "jj": false, "": false, "a": false, "z": false, "j.b.c": false,
+	} {
+		require.Equal(t, want, col.typedBelow(path), path)
+	}
+}

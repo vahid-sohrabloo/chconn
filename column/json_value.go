@@ -1,6 +1,7 @@
 package column
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -192,6 +193,22 @@ func (c *JSON) flattenBelow(m, out map[string]any, prefix string, depth int) err
 	return nil
 }
 
+// typedBelow reports whether a path below path is typed.
+func (c *JSON) typedBelow(path string) bool {
+	// They are sorted, and those below path are next to each other.
+	_, found := slices.BinarySearchFunc(c.typedPaths, path, func(typed, path string) int {
+		below, ok := strings.CutPrefix(typed, path)
+		switch {
+		case !ok:
+			return strings.Compare(typed, path)
+		case below == "":
+			return -1
+		}
+		return cmp.Compare(below[0], '.')
+	})
+	return found
+}
+
 // objectAt returns what the typed path gets for an object, a map or a struct,
 // there: nil when path is not typed. With whole false the keys of the object are
 // paths of their own: when some of them are typed, as in ClickHouse 26.3 (26.2
@@ -205,7 +222,7 @@ func (c *JSON) objectAt(path string, object any) (own any, whole bool) {
 	col := c.typedColumns[i]
 	_, dynamic := col.(*Dynamic) // it says it takes any value, but has no type for an object
 	null := dynamic || col.canAppend(nil)
-	below := slices.ContainsFunc(c.typedPaths, func(p string) bool { return strings.HasPrefix(p, path+".") })
+	below := c.typedBelow(path)
 	switch {
 	case below && !null:
 		return map[string]any{}, false
