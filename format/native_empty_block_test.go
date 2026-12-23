@@ -3,6 +3,8 @@ package format_test
 import (
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -102,6 +104,26 @@ func TestNativeReadIntoFails(t *testing.T) {
 	require.NoError(t, reader.ReadBlockInto(r, nil, into...))
 	require.ErrorIs(t, reader.ReadBlockInto(r, nil, into...), io.EOF)
 	assert.Equal(t, "y", into[1].(*column.String).Row(0))
+}
+
+// Data in memory that ends inside a column is not the end of the data.
+func TestBytesReaderEndsInsideColumn(t *testing.T) {
+	head := "\x02\x01\x01a\x06String\x01x\x01b\x16LowCardinality(String)"
+	for _, rest := range []string{"", "\x01\x00\x00\x00\x00\x00\x00\x00"} {
+		_, _, err := format.OpenBytes([]byte(head + rest)).ReadBlock()
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		require.NotErrorIs(t, err, io.EOF)
+
+		path := filepath.Join(t.TempDir(), "block")
+		require.NoError(t, os.WriteFile(path, []byte(head+rest), 0o600))
+		fr, err := format.OpenFile(path)
+		require.NoError(t, err)
+		into := []column.ColumnCore{column.NewString(), column.NewString().LC()}
+		_, err = fr.ReadBlockInto(into...)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		assert.Equal(t, 0, into[0].NumRow())
+		require.NoError(t, fr.Close())
+	}
 }
 
 // A value that could not be appended is an error of the block, not a lost row.
