@@ -3,7 +3,7 @@ package helper
 import (
 	"bytes"
 	"fmt"
-	"regexp"
+	"slices"
 	"strconv"
 )
 
@@ -221,17 +221,61 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 	return append(columns, colData), nil
 }
 
-// quotedOrComma matches a quoted name, or a comma outside of one.
-var quotedOrComma = regexp.MustCompile("(?s)'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|, *")
+// ServerType returns the type b as the server writes it: one space after each
+// comma, the types of a Variant by name, the values of an Enum by number.
+func ServerType(b []byte) []byte {
+	types, rest := serverTypes(b)
+	if len(rest) != 0 {
+		return b
+	}
+	return bytes.Join(types, []byte(", "))
+}
 
-// SpaceTypes returns the type b with the server's one space after each comma.
-func SpaceTypes(b []byte) []byte {
-	return quotedOrComma.ReplaceAllFunc(b, func(m []byte) []byte {
-		if m[0] == ',' {
-			return []byte(", ")
+// serverTypes returns the types in b up to the parenthesis that closes them,
+// and what is left from there.
+func serverTypes(b []byte) (types [][]byte, rest []byte) {
+	var t []byte
+	word := 0 // where the last word of t starts
+	for len(b) > 0 {
+		n := 1
+		switch b[0] {
+		case '\'', '`':
+			for n < len(b) && b[n] != b[0] {
+				if b[n] == '\\' {
+					n++
+				}
+				n++
+			}
+			n = min(n+1, len(b))
+		case ' ':
+			word = len(t) + 1
+		case ',':
+			types, t, word = append(types, t), nil, 0
+			b = bytes.TrimLeft(b[1:], " ")
+			continue
+		case ')':
+			return append(types, t), b
+		case '(':
+			var args [][]byte
+			args, b = serverTypes(b[1:])
+			switch string(t[word:]) {
+			case "Variant":
+				slices.SortFunc(args, bytes.Compare)
+			case "Enum8", "Enum16":
+				slices.SortStableFunc(args, func(x, y []byte) int { return enumValue(x) - enumValue(y) })
+			}
+			t = append(append(t, '('), bytes.Join(args, []byte(", "))...)
+			n = min(1, len(b)) // the closing parenthesis
 		}
-		return m
-	})
+		t = append(t, b[:n]...)
+		b = b[n:]
+	}
+	return append(types, t), nil
+}
+
+func enumValue(item []byte) int {
+	v, _ := strconv.Atoi(string(bytes.TrimSpace(item[bytes.LastIndexByte(item, '=')+1:])))
+	return v
 }
 
 func SplitNameType(b []byte) (ColumnData, error) {

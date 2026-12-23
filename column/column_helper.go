@@ -866,7 +866,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 			col.SetType(c.ChType)
 			columns[i] = col
 			if len(c.Name) == 0 { // else the name is a part of the order
-				names[i] = helper.SpaceTypes(c.ChType)
+				names[i] = helper.ServerType(c.ChType)
 			}
 		}
 

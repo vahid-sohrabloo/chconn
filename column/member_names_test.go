@@ -98,15 +98,20 @@ func TestMemberNamesOfColumns(t *testing.T) {
 	}
 }
 
-// The names in the text of a type are the server's, but for the spaces.
+// The names in the text of a type are put in the server's form.
 func TestMemberNamesOfVariantType(t *testing.T) {
 	for text, want := range map[string]string{
-		"Variant(Tuple(UInt8,UInt16),Tuple(UInt8,String),Point)":      "Variant(Point, Tuple(UInt8, String), Tuple(UInt8, UInt16))",
-		"Variant(UInt8, Ring, String, Array(Date))":                   "Variant(Array(Date), Ring, String, UInt8)",
-		"Variant(String,Enum8('a,b' = 1,'c\\',d' = 2))":               "Variant(Enum8('a,b' = 1, 'c\\',d' = 2), String)",
-		"Variant(Tuple(`x,y` UInt8,b Point), Nested(a UInt8,b Ring))": "Variant(Nested(a UInt8, b Ring), Tuple(`x,y` UInt8, b Point))",
+		"Variant(Tuple(UInt8,UInt16),Tuple(UInt8,String),Point)":               "Variant(Point, Tuple(UInt8, String), Tuple(UInt8, UInt16))",
+		"Variant(UInt8, Ring, String, Array(Date))":                            "Variant(Array(Date), Ring, String, UInt8)",
+		"Variant(String,Enum8('a,b' = 1,'c\\',d' = 2))":                        "Variant(Enum8('a,b' = 1, 'c\\',d' = 2), String)",
+		"Variant(Tuple(`x,y` UInt8,b Point), Nested(a UInt8,b Ring))":          "Variant(Nested(a UInt8, b Ring), Tuple(`x,y` UInt8, b Point))",
+		"Variant(Array(Variant(UInt8, String)), Array(Variant(UInt16, UUID)))": "Variant(Array(Variant(String, UInt8)), Array(Variant(UInt16, UUID)))",
+		"Variant(Enum8('a' = 1, 'b' = -2), Enum8('b' = 1, 'a' = -2))":          "Variant(Enum8('a' = -2, 'b' = 1), Enum8('b' = -2, 'a' = 1))",
+		"Variant(Tuple(`a)\\`(` Enum8(')' = 2, '= 9' = 1), b Ring), Date)":     "Variant(Date, Tuple(`a)\\`(` Enum8('= 9' = 1, ')' = 2), b Ring))",
 	} {
 		assert.Equal(t, want, byType(t, text, 0, false, false).FullType())
+		v := byType(t, text, 0, false, false)
+		require.NoError(t, v.SetColumnHeader(ColumnHeader{ChType: []byte(want)}), want)
 		d := NewDynamic(byType(t, text, 0, false, false))
 		assert.Equal(t, []string{want}, dynamicNames(t, d))
 	}
