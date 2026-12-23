@@ -152,6 +152,10 @@ func (c *FixedStringNullable) canAppend(value any) bool {
 	return c.dataColumn.isSizedArray(v)
 }
 
+func (c *FixedStringNullable) fixedSize() int {
+	return c.dataColumn.size
+}
+
 // AppendAny appends a value accepted by FixedString.AppendAny; nil or a nil pointer is a null row.
 func (c *FixedStringNullable) AppendAny(value any) error {
 	if isNilPointer(value) {

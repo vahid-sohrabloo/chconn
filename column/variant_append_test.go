@@ -255,3 +255,14 @@ func TestDynamicAppendMembers(t *testing.T) {
 	assert.Len(t, d.variant.Columns(), 3, "String, Int64 and the shared one")
 	assert.Equal(t, []any{"ok", int64(1), int64(2), int64(3)}, out.Data())
 }
+
+// A string that a FixedString in a Nullable holds is taken too.
+func TestVariantStringToNullableFixedString(t *testing.T) {
+	c, err := ColumnByType([]byte("Variant(Array(Nullable(FixedString(3))), UInt8)"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	require.NoError(t, c.AppendAny([]any{nil, "ab"}))
+	require.Error(t, c.AppendAny([]any{nil, "abcd"}))
+	require.NoError(t, c.ValidateInsert())
+	assert.Equal(t, 1, c.NumRow())
+	assert.Equal(t, `[null,"ab\u0000"]`, string(c.ToJSON(0, false, nil)))
+}
