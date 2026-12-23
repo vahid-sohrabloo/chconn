@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // mapEntry is an entry of a Map that is itself in the key of a Map.
@@ -60,6 +61,9 @@ func hashableKey(v any) any {
 	return itemsKey(len(fields), func(i int) reflect.Value { return fields[i] })
 }
 
+// pointerStructs has canHoldPointer of the struct types seen.
+var pointerStructs sync.Map // reflect.Type -> bool
+
 // canHoldPointer reports whether hasPointer can be true for a value of type t.
 func canHoldPointer(t reflect.Type) bool {
 	switch t.Kind() {
@@ -68,11 +72,15 @@ func canHoldPointer(t reflect.Type) bool {
 	case reflect.Array:
 		return canHoldPointer(t.Elem())
 	case reflect.Struct:
-		for f := range t.Fields() {
-			if f.IsExported() && canHoldPointer(f.Type) {
-				return true
-			}
+		if can, ok := pointerStructs.Load(t); ok {
+			return can.(bool)
 		}
+		can := false
+		for f := range t.Fields() {
+			can = can || f.IsExported() && canHoldPointer(f.Type)
+		}
+		pointerStructs.Store(t, can)
+		return can
 	}
 	return false
 }
