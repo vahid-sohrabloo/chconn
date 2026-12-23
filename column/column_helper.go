@@ -948,15 +948,27 @@ func scanNull(dest any) error {
 	if dest == nil {
 		return nil // skips the value
 	}
-	if scanner, ok := dest.(sql.Scanner); ok {
-		return scanner.Scan(nil)
+	if !isNilPointer(dest) {
+		if scanner, ok := dest.(sql.Scanner); ok {
+			return scanner.Scan(nil)
+		}
+		if rv := reflect.ValueOf(dest); rv.Kind() == reflect.Pointer {
+			rv.Elem().SetZero()
+			return nil
+		}
 	}
-	rv := reflect.ValueOf(dest)
-	if rv.Kind() != reflect.Pointer || rv.IsNil() {
-		return ErrScanType{destType: fmt.Sprintf("%T", dest), columnType: "NULL"}
+	return ErrScanType{destType: fmt.Sprintf("%T", dest), columnType: "NULL"}
+}
+
+// scanNullAs is scanNull for a column of a known type. scan scans any value of the
+// column: a dest that cannot take one is refused for a NULL, too.
+func scanNullAs(dest any, scan func(dest any) error) error {
+	if _, ok := dest.(sql.Scanner); !ok && !isNilPointer(dest) {
+		if err := scan(dest); err != nil {
+			return err
+		}
 	}
-	rv.Elem().SetZero()
-	return nil
+	return scanNull(dest)
 }
 
 // scanIntoPointer handles a nullable scan into dest of the form **X: nil for a null row,
@@ -966,11 +978,14 @@ func scanIntoPointer(dest any, isNil bool, scan func(dest any) error) (bool, err
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Pointer {
 		return false, nil
 	}
+	p := reflect.New(rv.Elem().Type().Elem())
 	if isNil {
-		rv.Elem().Set(reflect.Zero(rv.Elem().Type()))
+		if err := scanNullAs(p.Interface(), scan); err != nil {
+			return true, err
+		}
+		rv.Elem().SetZero()
 		return true, nil
 	}
-	p := reflect.New(rv.Elem().Type().Elem())
 	if err := scan(p.Interface()); err != nil {
 		return true, err
 	}

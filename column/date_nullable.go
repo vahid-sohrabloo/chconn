@@ -93,9 +93,15 @@ func (c *DateNullable[T]) Scan(row int, dest any) error {
 			*dest = zero
 			return nil
 		case *time.Time:
-			*dest = zero.ToTime(c.dataColumn.Location(), c.dataColumn.precision)
+			*dest = time.Time{}
 			return nil
-		case **T, **time.Time, *any, sql.Scanner:
+		case **T:
+			*dest = nil
+			return nil
+		case **time.Time:
+			*dest = nil
+			return nil
+		case *any, sql.Scanner:
 			return scanNull(dest)
 		}
 	}

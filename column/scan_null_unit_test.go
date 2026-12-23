@@ -28,7 +28,7 @@ func (s *recordScanner) Scan(v any) error {
 type scanNullCase struct {
 	chType string
 	value  any
-	// null is what a NULL is in a plain *T, the default value of the type.
+	// null is what a NULL is in a plain *T.
 	null any
 }
 
@@ -41,16 +41,15 @@ var scanNullCases = []scanNullCase{
 	{"Nullable(Float64)", 1.5, 0.0},
 	{"Nullable(UUID)", types.UUID{1}, types.UUID{}},
 	{"Nullable(String)", "a value", ""},
-	{"Nullable(FixedString(3))", "abc", "\x00\x00\x00"},
-	{"Nullable(Date)", time.Unix(86400, 0).UTC(), time.Unix(0, 0).UTC()},
-	{"Nullable(Date32)", time.Unix(86400, 0).UTC(), time.Unix(0, 0).UTC()},
-	{"Nullable(DateTime('UTC'))", time.Unix(5, 0).UTC(), time.Unix(0, 0).UTC()},
+	{"Nullable(FixedString(3))", "abc", ""},
+	{"Nullable(Date)", time.Unix(86400, 0).UTC(), time.Time{}},
+	{"Nullable(Date32)", time.Unix(86400, 0).UTC(), time.Time{}},
+	{"Nullable(DateTime('UTC'))", time.Unix(5, 0).UTC(), time.Time{}},
 	{"Nullable(DateTime64(3, 'UTC'))", time.Unix(5, 0).UTC(), time.Time{}},
 	{"LowCardinality(Nullable(String))", "a value", ""},
-	{"LowCardinality(Nullable(FixedString(3)))", "abc", "\x00\x00\x00"},
+	{"LowCardinality(Nullable(FixedString(3)))", "abc", ""},
 	{"LowCardinality(Nullable(UInt64))", uint64(5), uint64(0)},
-	{"LowCardinality(Nullable(DateTime('UTC')))", time.Unix(5, 0).UTC(), time.Unix(0, 0).UTC()},
-	// A NULL of these has no type, so a plain *T gets the zero value of Go.
+	{"LowCardinality(Nullable(DateTime('UTC')))", time.Unix(5, 0).UTC(), time.Time{}},
 	{"Variant(String, UInt64)", "a value", ""},
 	{"Variant(String, UInt64)", uint64(5), uint64(0)},
 	{"Variant(DateTime('UTC'), UInt64)", time.Unix(5, 0).UTC(), time.Time{}},
@@ -169,6 +168,7 @@ func testScanNull(t *testing.T, c scanNullCase, col ColumnCore) {
 					b := []byte("the row before")
 					require.NoError(t, col.Scan(row, &b))
 					require.Equal(t, wantPlain, string(b))
+					require.Equal(t, null, b == nil)
 				})
 			}
 		})
@@ -221,4 +221,68 @@ func TestScanNullInArray(t *testing.T) {
 	ptrs := []*string{new("old")}
 	require.NoError(t, nothing.Scan(0, &ptrs))
 	assert.Equal(t, []*string{nil, nil}, ptrs)
+}
+
+func TestScanNullNilPointer(t *testing.T) {
+	for _, chType := range []string{
+		"Variant(String, UInt64)", "Dynamic", "Nullable(Nothing)", "Nullable(String)", "Nullable(UInt64)", "Nullable(FixedString(3))",
+		"Nullable(DateTime('UTC'))", "LowCardinality(Nullable(String))", "LowCardinality(Nullable(UInt64))",
+	} {
+		col := kindsColumn(t, kindsCase{chType: chType}, []any{nil})
+		require.Error(t, col.Scan(0, (*sql.NullString)(nil)), chType)
+		if strings.HasPrefix(chType, "LowCardinality(") {
+			require.Error(t, col.Scan(0, (*[]byte)(nil)), chType)
+		}
+	}
+	shared := NewSharedVariant()
+	shared.Append("\x00")
+	require.Error(t, shared.Scan(0, (*sql.NullString)(nil)))
+}
+
+type namedString string
+
+// A NULL is refused where a value is.
+func TestScanNullOtherTypes(t *testing.T) {
+	for _, c := range []struct {
+		chType string
+		value  any
+		good   []any
+		bad    []any
+	}{
+		{
+			"Nullable(FixedString(3))", "abc",
+			[]any{new(namedString("old")), new([]byte("old")), &[3]byte{1}, new(new(namedString("old"))), new(&[3]byte{1}), new(&sql.NullString{})},
+			[]any{new(1.5), &[2]byte{1}, new(new(1.5)), new(&[2]byte{1})},
+		},
+		{
+			"LowCardinality(Nullable(FixedString(3)))", "abc",
+			[]any{new(namedString("old")), new([]byte("old")), &[3]byte{1}, new(new(namedString("old"))), new(&[3]byte{1}), new(&sql.NullString{})},
+			[]any{new(1.5), &[2]byte{1}, new(new(1.5)), new(&[2]byte{1})},
+		},
+		{
+			"LowCardinality(Nullable(UInt64))", uint64(5),
+			[]any{new(uint64(1)), new(new(uint64(1))), new(&sql.NullInt64{})},
+			[]any{new(1.5), new(new(1.5)), new([]byte("old"))},
+		},
+		{
+			"LowCardinality(Nullable(DateTime('UTC')))", time.Unix(5, 0).UTC(),
+			[]any{new(types.DateTime(1)), new(new(types.DateTime(1))), new(time.Unix(1, 0)), new(new(time.Unix(1, 0)))},
+			[]any{new("old"), new(new("old"))},
+		},
+	} {
+		t.Run(c.chType, func(t *testing.T) {
+			col := scanNullColumn(t, scanNullCase{chType: c.chType, value: c.value})
+			for _, dest := range c.good {
+				require.NoError(t, col.Scan(0, dest), "%T", dest)
+				require.NoError(t, col.Scan(1, dest), "%T", dest)
+				require.True(t, reflect.ValueOf(dest).Elem().IsZero(), "%T", dest)
+			}
+			for _, dest := range c.bad {
+				before := reflect.ValueOf(dest).Elem().Interface()
+				require.Error(t, col.Scan(0, dest), "%T", dest)
+				require.Error(t, col.Scan(1, dest), "%T", dest)
+				require.Equal(t, before, reflect.ValueOf(dest).Elem().Interface())
+			}
+		})
+	}
 }
