@@ -728,7 +728,7 @@ func (c *Dynamic) WriteTo(w io.Writer) (int64, error) {
 // headerHasRows says if the variant that HeaderWriter made of the appended rows
 // has the rows as they are.
 func (c *Dynamic) headerHasRows() bool {
-	if c.headerSet && c.variant.discriminators.numRow == len(c.discriminatorsAppend) {
+	if c.headerSet && len(c.variant.discriminators.values) == len(c.discriminatorsAppend) {
 		return true
 	}
 	return c.variant != nil && len(c.variant.columns) == len(c.appendMembers())+1 &&
