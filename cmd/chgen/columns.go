@@ -82,6 +82,7 @@ type File struct {
 type Struct struct {
 	Name     string // Go row struct name
 	ColsName string // generated columns struct name
+	RowType  string // type Write takes and Read returns: Name, or the //chgen:row type
 	Fields   []*Field
 
 	handWritten map[string]bool // methods the package already declares on ColsName
@@ -737,21 +738,70 @@ func (r *resolver) resolveSubColumns(f *Field) error {
 // columnsName returns the name a //chgen:name directive in doc gives the
 // generated columns struct, or "" when doc has none.
 func columnsName(doc *ast.CommentGroup) (string, error) {
+	return directiveName(doc, "chgen:name")
+}
+
+// rowTypeName returns the type a //chgen:row directive in doc names, or ""
+// when doc has none.
+func rowTypeName(doc *ast.CommentGroup) (string, error) {
+	return directiveName(doc, "chgen:row")
+}
+
+// directiveName returns the type name after a //key line in doc, or "" when
+// doc has none.
+func directiveName(doc *ast.CommentGroup, key string) (string, error) {
 	if doc == nil {
 		return "", nil
 	}
 	for _, c := range doc.List {
-		rest, ok := strings.CutPrefix(c.Text, "//chgen:name")
+		rest, ok := strings.CutPrefix(c.Text, "//"+key)
 		if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t') {
 			continue
 		}
 		name := strings.TrimSpace(rest)
 		if !token.IsIdentifier(name) || name == "_" || name == "init" {
-			return "", fmt.Errorf("chgen:name %q cannot name a type", name)
+			return "", fmt.Errorf("%s %q cannot name a type", key, name)
 		}
 		return name, nil
 	}
 	return "", nil
+}
+
+// checkRowType returns an error unless the struct named name has every
+// column field of s's row struct, with the same type, so the generated
+// Write and Read can use it in place of the row struct.
+func (r *resolver) checkRowType(s *Struct, name string) error {
+	tn, ok := r.pkg.Types.Scope().Lookup(name).(*types.TypeName)
+	if !ok {
+		return fmt.Errorf("%s: chgen:row %s is not a type in the package", s.Name, name)
+	}
+	other, ok := tn.Type().Underlying().(*types.Struct)
+	if !ok {
+		return fmt.Errorf("%s: chgen:row %s is not a struct", s.Name, name)
+	}
+	row := r.pkg.Types.Scope().Lookup(s.Name).Type().Underlying().(*types.Struct)
+	for _, f := range s.Fields {
+		got := structField(other, f.Name)
+		if got == nil {
+			return fmt.Errorf("%s.%s: chgen:row %s has no field %s", s.Name, f.Name, name, f.Name)
+		}
+		want := structField(row, f.Name)
+		if !types.Identical(got.Type(), want.Type()) {
+			return fmt.Errorf("%s.%s: chgen:row %s.%s is %s, not %s", s.Name, f.Name, name, f.Name,
+				types.TypeString(got.Type(), r.qual), types.TypeString(want.Type(), r.qual))
+		}
+	}
+	return nil
+}
+
+// structField returns the field of st named name, or nil.
+func structField(st *types.Struct, name string) *types.Var {
+	for f := range st.Fields() {
+		if f.Name() == name {
+			return f
+		}
+	}
+	return nil
 }
 
 // handWrittenMethods returns the methods declared in the package per
@@ -794,7 +844,7 @@ func (r *resolver) buildStruct(name, colsName string, st *ast.StructType) (*Stru
 	if colsName == name {
 		return nil, fmt.Errorf("%s: chgen:name cannot be the row struct's own name", name)
 	}
-	s := &Struct{Name: name, ColsName: colsName}
+	s := &Struct{Name: name, ColsName: colsName, RowType: name}
 	dbNames := make(map[string]string)
 	for _, field := range st.Fields.List {
 		tags, ok := columnTags(field)
@@ -956,12 +1006,22 @@ func collectStructs(r *resolver, file *ast.File) ([]*Struct, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", ts.Name.Name, err)
 			}
+			rowType, err := rowTypeName(doc)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", ts.Name.Name, err)
+			}
 			s, err := r.buildStruct(ts.Name.Name, colsName, st)
 			if err != nil {
 				return nil, err
 			}
 			if s == nil {
 				continue
+			}
+			if rowType != "" {
+				if err := r.checkRowType(s, rowType); err != nil {
+					return nil, err
+				}
+				s.RowType = rowType
 			}
 			if prev, ok := usedBy[s.ColsName]; ok {
 				return nil, fmt.Errorf("%s: columns struct %s is already generated for %s", s.Name, s.ColsName, prev)
