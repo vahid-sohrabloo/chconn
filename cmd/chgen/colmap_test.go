@@ -271,8 +271,8 @@ func TestTupleElemTypes(t *testing.T) {
 		elems, _ := tupleElems(chType)
 		assert.Equal(t, want, elems, chType)
 	}
-	_, names := tupleElems("Tuple(a Int8, `b c` Int8, `d\\`` Int8, Int8)")
-	assert.Equal(t, []string{"a", "b c", "d`", ""}, names)
+	_, names := tupleElems("Tuple(a Int8, `b c` Int8, `d\\`` Int8, Int8, `e\\n\\t\\\\` Int8)")
+	assert.Equal(t, []string{"a", "b c", "d`", "", "e\n\t\\"}, names)
 }
 
 // TestColMapping_FixedString covers [2]byte/FixedString(2) and [2]byte/LowCardinality(FixedString(2)).

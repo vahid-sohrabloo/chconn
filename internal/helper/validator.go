@@ -43,8 +43,8 @@ func ExtractEnum(data []byte) (map[int16]string, error) {
 	return names, nil
 }
 
-// unescape returns what c stands for after a backslash.
-func unescape(c byte) byte {
+// Unescape returns what c stands for after a backslash.
+func Unescape(c byte) byte {
 	if i := strings.IndexByte("0abfnrtv", c); i >= 0 {
 		return "\x00\a\b\f\n\r\t\v"[i]
 	}
@@ -65,7 +65,7 @@ func quotedName(data []byte) (name string, rest []byte, err error) {
 				if i == len(data) {
 					continue
 				}
-				b = append(b, unescape(data[i]))
+				b = append(b, Unescape(data[i]))
 				continue
 			}
 			b = append(b, data[i])
@@ -529,7 +529,7 @@ func SplitNameType(b []byte) (ColumnData, error) {
 			case '\\':
 				if i+1 < len(b) {
 					i++
-					name = append(append(name, b[start:i-1]...), unescape(b[i]))
+					name = append(append(name, b[start:i-1]...), Unescape(b[i]))
 					start = i + 1
 				}
 			case '`':

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 )
 
 // colInfo describes the column type and constructor for a given Go field + chtype.
@@ -366,12 +368,14 @@ func tupleElems(chType string) (elems, names []string) {
 	return elems, names
 }
 
-// unescape removes the backslashes that escape the byte after them.
+// unescape returns the name without its escapes.
 func unescape(name string) string {
 	var b strings.Builder
 	for i := 0; i < len(name); i++ {
 		if name[i] == '\\' && i+1 < len(name) {
 			i++
+			b.WriteByte(helper.Unescape(name[i]))
+			continue
 		}
 		b.WriteByte(name[i])
 	}
