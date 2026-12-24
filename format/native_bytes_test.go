@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"runtime"
 	"testing"
-	"unsafe"
 
 	"github.com/vahid-sohrabloo/chconn/v3/column"
 )
@@ -71,9 +71,8 @@ func TestBytesReaderNonZeroCopyFallback(t *testing.T) {
 }
 
 func TestBytesReaderFloat64Aliases(t *testing.T) {
-	var one uint16 = 1
-	if *(*byte)(unsafe.Pointer(&one)) != 1 {
-		t.Skip("alias is little-endian only")
+	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		t.Skip("the values are copied on other platforms")
 	}
 	var buf bytes.Buffer
 	nw := NewNativeWriter(&buf)

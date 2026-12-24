@@ -493,12 +493,14 @@ func tupleFields(st *types.Struct) (fields []*types.Var, names []string) {
 	return fields, names
 }
 
-// lookupTypeName returns the type named name in the package or the universe.
+// lookupTypeName returns the type named name in the package, or in the universe
+// when the package declares nothing with that name.
 func (r *resolver) lookupTypeName(name string) (*types.TypeName, bool) {
-	if tn, ok := r.pkg.Types.Scope().Lookup(name).(*types.TypeName); ok {
-		return tn, true
+	obj := r.pkg.Types.Scope().Lookup(name)
+	if obj == nil {
+		obj = types.Universe.Lookup(name)
 	}
-	tn, ok := types.Universe.Lookup(name).(*types.TypeName)
+	tn, ok := obj.(*types.TypeName)
 	return tn, ok
 }
 

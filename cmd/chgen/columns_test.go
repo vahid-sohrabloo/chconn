@@ -47,6 +47,24 @@ func TestColumnsGenerate_Tuple(t *testing.T) {
 	testSnapshot(t, "testdata/tuple_model_columns_gen.go.golden", string(got))
 }
 
+// A func of the package that has the name of a predeclared type is the func.
+func TestColumnsGenerate_ConvFuncNamedAsType(t *testing.T) {
+	outFile := filepath.Join(t.TempDir(), "out.go")
+	require.NoError(t, generateColumns("testdata/shadow/model.go", outFile, false))
+
+	got, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+	content := string(got)
+	for _, want := range []string{
+		"column.New[int64]()", "t.Len.Append(int32(m.Len))",
+		"column.New[uint64]()", "t.Cents.Append(int16(m.Cents))",
+	} {
+		require.Contains(t, content, want)
+	}
+	// Read cannot invert a func, so it sets neither field.
+	require.NotContains(t, content, ".Row(row)")
+}
+
 func TestColumnsGenerate_SkipsUntaggedFields(t *testing.T) {
 	tmpDir := t.TempDir()
 	outFile := filepath.Join(tmpDir, "out.go")

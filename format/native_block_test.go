@@ -251,7 +251,7 @@ func oneColumnBlock(t *testing.T, col column.ColumnCore, patch func(data []byte)
 func TestReadBlockColumnsHugeCount(t *testing.T) {
 	for _, count := range []uint64{1 << 26, 1 << 62} {
 		rows := func() []byte {
-			b := binary.AppendUvarint(binary.AppendUvarint(nil, 1), count)
+			b := binary.AppendUvarint(binary.AppendUvarint(nil, 1), min(count, math.MaxInt))
 			var buf bytes.Buffer
 			if err := NewNativeWriter(&buf).WriteBlock(floatCol("f", 1.5)); err != nil {
 				t.Fatal(err)
@@ -308,8 +308,8 @@ func TestReadBlockColumnsOffsetsGoDown(t *testing.T) {
 	c.Append([]float64{1.5, 2.5, 3.5})
 	c.Append([]float64{})
 	b := oneColumnBlock(t, c, func(d []byte) []byte {
-		// The offsets are 3, 3. With 1<<40, 3 the first row would reach far past the 3 values read.
-		binary.LittleEndian.PutUint64(d, 1<<40)
+		// The offsets are 3, 3. With 1<<30, 3 the first row would reach far past the 3 values read.
+		binary.LittleEndian.PutUint64(d, 1<<30)
 		return d
 	})
 	_, _, err := NewNativeReader().ReadBlockColumns(bytes.NewReader(b), nil, nil)
@@ -463,7 +463,7 @@ func TestReadBlockColumnsHugeHeaderCount(t *testing.T) {
 			// Serialization version 2, then the count of dynamic paths.
 			{"json dynamic paths", rawBlock(1, "JSON", u64(2), binary.AppendUvarint(nil, count))},
 			// Serialization version 0, no dynamic paths, then 8 bytes of shared data per row.
-			{"json v1 shared data", rawBlock(count, "JSON", u64(0), []byte{0, 0})},
+			{"json v1 shared data", rawBlock(min(count, math.MaxInt), "JSON", u64(0), []byte{0, 0})},
 			// Serialization version 1, no max types, one type, then the length of its name.
 			{"dynamic type name", rawBlock(1, "Dynamic", u64(1), []byte{0, 1}, binary.AppendUvarint(nil, count))},
 		} {
