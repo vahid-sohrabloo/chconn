@@ -37,8 +37,9 @@ func TestJSONWideDecimalInStruct(t *testing.T) {
 			src, dst := typedJSON(t, chType), typedJSON(t, chType)
 			require.NoError(t, src.AppendAny(want))
 			require.NoError(t, src.AppendAny(pointer{&want.A, &want.B, want.N}))
+			require.NoError(t, src.AppendAny(&want)) // its fields have an address
 			roundTripDynamicJSON(t, src, dst)
-			for row := range 2 {
+			for row := range 3 {
 				var got value
 				require.NoError(t, dst.Scan(row, &got))
 				require.Equal(t, want, got)

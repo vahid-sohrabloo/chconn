@@ -261,7 +261,7 @@ func (c *JSON) flattenTypedObjects(
 			continue
 		}
 		object := rv.FieldByIndex(idx)
-		if object.CanAddr() {
+		if object.CanAddr() && !isWideNumber(object.Type()) {
 			object = object.Addr() // Value can be a method of a field's pointer
 		}
 		own, isWhole := c.objectAt(path, object.Interface())
