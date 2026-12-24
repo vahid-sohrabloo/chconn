@@ -37,8 +37,12 @@ func newClearNull(col ColumnCore, t reflect.Type) clearNull {
 		if t.Kind() != reflect.Map || newClearNull(key, t.Key()) == nil && newClearNull(value, t.Elem()) == nil {
 			return nil
 		}
+		scanRow := c.scanRowAny
+		if n, ok := col.(interface{ scanRowPAny(row int) any }); ok && t.Elem().Kind() == reflect.Pointer {
+			scanRow = n.scanRowPAny
+		}
 		return func(p unsafe.Pointer, row int) {
-			reflect.NewAt(t, p).Elem().Set(reflect.ValueOf(c.scanRowAny(row)))
+			reflect.NewAt(t, p).Elem().Set(reflect.ValueOf(scanRow(row)))
 		}
 	case interface {
 		Column() ColumnCore

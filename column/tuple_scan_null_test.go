@@ -185,6 +185,28 @@ func TestMapScanKeyBelowNull(t *testing.T) {
 	requireScan(t, c, outer{Col1: want, Col2: 1})
 }
 
+// The values of the Map stay pointers.
+func TestMapNullableScanKeyBelowNull(t *testing.T) {
+	type (
+		pair   = types.Tuple2[int64, int64]
+		fields struct{ M map[pair]*int64 }
+	)
+	null, values := New[int64]().Nullable(), New[int64]().Nullable()
+	m := NewMapNullable[pair, int64](NewTuple2[pair](null, New[int64]()), values)
+	c := withType(t, NewTupleOf[fields](m), "Tuple(Map(Tuple(Nullable(Int64), Int64), Nullable(Int64)))")
+	require.NoError(t, m.KeyColumn().AppendAny([]any{nil, int64(7)}))
+	putBelowNull(t, null)
+	require.NoError(t, m.KeyColumn().AppendAny([]any{int64(1), int64(2)}))
+	values.Append(3)
+	values.AppendNil()
+	m.AppendLen(2)
+
+	three := int64(3)
+	want := fields{M: map[pair]*int64{{Col2: 7}: &three, {Col1: 1, Col2: 2}: nil}}
+	requireScan(t, c, want)
+	requireScan[any](t, c, want)
+}
+
 // The same for a LowCardinality(Nullable), where a NULL is the first value of the
 // dictionary.
 func TestScanLowCardinalityNullInside(t *testing.T) {

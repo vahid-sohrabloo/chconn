@@ -82,6 +82,15 @@ func TestJSONTupleWithPathBelowIntoTuple2(t *testing.T) {
 	require.NoError(t, c.Scan(0, &got))
 	require.Equal(t, pair{Col2: 1}, got.P)
 
+	// The path can be below that of the field.
+	c = typedJSON(t, "JSON(p Tuple(Int64, Tuple(Int64, Int64)), p.Col2.Col1 Int64)")
+	require.NoError(t, c.AppendAny(map[string]any{"p": []any{int64(1), []any{int64(2), int64(3)}}, "p.Col2.Col1": int64(4)}))
+	var deep struct {
+		P types.Tuple2[int64, types.Tuple2[int64, int64]] `json:"p"`
+	}
+	require.NoError(t, c.Scan(0, &deep))
+	require.EqualValues(t, 4, deep.P.Col2.Col1)
+
 	// A types.Tuple2 has no Col5.
 	c = typedJSON(t, "JSON(p Tuple(name String, n Int64), p.Col5 Int64)")
 	require.NoError(t, c.AppendAny(map[string]any{"p": []any{"a", int64(7)}, "p.Col5": int64(1)}))

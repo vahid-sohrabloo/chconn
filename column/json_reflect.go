@@ -801,11 +801,12 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 }
 
 // typedField reports whether a path of a field of a types.Tuple2 to types.Tuple5, one
-// with n fields, below path is typed.
+// with n fields, below path is typed, or one below that.
 func (c *JSON) typedField(path string, n int) bool {
 	return slices.ContainsFunc(tupleNFields[:n], func(name string) bool {
-		_, ok := c.typedPathIndex[path+"."+name]
-		return ok
+		field := path + "." + name
+		_, ok := c.typedPathIndex[field]
+		return ok || c.typedBelow(field)
 	})
 }
 
