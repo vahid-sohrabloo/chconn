@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // A struct of the user with the fields of a types.Tuple2 is by name when an element has
@@ -29,4 +31,12 @@ func TestTupleScanIntoStructLikeTuple2(t *testing.T) {
 		require.NoError(t, withType(t, NewTuple(columns[:n]...), chType, row[:n]).Scan(0, &got), chType)
 		assert.Equal(t, want, got, chType)
 	}
+}
+
+func TestEmptyTupleScanIntoTuple2(t *testing.T) {
+	c := withType(t, NewTuple(NewNothing()), "Tuple()")
+	got := types.Tuple2[int64, int64]{Col1: 1, Col2: 2}
+	require.EqualError(t, c.Scan(0, &got), "tuple: scan: types.Tuple2[int64,int64] has 2 fields for 0 elements")
+	var user struct{ Col1, Col2 int64 }
+	require.NoError(t, c.Scan(0, &user))
 }

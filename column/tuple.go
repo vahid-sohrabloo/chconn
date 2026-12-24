@@ -159,6 +159,10 @@ func (c *Tuple) ScanValue(row int, dest reflect.Value) error {
 			dest.Elem().Set(reflect.MakeSlice(t, 0, 0))
 		case reflect.Interface:
 			dest.Elem().SetZero()
+		case reflect.Struct:
+			if isTupleN(t) && isTypesTuple(t) {
+				return fmt.Errorf("tuple: scan: %s has %d fields for 0 elements", t, t.NumField())
+			}
 		}
 		return nil
 	}
