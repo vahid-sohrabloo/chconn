@@ -108,6 +108,8 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		{"map_tuple_size.go", `MapTupleSize.V: map value: incompatible: ThreeScore has 2 exported fields without db:"-", ` +
 			`"Tuple(String, Float32, Int8)" has 3 elements`},
 		{"map_tuple_scalar.go", `MapTupleScalar.V: map value: incompatible: string for "Tuple(String, Float32)" is not a struct`},
+		{"map_tuple_key.go", `MapTupleKey.V: map key: "Tuple(Int8)" is not supported`},
+		{"map_tuple_key_tuple.go", `MapTupleKeyTuple.V: map key: "Tuple(Int8)" is not supported`},
 		{"map_tuple_enum.go", `MapTupleEnum.V: map value: EnumScore.Kind: incompatible: ` +
 			`Go type "**int8" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
 		{"enum_width.go", `EnumWidth.V: incompatible: Go type "[]Wide" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},

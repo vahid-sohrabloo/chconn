@@ -430,6 +430,9 @@ func (r *resolver) mapTupleValue(m *types.Map, keyChType, valChType string) (col
 	if err != nil {
 		return colInfo{}, fmt.Errorf("map key: %w", err)
 	}
+	if keyInfo.isTuple || keyInfo.isNested {
+		return colInfo{}, fmt.Errorf("map key: %q is not supported", keyChType)
+	}
 	val := types.TypeString(m.Elem(), r.qual)
 	valCtor, err := r.tupleConstructor(m.Elem(), val, valChType)
 	if err != nil {
