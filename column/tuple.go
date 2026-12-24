@@ -394,11 +394,13 @@ func (c *Tuple) findRefusal() bool {
 }
 
 // hasFieldNames reports whether the names of the elements are those of the fields of
-// a types.TupleN, Col1 to ColN, each once. Scan finds the fields by name then.
+// a types.TupleN, Col1 to ColN, each once and in another order. Scan finds the fields
+// by name then.
 func (c *Tuple) hasFieldNames() bool {
 	n := len(c.columns)
 	var seen [6]bool
-	for _, col := range c.columns {
+	sorted := true
+	for at, col := range c.columns {
 		name := col.Name()
 		if len(name) != 4 || string(name[:3]) != "Col" || name[3] < '1' || name[3] > '5' {
 			return false
@@ -408,19 +410,22 @@ func (c *Tuple) hasFieldNames() bool {
 			return false
 		}
 		seen[i] = true
+		sorted = sorted && i == at+1
 	}
-	return true
+	return !sorted
 }
+
+var tupleNFields = [...]string{"Col1", "Col2", "Col3", "Col4", "Col5"}
 
 // isTupleN reports whether the struct t has the fields of types.Tuple2 to
 // types.Tuple5: Col1 to ColN without a tag.
 func isTupleN(t reflect.Type) bool {
 	n := t.NumField()
-	if n < 2 || n > 5 {
+	if n < 2 || n > len(tupleNFields) {
 		return false
 	}
-	for i := range n {
-		if f := t.Field(i); f.Name != "Col"+strconv.Itoa(i+1) || f.Tag != "" {
+	for i, name := range tupleNFields[:n] {
+		if f := t.Field(i); f.Name != name || f.Tag != "" {
 			return false
 		}
 	}
