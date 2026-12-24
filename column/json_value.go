@@ -42,7 +42,7 @@ func (j *JSONValue) ValuesByPath() map[string]any {
 func (j *JSONValue) NestedMap() map[string]any {
 	leaves := make([]jsonLeaf, 0, len(j.valuesByPath))
 	for path, val := range j.valuesByPath {
-		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), val})
+		leaves = append(leaves, jsonLeaf{path, isOneKey(path), val})
 	}
 	return jsonRow(leaves)
 }
@@ -51,8 +51,13 @@ func (j *JSONValue) NestedMap() map[string]any {
 // it comes from the data, and each key costs a map and a level of recursion.
 const maxJSONPathDepth = 1000
 
+// isOneKey reports whether a path is one key, whatever dots it has.
+func isOneKey(path string) bool {
+	return strings.Count(path, ".") >= maxJSONPathDepth
+}
+
 func splitJSONPath(path string) []string {
-	if strings.Count(path, ".") >= maxJSONPathDepth {
+	if isOneKey(path) {
 		return []string{path}
 	}
 	return strings.Split(path, ".")
@@ -72,22 +77,31 @@ func newJSONKeys(n int) *jsonKeys {
 	return &jsonKeys{left: maxJSONDynamicPaths * maxJSONPathDepth / max(n, 1)}
 }
 
-func (k *jsonKeys) split(path string) []string {
+// isOneKey reports whether the next path of the row is one key, also since too few
+// are left.
+func (k *jsonKeys) isOneKey(path string) bool {
 	deep := strings.Count(path, ".") + 1 - 32
 	if deep > 0 {
 		if deep > k.left {
-			return []string{path}
+			return true
 		}
 		k.left -= deep
 	}
-	return splitJSONPath(path)
+	return isOneKey(path)
+}
+
+func (k *jsonKeys) split(path string) []string {
+	if k.isOneKey(path) {
+		return []string{path}
+	}
+	return strings.Split(path, ".")
 }
 
 // jsonLeaf is a value of a JSON row and its path.
 type jsonLeaf struct {
-	path string
-	keys []string
-	val  any
+	path   string
+	oneKey bool // the path is one key, whatever dots it has
+	val    any
 }
 
 // jsonLeaves holds the leaves of a row while it is built.
@@ -120,8 +134,12 @@ func buildJSONRow(leaves []jsonLeaf, sorted bool) (map[string]any, bool) {
 	row := make(map[string]any, len(leaves))
 	var objects []func()
 	for _, leaf := range leaves {
-		current, key := row, leaf.keys[len(leaf.keys)-1]
-		for i, k := range leaf.keys[:len(leaf.keys)-1] {
+		current, key := row, leaf.path
+		for !leaf.oneKey {
+			k, below, ok := strings.Cut(key, ".")
+			if !ok {
+				break
+			}
 			held, exists := current[k]
 			next, ok := held.(map[string]any)
 			if !ok {
@@ -129,13 +147,12 @@ func buildJSONRow(leaves []jsonLeaf, sorted bool) (map[string]any, bool) {
 					return nil, false
 				}
 				if held != nil && !isNilPointer(held) {
-					key = strings.Join(leaf.keys[i:], ".")
-					break
+					break // the rest of the path is one key
 				}
 				next = make(map[string]any)
 				current[k] = next
 			}
-			current = next
+			current, key = next, below
 		}
 		if !sorted {
 			if _, exists := current[key]; exists {

@@ -687,14 +687,14 @@ func (c *JSON) rowLeaves(row int, prefix string, leaves []jsonLeaf) ([]jsonLeaf,
 			}
 			continue
 		}
-		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), val})
+		leaves = append(leaves, jsonLeaf{path, isOneKey(path), val})
 	}
 	for i, path := range c.dynamicPaths {
 		path, ok := strings.CutPrefix(path, prefix)
 		if !ok || c.dynamicColumns[i].RowIsNil(row) {
 			continue
 		}
-		leaves = append(leaves, jsonLeaf{path, splitJSONPath(path), c.dynamicColumns[i].RowAny(row)})
+		leaves = append(leaves, jsonLeaf{path, isOneKey(path), c.dynamicColumns[i].RowAny(row)})
 	}
 	keys := newJSONKeys(1)
 	for path, data := range c.sharedPaths(row) {
@@ -709,7 +709,7 @@ func (c *JSON) rowLeaves(row int, prefix string, leaves []jsonLeaf) ([]jsonLeaf,
 		if prefix != "" && val == nil {
 			continue
 		}
-		leaves = append(leaves, jsonLeaf{path, keys.split(path), val})
+		leaves = append(leaves, jsonLeaf{path, keys.isOneKey(path), val})
 	}
 	return leaves, firstErr
 }
