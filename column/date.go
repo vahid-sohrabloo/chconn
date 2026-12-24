@@ -51,6 +51,8 @@ type Date[T DateType[T]] struct {
 	hasOwnPrecision bool
 	// made has a bit for each precision the times of the rows were cut to.
 	made uint16
+	// precisionBit is the bit of precision in made.
+	precisionBit uint16
 }
 
 // NewDate create a new date column of ClickHouse date type (Date, Date32, DateTime, DateTime64).
@@ -77,6 +79,7 @@ func NewDate[T DateType[T]]() *Date[T] {
 			kind:   reflect.TypeOf(tmpValue).Kind(),
 			rtype:  reflect.TypeOf(tmpValue),
 		},
+		precisionBit: 1,
 	}
 }
 
@@ -152,9 +155,13 @@ func (c *Date[T]) typePrecision() (int, error) {
 func (c *Date[T]) followPrecision() error {
 	precision, err := c.typePrecision()
 	if err == nil {
-		c.precision = precision
+		c.setPrecision(precision)
 	}
 	return err
+}
+
+func (c *Date[T]) setPrecision(precision int) {
+	c.precision, c.precisionBit = precision, 1<<uint(precision)
 }
 
 // SetPrecision set the precision of the time.Time. Only use for `DateTime64`
@@ -163,7 +170,8 @@ func (c *Date[T]) followPrecision() error {
 // column after a block, use the precision of the ClickHouse type. After Reset it
 // is the one set here again.
 func (c *Date[T]) SetPrecision(precision int) *Date[T] {
-	c.precision, c.ownPrecision, c.hasOwnPrecision = precision, precision, true
+	c.setPrecision(precision)
+	c.ownPrecision, c.hasOwnPrecision = precision, true
 	return c
 }
 
@@ -181,7 +189,7 @@ func (c *Date[T]) ValidateInsert() error {
 	if other == 0 {
 		return nil
 	}
-	c.precision = bits.TrailingZeros16(other) // the rows are still read as they were made
+	c.setPrecision(bits.TrailingZeros16(other)) // the rows are still read as they were made
 	//nolint:err113
 	return fmt.Errorf("the column has times of precision %d, but the type is %s: call SetPrecision(%d) before Append",
 		c.precision, cmp.Or(string(c.columnHeader.ChType), fmt.Sprintf("DateTime64(%d)", precision)), precision)
@@ -192,7 +200,7 @@ func (c *Date[T]) Reset() {
 	c.Base.Reset()
 	c.made = 0
 	if c.hasOwnPrecision {
-		c.precision = c.ownPrecision
+		c.setPrecision(c.ownPrecision)
 		return
 	}
 	_ = c.followPrecision() // SetColumnHeader has returned the error
@@ -204,7 +212,7 @@ func (c *Date[T]) ReadRaw(num int) error {
 		return err
 	}
 	if err := c.Base.ReadRaw(num); err != nil {
-		c.made |= 1 << c.precision // it may have some of the rows
+		c.made |= c.precisionBit // it may have some of the rows
 		return err
 	}
 	c.setMadeOfRead()
@@ -227,7 +235,7 @@ func (c *Date[T]) ReadFromBytes(num int, data []byte) (int, error) {
 func (c *Date[T]) setMadeOfRead() {
 	c.made = 0
 	if c.numRow > 0 {
-		c.made = 1 << c.precision
+		c.made = c.precisionBit
 	}
 }
 
@@ -292,10 +300,13 @@ func (c *Date[T]) Row(row int) time.Time {
 // addMade is for times about to be added. The first of a column starts anew: the
 // rows before it were removed.
 func (c *Date[T]) addMade() {
+	if c.made == c.precisionBit { // the usual case, for the first times too
+		return
+	}
 	if c.numRow == 0 {
 		c.made = 0
 	}
-	c.made |= 1 << c.precision
+	c.made |= c.precisionBit
 }
 
 // Append value for insert

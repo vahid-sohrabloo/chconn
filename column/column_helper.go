@@ -748,7 +748,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		}
 		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
 		col.setTypeZone()
-		col.precision = precision
+		col.setPrecision(precision)
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 
