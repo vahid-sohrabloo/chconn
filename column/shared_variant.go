@@ -8,6 +8,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -181,8 +182,9 @@ type sharedType struct {
 	geo reflect.Type
 }
 
-// sharedGeoTypes are the types the server sends by their name.
-var sharedGeoTypes = func() map[string]sharedType {
+// sharedGeoTypes are the types the server sends by their name. They are
+// made on first use, as each garbage collection has to go through them.
+var sharedGeoTypes = sync.OnceValue(func() map[string]sharedType {
 	float := sharedType{idx: helper.BinaryTypeIndexFloat64}
 	point := sharedType{
 		idx:   helper.BinaryTypeIndexUnnamedTuple,
@@ -198,7 +200,7 @@ var sharedGeoTypes = func() map[string]sharedType {
 		"Point": point, "Ring": line, "LineString": line,
 		"Polygon": lines, "MultiLineString": lines, "MultiPolygon": array(lines),
 	}
-}()
+})
 
 // sharedReader reads one shared value: a binary-encoded type, then a value of
 // that type in its binary (RowBinary) encoding.
@@ -508,7 +510,7 @@ func (r *sharedReader) readGeoType() (sharedType, error) {
 	if err != nil {
 		return sharedType{}, err
 	}
-	t, ok := sharedGeoTypes[string(name)]
+	t, ok := sharedGeoTypes()[string(name)]
 	if !ok {
 		return t, errSharedType(helper.BinaryTypeIndexCustom)
 	}
