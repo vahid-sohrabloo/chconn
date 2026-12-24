@@ -561,6 +561,10 @@ func (c *LowCardinality[T]) chconnType() string {
 	return "column.LowCardinality[" + reflect.TypeFor[T]().String() + "]"
 }
 
+func (c *LowCardinality[T]) valuesColumn() ColumnCore {
+	return c.dictColumn
+}
+
 func (c *LowCardinality[T]) structType() string {
 	if !c.nullable {
 		return strings.ReplaceAll(helper.LowCardinalityTypeStr, "<type>", c.dictColumn.structType())

@@ -24,6 +24,7 @@ type MapBase struct {
 	valueColumn      ColumnCore
 	offset           uint64
 	mapChconnType    string
+	refusal          refusal
 	resetHook        func()
 	bitmapDeleteKeep bitmap.Bitmap
 	gatherOffsets    []uint64
@@ -83,7 +84,15 @@ func (c *MapBase) AppendLen(v int) {
 }
 
 func (c *MapBase) canRefuse() bool {
-	return c.keyColumn.canRefuse() || c.valueColumn.canRefuse()
+	return c.refusal != refusesNever && c.findRefusal()
+}
+
+func (c *MapBase) findRefusal() bool {
+	if c.refusal == refusalUnknown {
+		c.refusal = refusalOf(c.keyColumn, c.valueColumn)
+	}
+	return c.refusal == refusesValues ||
+		c.refusal == refusalVaries && (c.keyColumn.canRefuse() || c.valueColumn.canRefuse())
 }
 
 func (c *MapBase) canAppend(value any) bool {
@@ -299,6 +308,8 @@ func (c *MapBase) endBatchDelete() {
 //   - [2]struct{V byte}{{1}, {2}} for a list of bytes, as [2]byte is a FixedString
 //   - [1][2]any{{"a", 1}} for a Map, its entries, and [0]struct{Map *map[K]V}{} for
 //     an empty one of a typed column
+//   - for the struct T of a typed Tuple that has a pointer, list or map, a struct of
+//     this package that no other type has. AppendAny also takes a *T for it
 //
 // A Nullable element of a Tuple in a key is the value or nil, not a pointer.
 func (c *MapBase) RowAny(row int) any {
@@ -444,6 +455,7 @@ func (c *MapBase) NumRow() int {
 // When inserting, buffers are reset only after the operation is successful.
 // If an error occurs, you can safely call insert again.
 func (c *MapBase) Reset() {
+	c.appendErr = nil
 	c.offsetColumn.Reset()
 	c.keyColumn.Reset()
 	c.valueColumn.Reset()
@@ -535,6 +547,7 @@ func (c *MapBase) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerIn
 	if err != nil {
 		return err
 	}
+	c.appendErr = nil
 	c.offsetColumn.r = r
 
 	err = c.keyColumn.ReadHeader(r, serverInfo)
@@ -599,6 +612,9 @@ func (c *MapBase) SetColumnHeader(ch ColumnHeader) error {
 	return nil
 }
 func (c *MapBase) ValidateInsert() error {
+	if c.appendErr != nil {
+		return c.appendErr
+	}
 	if err := c.keyColumn.ValidateInsert(); err != nil {
 		return err
 	}

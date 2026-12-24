@@ -9,14 +9,18 @@ type TupleValueModelColumns struct {
 	ID     *column.Base[uint64]
 	Scores *column.Map[string, ModelScore]
 	Ranks  *column.Map[string, ModelScore]
+	Stats  *column.Map[string, ModelStat]
+	Ones   *column.Map[int8, ModelOne]
 }
 
 // NewTupleValueModelColumns creates a new TupleValueModelColumns with all columns initialized.
 func NewTupleValueModelColumns() *TupleValueModelColumns {
 	t := &TupleValueModelColumns{
 		ID:     column.New[uint64](),
-		Scores: column.NewMap[string, ModelScore](column.NewString(), column.NewTuple2[ModelScore](column.NewString(), column.New[float32]())),
-		Ranks:  column.NewMap[string, ModelScore](column.NewString().LowCardinality(), column.NewTuple2[ModelScore](column.NewString(), column.New[float32]())),
+		Scores: column.NewMap[string, ModelScore](column.NewString(), column.NewTupleOf[ModelScore](column.NewString(), column.New[float32]())),
+		Ranks:  column.NewMap[string, ModelScore](column.NewString().LowCardinality(), column.NewTupleOf[ModelScore](column.NewString(), column.New[float32]())),
+		Stats:  column.NewMap[string, ModelStat](column.NewString(), column.NewTupleOf[ModelStat](column.NewString(), column.New[uint64](), column.New[float32]().Nullable(), column.NewString().Array(), column.New[int32]().Nullable().Array(), column.NewString().LowCardinality(), column.NewPoint())),
+		Ones:   column.NewMap[int8, ModelOne](column.New[int8](), column.NewTupleOf[ModelOne](column.New[int8]())),
 	}
 	t.ID.SetName([]byte("id"))
 	t.ID.SetType([]byte("UInt64"))
@@ -24,6 +28,10 @@ func NewTupleValueModelColumns() *TupleValueModelColumns {
 	t.Scores.SetType([]byte("SimpleAggregateFunction(maxMap, Map(String, Tuple(String, Float32)))"))
 	t.Ranks.SetName([]byte("ranks"))
 	t.Ranks.SetType([]byte("Map(LowCardinality(String), Tuple(name String, score Float32))"))
+	t.Stats.SetName([]byte("stats"))
+	t.Stats.SetType([]byte("Map(String, Tuple(name String, clicks UInt64, rate Nullable(Float32), tags Array(String), limits Array(Nullable(Int32)), kind LowCardinality(String), point Point))"))
+	t.Ones.SetName([]byte("ones"))
+	t.Ones.SetType([]byte("Map(Int8, Tuple(only Int8))"))
 	return t
 }
 
@@ -33,6 +41,8 @@ func (t *TupleValueModelColumns) Columns() []column.ColumnCore {
 		t.ID,
 		t.Scores,
 		t.Ranks,
+		t.Stats,
+		t.Ones,
 	}
 }
 
@@ -41,6 +51,8 @@ func (t *TupleValueModelColumns) Write(m *TupleValueModel) {
 	t.ID.Append(m.ID)
 	t.Scores.Append(m.Scores)
 	t.Ranks.Append(m.Ranks)
+	t.Stats.Append(m.Stats)
+	t.Ones.Append(m.Ones)
 }
 
 // Read reads a single row at index row from all columns.
@@ -49,6 +61,8 @@ func (t *TupleValueModelColumns) Read(row int) TupleValueModel {
 		ID:     t.ID.Row(row),
 		Scores: t.Scores.Row(row),
 		Ranks:  t.Ranks.Row(row),
+		Stats:  t.Stats.Row(row),
+		Ones:   t.Ones.Row(row),
 	}
 }
 
@@ -57,6 +71,8 @@ func (t *TupleValueModelColumns) SetWriteBufferSize(n int) {
 	t.ID.SetWriteBufferSize(n)
 	t.Scores.SetWriteBufferSize(n)
 	t.Ranks.SetWriteBufferSize(n)
+	t.Stats.SetWriteBufferSize(n)
+	t.Ones.SetWriteBufferSize(n)
 }
 
 // Reset resets all columns to empty.
@@ -64,14 +80,16 @@ func (t *TupleValueModelColumns) Reset() {
 	t.ID.Reset()
 	t.Scores.Reset()
 	t.Ranks.Reset()
+	t.Stats.Reset()
+	t.Ones.Reset()
 }
 
 // ColumnNames returns a comma-separated list of column names for use in SELECT queries.
 func (t *TupleValueModelColumns) ColumnNames() string {
-	return "id, scores, ranks"
+	return "id, scores, ranks, stats, ones"
 }
 
 // InsertQuery returns the INSERT INTO query for the given table.
 func (t *TupleValueModelColumns) InsertQuery(table string) string {
-	return "INSERT INTO " + table + " (id, scores, ranks) VALUES"
+	return "INSERT INTO " + table + " (id, scores, ranks, stats, ones) VALUES"
 }

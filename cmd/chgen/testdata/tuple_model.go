@@ -12,7 +12,7 @@ type TuplePhone struct {
 	Type   int8   `db:"type" chtype:"Int8"`
 }
 
-// TupleScore is a Map's Tuple value; chconn's Tuple2 needs untagged Col1 and Col2.
+// TupleScore is a Map's Tuple value: its fields are the elements in order.
 type TupleScore struct {
 	Col1 string
 	Col2 float32

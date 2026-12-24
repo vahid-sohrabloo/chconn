@@ -366,7 +366,15 @@ func TestMapKeysOfTypedTuples(t *testing.T) {
 		return column.NewTuple2[pair](column.NewDynamic(), column.New[int64]().Array())
 	}
 	p := pair{[]string{"a"}, []int64{1, 2}}
-	pairKey := [2]any{[1]string{"a"}, [2]int64{1, 2}}
+	keys := newPair()
+	keys.Append(p)
+	pairs := column.NewMapBase(keys, column.New[int64]())
+	pairs.ValueColumn().(*column.Base[int64]).Append(7)
+	pairs.AppendLen(1)
+	var pairKey any
+	for pairKey = range pairs.RowAny(0).(map[any]any) {
+		assert.Equal(t, [2]any{[1]string{"a"}, [2]int64{1, 2}}, reflect.ValueOf(pairKey).FieldByName("V").Interface())
+	}
 	for _, tc := range []struct {
 		col        column.ColumnCore
 		value, key any

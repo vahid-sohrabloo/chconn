@@ -271,6 +271,10 @@ func (c *NothingNullable) chconnType() string {
 	return "column.NothingNullable"
 }
 
+func (c *NothingNullable) valuesColumn() ColumnCore {
+	return c.dataColumn
+}
+
 func (c *NothingNullable) structType() string {
 	return strings.ReplaceAll(helper.NullableTypeStr, "<type>", c.dataColumn.structType())
 }

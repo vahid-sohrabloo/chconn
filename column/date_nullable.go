@@ -477,6 +477,10 @@ func (c *DateNullable[T]) chconnType() string {
 	return "DateNullable[" + reflect.TypeFor[T]().String() + "]"
 }
 
+func (c *DateNullable[T]) valuesColumn() ColumnCore {
+	return c.dataColumn
+}
+
 func (c *DateNullable[T]) structType() string {
 	return strings.ReplaceAll(helper.NullableTypeStr, "<type>", c.dataColumn.structType())
 }

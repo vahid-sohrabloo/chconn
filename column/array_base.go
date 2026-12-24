@@ -24,6 +24,7 @@ type ArrayBase struct {
 	dataColumn       ColumnCore
 	offset           uint64
 	arrayChconnType  string
+	refusal          refusal
 	resetHook        func()
 	bitmapDeleteKeep bitmap.Bitmap
 	gatherOffsets    []uint64
@@ -47,13 +48,32 @@ func (c *ArrayBase) AppendLen(v int) {
 }
 
 func (c *ArrayBase) canRefuse() bool {
-	return c.dataColumn.canRefuse()
+	return c.refusal != refusesNever && c.findRefusal()
+}
+
+func (c *ArrayBase) findRefusal() bool {
+	if c.refusal == refusalUnknown {
+		c.refusal = refusalOf(c.dataColumn)
+	}
+	return c.refusal == refusesValues || c.refusal == refusalVaries && c.dataColumn.canRefuse()
 }
 
 // appendItems appends one row of the items v, or none when one is refused.
 func appendItems[T any](c *ArrayBase, v []T) error {
+	custom := isCustomColumn(c.dataColumn)
+	if custom && c.dataColumn.canRefuse() {
+		err := tryCustom(c.dataColumn, len(v), func() error {
+			c.dataColumn.(Column[T]).AppendMulti(v...)
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("cannot append array items: %w", err)
+		}
+		c.AppendLen(len(v))
+		return nil
+	}
 	dataColumn, ok := c.dataColumn.(tryAppender[T])
-	if !ok || isCustomColumn(c.dataColumn) {
+	if !ok || custom {
 		c.AppendLen(len(v))
 		c.dataColumn.(Column[T]).AppendMulti(v...)
 		return nil
@@ -291,6 +311,7 @@ func (c *ArrayBase) Array() *ArrayBase {
 // When inserting, buffers are reset only after the operation is successful.
 // If an error occurs, you can safely call insert again.
 func (c *ArrayBase) Reset() {
+	c.appendErr = nil
 	c.offsetColumn.Reset()
 	c.dataColumn.Reset()
 	c.offset = 0
@@ -365,6 +386,7 @@ func (c *ArrayBase) ReadHeader(r *readerwriter.Reader, serverInfo *shared.Server
 		return err
 	}
 
+	c.appendErr = nil
 	c.offsetColumn.r = r
 
 	return c.dataColumn.ReadHeader(r, serverInfo)
@@ -413,6 +435,9 @@ func (c *ArrayBase) SetColumnHeader(ch ColumnHeader) error {
 }
 
 func (c *ArrayBase) ValidateInsert() error {
+	if c.appendErr != nil {
+		return c.appendErr
+	}
 	if err := c.dataColumn.ValidateInsert(); err != nil {
 		return fmt.Errorf("%s: %w", c.FullType(), err)
 	}

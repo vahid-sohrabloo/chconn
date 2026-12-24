@@ -1,12 +1,16 @@
 package column
 
 // Tuple1 is a column of Tuple(T1) ClickHouse data type
+//
+// Deprecated: use [NewTupleOf], which takes a struct with your own field names.
 type Tuple1[T1 any] struct {
 	Tuple
 	col1 Column[T1]
 }
 
 // NewTuple1 create a new tuple of Tuple(T1) ClickHouse data type
+//
+// Deprecated: use [NewTupleOf], which takes a struct with your own field names.
 func NewTuple1[T1 any](
 	column1 Column[T1],
 ) *Tuple1[T1] {
@@ -23,6 +27,8 @@ func NewTuple1[T1 any](
 // NewNested1 create a new nested of Nested(T1) ClickHouse data type
 //
 // this is actually an alias for NewTuple1(T1).Array()
+//
+// Deprecated: use [NewNestedOf], which takes a struct with your own field names.
 func NewNested1[T any](
 	column1 Column[T],
 ) *Array[T] {

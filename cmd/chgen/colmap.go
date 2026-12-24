@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 )
 
 // colInfo describes the column type and constructor for a given Go field + chtype.
@@ -91,6 +93,10 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 		inner, err := colMapping(innerGoType, innerChType)
 		if err != nil {
 			return colInfo{}, err
+		}
+		// The Array of a MapNullable has the values without NULL.
+		if inner.constructor == "" || strings.HasPrefix(inner.fieldType, "*column.MapNullable[") {
+			return colInfo{}, fmt.Errorf("unsupported: %q in an Array", innerChType)
 		}
 		// Array(Nullable(T)): inner is nullable → ArrayNullable
 		if inner.isNullable {
@@ -320,6 +326,12 @@ func unwrapSimpleAggregate(chType string) (string, error) {
 
 // mapTupleArgs returns the key and value chtypes of a Map(K, Tuple(...)) chtype.
 func mapTupleArgs(chType string) (keyChType, valChType string, ok bool) {
+	keyChType, valChType, ok = mapArgs(chType)
+	return keyChType, valChType, ok && strings.HasPrefix(valChType, "Tuple(") && strings.HasSuffix(valChType, ")")
+}
+
+// mapArgs returns the key and value types of a Map, and ok false for another type.
+func mapArgs(chType string) (keyChType, valChType string, ok bool) {
 	chType, err := unwrapSimpleAggregate(strings.TrimSpace(chType))
 	if err != nil || !strings.HasPrefix(chType, "Map(") || !strings.HasSuffix(chType, ")") {
 		return "", "", false
@@ -331,26 +343,43 @@ func mapTupleArgs(chType string) (keyChType, valChType string, ok bool) {
 	}
 	keyChType = strings.TrimSpace(args[:comma])
 	valChType = strings.TrimSpace(args[comma+1:])
-	return keyChType, valChType, strings.HasPrefix(valChType, "Tuple(") && strings.HasSuffix(valChType, ")")
+	return keyChType, valChType, true
 }
 
-// tupleElemTypes returns the element types of Tuple(T1, ...) or Tuple(a T1, ...).
-func tupleElemTypes(chType string) []string {
-	var elems []string
+// tupleElems returns the element types of Tuple(T1, ...) or Tuple(a T1, ...), and
+// their names, or "".
+func tupleElems(chType string) (elems, names []string) {
 	for _, elem := range splitTupleArgs(chType[len("Tuple(") : len(chType)-1]) {
 		elem = strings.TrimSpace(elem)
+		var name string
 		// A named element is "name Type": a quoted name may hold spaces, and a
 		// type has no space before its "(".
 		if elem != "" && (elem[0] == '`' || elem[0] == '"') {
 			if end := quotedEnd(elem); end > 0 {
+				name = unescape(elem[1:end])
 				elem = strings.TrimSpace(elem[end+1:])
 			}
 		} else if i := strings.IndexAny(elem, " ("); i >= 0 && elem[i] == ' ' {
+			name = elem[:i]
 			elem = strings.TrimSpace(elem[i+1:])
 		}
-		elems = append(elems, elem)
+		elems, names = append(elems, elem), append(names, name)
 	}
-	return elems
+	return elems, names
+}
+
+// unescape returns the name without its escapes.
+func unescape(name string) string {
+	var b strings.Builder
+	for i := 0; i < len(name); i++ {
+		if name[i] == '\\' && i+1 < len(name) {
+			i++
+			b.WriteByte(helper.Unescape(name[i]))
+			continue
+		}
+		b.WriteByte(name[i])
+	}
+	return b.String()
 }
 
 // splitTupleArgs splits Tuple arguments at top-level commas outside quoted names and literals.

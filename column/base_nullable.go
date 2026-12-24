@@ -436,6 +436,10 @@ func (c *BaseNullable[T]) chconnType() string {
 	return "column.BaseNullable[" + c.dataColumn.rtype.String() + "]"
 }
 
+func (c *BaseNullable[T]) valuesColumn() ColumnCore {
+	return c.dataColumn
+}
+
 func (c *BaseNullable[T]) structType() string {
 	return strings.ReplaceAll(helper.NullableTypeStr, "<type>", c.dataColumn.structType())
 }
