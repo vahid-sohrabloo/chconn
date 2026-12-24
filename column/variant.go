@@ -357,7 +357,22 @@ func (c *Variant) AppendAny(value any) error {
 				return c.appendTo(col, value)
 			}
 		}
+	} else if col := c.memberForAny(value); col != nil {
+		return c.appendTo(col, value)
 	}
+
+	if col, _ := c.fixedStringFor(value); col != nil {
+		return c.appendTo(col, value)
+	}
+	if n, ok := stringLen(value); ok {
+		return fmt.Errorf("cannot append a string of %d bytes to Variant column: it has no String, and no FixedString of that size", n)
+	}
+
+	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
+}
+
+// memberForAny returns the member for a value that is no scalar, or nil.
+func (c *Variant) memberForAny(value any) ColumnCore {
 	var times []time.Time
 	switch v := value.(type) {
 	case time.Time:
@@ -373,21 +388,10 @@ func (c *Variant) AppendAny(value any) error {
 	}
 	if len(times) > 0 {
 		if col := c.memberForTimes(value, times); col != nil {
-			return c.appendTo(col, value)
+			return col
 		}
 	}
-	if col := c.memberFor(value); col != nil {
-		return c.appendTo(col, value)
-	}
-
-	if col, _ := c.fixedStringFor(value); col != nil {
-		return c.appendTo(col, value)
-	}
-	if n, ok := stringLen(value); ok {
-		return fmt.Errorf("cannot append a string of %d bytes to Variant column: it has no String, and no FixedString of that size", n)
-	}
-
-	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
+	return c.memberFor(value)
 }
 
 // isScalar reports whether value is one string or number: it holds no times, and
