@@ -25,7 +25,7 @@ func NewArrayNullable[T any](dataColumn NullableColumn[T]) *ArrayNullable[T] {
 		arrayAlias: arrayAlias[T]{
 			Array: Array[T]{
 				rtype: rtype,
-				items: dataColumn,
+				items: newInnerColumn[T](dataColumn),
 				ArrayBase: ArrayBase{
 					dataColumn:      dataColumn,
 					offsetColumn:    New[uint64](),

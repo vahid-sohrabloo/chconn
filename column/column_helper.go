@@ -373,21 +373,37 @@ type tryAppender[T any] interface {
 	tryAppend(v T) error
 }
 
-// tryAppend appends v by tryAppend of c, or by Append when c has none or is a column
-// of the user: that one has the tryAppend of the column that it embeds.
-func tryAppend[T any](c Column[T], v T) error {
-	if c.canRefuse() {
-		if isCustomColumn(c) {
-			return tryCustom(c, 1, func() error {
-				c.Append(v)
-				return nil
-			})
-		}
-		if t, ok := c.(tryAppender[T]); ok {
-			return t.tryAppend(v)
-		}
+// innerColumn is a column inside of an Array, Map or Tuple1 to Tuple5 as the Column
+// that it is, with what tryAppend looks for in it: all of these take a while to
+// find for each row.
+type innerColumn[T any] struct {
+	col    Column[T]
+	custom bool
+	// try is nil for a column that has no tryAppend, or is one of the user.
+	try tryAppender[T]
+}
+
+func newInnerColumn[T any](col Column[T]) innerColumn[T] {
+	c := innerColumn[T]{col: col, custom: isCustomColumn(col)}
+	if !c.custom { // that one has the tryAppend of the column that it embeds
+		c.try, _ = col.(tryAppender[T])
 	}
-	c.Append(v)
+	return c
+}
+
+// tryAppend appends v by tryAppend of the column, or by Append when that is the
+// one that can refuse it.
+func (c *innerColumn[T]) tryAppend(v T) error {
+	if (c.custom || c.try != nil) && c.col.canRefuse() {
+		if c.try != nil {
+			return c.try.tryAppend(v)
+		}
+		return tryCustom(c.col, 1, func() error {
+			c.col.Append(v)
+			return nil
+		})
+	}
+	c.col.Append(v)
 	return nil
 }
 

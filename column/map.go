@@ -9,10 +9,9 @@ import (
 // Map in clickhouse actually is a array of pair(K,V)
 type Map[K comparable, V any] struct {
 	MapBase
-	// keys and vals are keyColumn and valueColumn: finding the methods of these as
-	// a Column takes a while.
-	keys Column[K]
-	vals Column[V]
+	// keys and vals are keyColumn and valueColumn.
+	keys innerColumn[K]
+	vals innerColumn[V]
 }
 
 // NewMap create a new map column of Map(K,V) ClickHouse data type
@@ -21,8 +20,8 @@ func NewMap[K comparable, V any](
 	valueColumn Column[V],
 ) *Map[K, V] {
 	a := &Map[K, V]{
-		keys: keyColumn,
-		vals: valueColumn,
+		keys: newInnerColumn(keyColumn),
+		vals: newInnerColumn(valueColumn),
 		MapBase: MapBase{
 			keyColumn:     keyColumn,
 			valueColumn:   valueColumn,
@@ -40,8 +39,8 @@ func (c *Map[K, V]) Data() []map[K]V {
 	if len(offsets) == 0 {
 		return values
 	}
-	keyColumnData := c.keys.Data()
-	valueColumnData := c.vals.Data()
+	keyColumnData := c.keys.col.Data()
+	valueColumnData := c.vals.col.Data()
 	var lastOffset uint64
 	for i, offset := range offsets {
 		val := make(map[K]V)
@@ -79,8 +78,8 @@ func (c *Map[K, V]) Row(row int) map[K]V {
 	if row != 0 {
 		lastOffset = c.offsetColumn.Row(row - 1)
 	}
-	keyColumn := c.keys
-	valueColumn := c.vals
+	keyColumn := c.keys.col
+	valueColumn := c.vals.col
 
 	val := make(map[K]V)
 	offset := c.offsetColumn.Row(row)
@@ -146,8 +145,8 @@ func (c *Map[K, V]) Append(v map[K]V) {
 	}
 	c.AppendLen(len(v))
 	for k, d := range v {
-		c.keys.Append(unhashed(k))
-		c.vals.Append(d)
+		c.keys.col.Append(unhashed(k))
+		c.vals.col.Append(d)
 	}
 }
 
@@ -161,17 +160,17 @@ func (c *Map[K, V]) canAppend(value any) bool {
 }
 
 func (c *Map[K, V]) tryAppend(v map[K]V) error {
-	keyColumn, valueColumn := c.keys, c.vals
-	start := keyColumn.NumRow()
+	keyColumn, valueColumn := &c.keys, &c.vals
+	start := c.keyColumn.NumRow()
 	for k, d := range v {
-		if err := tryAppend(keyColumn, unhashed(k)); err != nil {
-			keyColumn.Remove(start)
-			valueColumn.Remove(start)
+		if err := keyColumn.tryAppend(unhashed(k)); err != nil {
+			c.keyColumn.Remove(start)
+			c.valueColumn.Remove(start)
 			return fmt.Errorf("could not append key of type %T to key column: %w", k, err)
 		}
-		if err := tryAppend(valueColumn, d); err != nil {
-			keyColumn.Remove(start)
-			valueColumn.Remove(start)
+		if err := valueColumn.tryAppend(d); err != nil {
+			c.keyColumn.Remove(start)
+			c.valueColumn.Remove(start)
 			return fmt.Errorf("could not append value of type %T to value column: %w", d, err)
 		}
 	}
@@ -201,20 +200,20 @@ func (c *Map[K, V]) AppendMulti(val ...map[K]V) {
 	for _, v := range val {
 		c.AppendLen(len(v))
 		for k, d := range v {
-			c.keys.Append(unhashed(k))
-			c.vals.Append(d)
+			c.keys.col.Append(unhashed(k))
+			c.vals.col.Append(d)
 		}
 	}
 }
 
 // KeyColumn return the key column
 func (c *Map[K, V]) KeyColumn() Column[K] {
-	return c.keys
+	return c.keys.col
 }
 
 // ValueColumn return the value column
 func (c *Map[K, V]) ValueColumn() Column[V] {
-	return c.vals
+	return c.vals.col
 }
 
 // Array return a Array type for this column

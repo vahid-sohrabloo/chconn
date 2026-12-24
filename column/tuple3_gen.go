@@ -20,9 +20,9 @@ type Tuple3[T ~struct {
 	Col3 T3
 }, T1, T2, T3 any] struct {
 	Tuple
-	col1 Column[T1]
-	col2 Column[T2]
-	col3 Column[T3]
+	col1 innerColumn[T1]
+	col2 innerColumn[T2]
+	col3 innerColumn[T3]
 }
 
 // NewTuple3 create a new tuple of Tuple(T1, T2, T3) ClickHouse data type
@@ -45,9 +45,9 @@ func NewTuple3[T ~struct {
 				column3,
 			},
 		},
-		col1: column1,
-		col2: column2,
-		col3: column3,
+		col1: newInnerColumn(column1),
+		col2: newInnerColumn(column2),
+		col3: newInnerColumn(column3),
 	}
 }
 
@@ -92,9 +92,9 @@ func (c *Tuple3[T, T1, T2, T3]) Read(value []T) []T {
 
 	val := valTuple[len(valTuple)-c.NumRow():]
 	for i := 0; i < c.NumRow(); i++ {
-		val[i].Col1 = c.col1.Row(i)
-		val[i].Col2 = c.col2.Row(i)
-		val[i].Col3 = c.col3.Row(i)
+		val[i].Col1 = c.col1.col.Row(i)
+		val[i].Col2 = c.col2.col.Row(i)
+		val[i].Col3 = c.col3.col.Row(i)
 	}
 	return *(*[]T)(unsafe.Pointer(&valTuple))
 }
@@ -103,9 +103,9 @@ func (c *Tuple3[T, T1, T2, T3]) Read(value []T) []T {
 // NOTE: Row number start from zero
 func (c *Tuple3[T, T1, T2, T3]) Row(row int) T {
 	return T(tuple3Value[T1, T2, T3]{
-		Col1: c.col1.Row(row),
-		Col2: c.col2.Row(row),
-		Col3: c.col3.Row(row),
+		Col1: c.col1.col.Row(row),
+		Col2: c.col2.col.Row(row),
+		Col3: c.col3.col.Row(row),
 	})
 }
 
@@ -118,9 +118,9 @@ func (c *Tuple3[T, T1, T2, T3]) RowAny(row int) any {
 // Append value for insert
 func (c *Tuple3[T, T1, T2, T3]) Append(v T) {
 	t := tuple3Value[T1, T2, T3](v)
-	c.col1.Append(t.Col1)
-	c.col2.Append(t.Col2)
-	c.col3.Append(t.Col3)
+	c.col1.col.Append(t.Col1)
+	c.col2.col.Append(t.Col2)
+	c.col3.col.Append(t.Col3)
 }
 
 // Scan scans the row into dest: a *T, or what [Tuple.Scan] takes.
@@ -130,13 +130,13 @@ func (c *Tuple3[T, T1, T2, T3]) Scan(row int, dest any) error {
 		return c.Tuple.Scan(row, dest)
 	}
 	t := tuple3Value[T1, T2, T3](*d)
-	if err := scanElement(c.col1, row, &t.Col1); err != nil {
+	if err := scanElement(c.col1.col, row, &t.Col1); err != nil {
 		return fmt.Errorf("tuple: scan 0: %w", err)
 	}
-	if err := scanElement(c.col2, row, &t.Col2); err != nil {
+	if err := scanElement(c.col2.col, row, &t.Col2); err != nil {
 		return fmt.Errorf("tuple: scan 1: %w", err)
 	}
-	if err := scanElement(c.col3, row, &t.Col3); err != nil {
+	if err := scanElement(c.col3.col, row, &t.Col3); err != nil {
 		return fmt.Errorf("tuple: scan 2: %w", err)
 	}
 	*d = T(t)
@@ -172,13 +172,13 @@ func (c *Tuple3[T, T1, T2, T3]) canAppend(value any) bool {
 			return false
 		}
 
-		if !c.col1.canAppend(v[0]) {
+		if !c.col1.col.canAppend(v[0]) {
 			return false
 		}
-		if !c.col2.canAppend(v[1]) {
+		if !c.col2.col.canAppend(v[1]) {
 			return false
 		}
-		if !c.col3.canAppend(v[2]) {
+		if !c.col3.col.canAppend(v[2]) {
 			return false
 		}
 
@@ -191,15 +191,15 @@ func (c *Tuple3[T, T1, T2, T3]) canAppend(value any) bool {
 func (c *Tuple3[T, T1, T2, T3]) tryAppend(v T) error {
 	t := tuple3Value[T1, T2, T3](v)
 	start := c.NumRow()
-	if err := tryAppend(c.col1, t.Col1); err != nil {
+	if err := c.col1.tryAppend(t.Col1); err != nil {
 		c.Remove(start)
 		return fmt.Errorf("could not append col1: %w", err)
 	}
-	if err := tryAppend(c.col2, t.Col2); err != nil {
+	if err := c.col2.tryAppend(t.Col2); err != nil {
 		c.Remove(start)
 		return fmt.Errorf("could not append col2: %w", err)
 	}
-	if err := tryAppend(c.col3, t.Col3); err != nil {
+	if err := c.col3.tryAppend(t.Col3); err != nil {
 		c.Remove(start)
 		return fmt.Errorf("could not append col3: %w", err)
 	}
@@ -220,19 +220,19 @@ func (c *Tuple3[T, T1, T2, T3]) AppendAny(value any) error {
 			return fmt.Errorf("length of the value slice must be 3")
 		}
 
-		err := c.col1.AppendAny(v[0])
+		err := c.col1.col.AppendAny(v[0])
 		if err != nil {
 			return fmt.Errorf("could not append col1: %w", err)
 		}
-		err = c.col2.AppendAny(v[1])
+		err = c.col2.col.AppendAny(v[1])
 		if err != nil {
-			removeLast(c.col1)
+			removeLast(c.col1.col)
 			return fmt.Errorf("could not append col2: %w", err)
 		}
 
-		err = c.col3.AppendAny(v[2])
+		err = c.col3.col.AppendAny(v[2])
 		if err != nil {
-			removeLast(c.col1, c.col2)
+			removeLast(c.col1.col, c.col2.col)
 			return fmt.Errorf("could not append col3: %w", err)
 		}
 
@@ -246,9 +246,9 @@ func (c *Tuple3[T, T1, T2, T3]) AppendAny(value any) error {
 func (c *Tuple3[T, T1, T2, T3]) AppendMulti(v ...T) {
 	for _, v := range v {
 		t := tuple3Value[T1, T2, T3](v)
-		c.col1.Append(t.Col1)
-		c.col2.Append(t.Col2)
-		c.col3.Append(t.Col3)
+		c.col1.col.Append(t.Col1)
+		c.col2.col.Append(t.Col2)
+		c.col3.col.Append(t.Col3)
 	}
 }
 

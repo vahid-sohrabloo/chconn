@@ -58,11 +58,11 @@ func (c *ArrayBase) findRefusal() bool {
 	return c.refusal == refusesValues || c.refusal == refusalVaries && c.dataColumn.canRefuse()
 }
 
-// appendItems appends one row of the items v, or none when one is refused. col is
+// appendItems appends one row of the items v, or none when one is refused. inner is
 // the column in c.
-func appendItems[T any](c *ArrayBase, col Column[T], v []T) error {
-	custom := isCustomColumn(col)
-	if custom && col.canRefuse() {
+func appendItems[T any](c *ArrayBase, inner *innerColumn[T], v []T) error {
+	col := inner.col
+	if inner.custom && col.canRefuse() {
 		err := tryCustom(col, len(v), func() error {
 			col.AppendMulti(v...)
 			return nil
@@ -73,15 +73,14 @@ func appendItems[T any](c *ArrayBase, col Column[T], v []T) error {
 		c.AppendLen(len(v))
 		return nil
 	}
-	dataColumn, ok := col.(tryAppender[T])
-	if !ok || custom {
+	if inner.try == nil {
 		c.AppendLen(len(v))
 		col.AppendMulti(v...)
 		return nil
 	}
 	start := col.NumRow()
 	for _, item := range v {
-		if err := dataColumn.tryAppend(item); err != nil {
+		if err := inner.try.tryAppend(item); err != nil {
 			col.Remove(start)
 			return fmt.Errorf("cannot append array item of type %T: %w", item, err)
 		}
