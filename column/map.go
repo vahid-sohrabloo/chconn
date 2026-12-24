@@ -68,14 +68,15 @@ func (c *Map[K, V]) Scan(row int, dest any) error {
 
 // scanRow is Row, with the zero value for a NULL.
 func (c *Map[K, V]) scanRow(row int) map[K]V {
-	if c.keys.nulls == nil && c.vals.nulls == nil {
+	if c.keys.nulls == nil && c.vals.nulls == nil || c.rowLen(row) == 0 {
 		return c.Row(row)
 	}
 	val := make(map[K]V)
 	start := c.rowStart(row)
+	keyAt, valueAt := newScratch[K](c.keys.nulls), newScratch[V](c.vals.nulls)
 	for i := start; i < start+c.rowLen(row); i++ {
-		key := withoutNulls(c.keys.nulls, i, c.keys.col.Row(i))
-		val[hashable(key)] = withoutNulls(c.vals.nulls, i, c.vals.col.Row(i))
+		key := withoutNulls(c.keys.nulls, i, c.keys.col.Row(i), keyAt)
+		val[hashable(key)] = withoutNulls(c.vals.nulls, i, c.vals.col.Row(i), valueAt)
 	}
 	return val
 }

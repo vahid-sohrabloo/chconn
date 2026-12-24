@@ -77,10 +77,14 @@ func (c *MapNullable[T, V]) RowP(row int) map[T]*V {
 
 // scanRowPAny is RowP, with the zero value for a NULL inside a key.
 func (c *MapNullable[K, V]) scanRowPAny(row int) any {
+	if c.keys.nulls == nil || c.rowLen(row) == 0 {
+		return c.RowP(row)
+	}
 	val := make(map[K]*V)
 	start := c.rowStart(row)
+	keyAt := newScratch[K](c.keys.nulls)
 	for i := start; i < start+c.rowLen(row); i++ {
-		key := withoutNulls(c.keys.nulls, i, c.keys.col.Row(i))
+		key := withoutNulls(c.keys.nulls, i, c.keys.col.Row(i), keyAt)
 		val[hashable(key)] = c.valueColumn.RowP(i)
 	}
 	return val

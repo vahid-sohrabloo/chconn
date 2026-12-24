@@ -99,13 +99,21 @@ func clearFields(n int, field func(i int) (col ColumnCore, t reflect.Type, offse
 	}
 }
 
-// withoutNulls returns v, the value of the row, with the zero value for each NULL.
-func withoutNulls[T any](nulls clearNull, row int, v T) T {
+// newScratch returns the scratch of withoutNulls, or nil if nulls needs none.
+func newScratch[T any](nulls clearNull) *T {
+	if nulls == nil {
+		return nil
+	}
+	return new(T)
+}
+
+// withoutNulls returns v, the value of the row, with the zero value for each NULL. It
+// puts v in scratch, which can be the same for many rows.
+func withoutNulls[T any](nulls clearNull, row int, v T, scratch *T) T {
 	if nulls == nil {
 		return v
 	}
-	p := new(T)
-	*p = v
-	nulls(unsafe.Pointer(p), row)
-	return *p
+	*scratch = v
+	nulls(unsafe.Pointer(scratch), row)
+	return *scratch
 }

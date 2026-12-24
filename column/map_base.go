@@ -384,6 +384,7 @@ func (c *MapBase) scanMap(row int, val reflect.Value) error {
 	t := val.Elem().Type()
 	m := reflect.MakeMapWithSize(t, int(endOffset-lastOffset))
 	keys, values := itemScanner{t: t.Key()}, itemScanner{t: t.Elem()}
+	checkKeys := canHoldInterface(t.Key())
 	for i := lastOffset; i < endOffset; i++ {
 		key, err := keys.scan(c.keyColumn, int(i))
 		if err != nil {
@@ -392,7 +393,7 @@ func (c *MapBase) scanMap(row int, val reflect.Value) error {
 		if t.Key() == reflect.TypeFor[any]() {
 			k := mapKey(key.Interface())
 			key = reflect.ValueOf(&k).Elem()
-		} else if !key.Comparable() {
+		} else if checkKeys && !key.Comparable() {
 			return fmt.Errorf("scan key: a value of %s cannot be the key of a Go map", key.Type())
 		}
 		value, err := values.scan(c.valueColumn, int(i))

@@ -425,7 +425,7 @@ func (c *TupleOf[T]) Scan(row int, dest any) error {
 	case *any:
 		v := c.Row(row)
 		if c.nulls != nil {
-			v = withoutNulls(c.nulls, row, v)
+			v = withoutNulls(c.nulls, row, v, new(T))
 		}
 		*d = v
 		return nil
