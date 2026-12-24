@@ -299,8 +299,8 @@ The pool implements the same `Select`, `Insert`, `Query`, `Exec` methods as a si
 | Nullable(T) | `col.Nullable()` |
 | LowCardinality(T) | `col.LowCardinality()` |
 | Map(K, V) | `column.NewMap[K, V](keyCol, valCol)` |
-| Tuple(T1, ..., Tn) | `column.NewTuple(cols...)` or typed `column.NewTuple2[T](col1, col2)` |
-| Nested | `column.NewNested(cols...)` |
+| Tuple(T1, ..., Tn) | `column.NewTupleOf[T](cols...)` with a struct `T`, or untyped `column.NewTuple(cols...)` |
+| Nested | `column.NewNestedOf[T](cols...)`, or untyped `column.NewNested(cols...)` |
 | JSON | `column.NewJSON()` |
 | Variant(T1, ..., Tn) | `column.NewVariant(cols...)` |
 | Dynamic | `column.NewDynamic(cols...)` |
@@ -311,6 +311,36 @@ The pool implements the same `Select`, `Insert`, `Query`, `Exec` methods as a si
 | Nothing | `column.NewNothing()` |
 
 `Array()`, `Nullable()`, `LC()` and `LowCardinality()` are generic methods. Call them without type arguments, for example `column.NewString().LowCardinality().Array()`. Go builds a wrapper type only in the packages that call these methods, so a package that uses `column.New[uint64]()` does not also compile the nullable, array and low-cardinality types of `uint64`.
+
+### Tuple and Nested
+
+`NewTupleOf` reads and writes a Tuple as your own struct, with any number of fields:
+
+```go
+type User struct {
+    ID    int64
+    Name  string
+    Email *string // nil is NULL
+}
+
+// For Tuple(id Int64, name String, email Nullable(String))
+col := column.NewTupleOf[User](column.New[int64](), column.NewString(), column.NewString().Nullable())
+col.Append(User{ID: 1, Name: "Ann"})
+
+// For Nested(id Int64, name String, email Nullable(String)): the values are []User
+nested := column.NewNestedOf[User](column.New[int64](), column.NewString(), column.NewString().Nullable())
+```
+
+The exported fields and the columns are paired in order, which must be the order of the
+elements in ClickHouse. An insert or select returns an error if an element has the name of
+another field, so two fields of the same type are not swapped unseen. Names are compared
+exactly first, then without case and underscores; the `db` tag gives a field another name,
+and `db:"-"` leaves it out. The older `NewTuple2` to `NewTuple5` do not check the names.
+
+An embedded struct is one field, for one `NewTupleOf` column. If a field does not have the
+type of its column, `NewTupleOf` does not panic: the insert or select returns the error.
+
+`NewTuple1` to `NewTuple5` and `NewNested1` to `NewNested5` are deprecated, and will be removed in v4.
 
 ### Compression
 

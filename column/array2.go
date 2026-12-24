@@ -97,6 +97,10 @@ func (c *Array2[T]) Scan(row int, dest any) error {
 }
 
 func (c *Array2[T]) Append(v [][]T) {
+	if c.canRefuse() {
+		c.keepAppendErr(c.tryAppend(v))
+		return
+	}
 	c.AppendLen(len(v))
 	c.items.AppendMulti(v...)
 }
@@ -109,7 +113,7 @@ func (c *Array2[T]) appendsExactly(value any) bool {
 }
 
 func (c *Array2[T]) tryAppend(v [][]T) error {
-	return appendItems(&c.ArrayBase, v)
+	return appendItems(&c.ArrayBase, c.items, v)
 }
 
 func (c *Array2[T]) AppendAny(value any) error {
@@ -128,6 +132,12 @@ func (c *Array2[T]) AppendAny(value any) error {
 
 // AppendMulti value for insert
 func (c *Array2[T]) AppendMulti(v ...[][]T) {
+	if c.canRefuse() {
+		for _, v := range v {
+			c.keepAppendErr(c.tryAppend(v))
+		}
+		return
+	}
 	for _, v := range v {
 		c.AppendLen(len(v))
 		c.items.AppendMulti(v...)

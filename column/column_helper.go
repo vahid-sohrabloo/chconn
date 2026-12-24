@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +60,9 @@ type ColumnCore interface {
 	writeBinaryDataTo(w *readerwriter.Writer)
 	appendRowBinary(b []byte, row int) ([]byte, error)
 	gather(idx []int)
+	// fieldAccessFor returns how a TupleOf moves the values of self, which is the
+	// column or one that embeds it, to and from fields of type t; nil if it can't.
+	fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess
 }
 
 // Column is a generic interface for typed ClickHouse columns.
@@ -321,6 +325,48 @@ func (c *column) canRefuse() bool {
 	return false
 }
 
+// refusal is what canRefuse of a column with other columns in it answers, so that
+// it does not ask them for each row.
+type refusal uint8
+
+const (
+	refusalUnknown refusal = iota
+	refusesNever
+	refusesValues
+	// refusalVaries is for a column of the user in it, which can refuse nothing
+	// now and get another column later.
+	refusalVaries
+)
+
+func refusalOf(columns ...ColumnCore) refusal {
+	switch {
+	case slices.ContainsFunc(columns, ColumnCore.canRefuse):
+		return refusesValues
+	case slices.ContainsFunc(columns, hasCustomColumn):
+		return refusalVaries
+	}
+	return refusesNever
+}
+
+// hasCustomColumn reports whether col is a column of the user, or has one in it.
+func hasCustomColumn(col ColumnCore) bool {
+	if isCustomColumn(col) {
+		return true
+	}
+	switch c := col.(type) {
+	case interface{ Column() ColumnCore }: // an Array
+		return hasCustomColumn(c.Column())
+	case interface {
+		keyAndValue() (key, value ColumnCore)
+	}:
+		key, value := c.keyAndValue()
+		return hasCustomColumn(key) || hasCustomColumn(value)
+	case interface{ Columns() []ColumnCore }: // a Tuple
+		return slices.ContainsFunc(c.Columns(), hasCustomColumn)
+	}
+	return false
+}
+
 // tryAppender is a column for which canRefuse can be true. tryAppend returns the
 // error, and the column is then as it was.
 type tryAppender[T any] interface {
@@ -330,7 +376,13 @@ type tryAppender[T any] interface {
 // tryAppend appends v by tryAppend of c, or by Append when c has none or is a column
 // of the user: that one has the tryAppend of the column that it embeds.
 func tryAppend[T any](c Column[T], v T) error {
-	if c.canRefuse() && !isCustomColumn(c) {
+	if c.canRefuse() {
+		if isCustomColumn(c) {
+			return tryCustom(c, 1, func() error {
+				c.Append(v)
+				return nil
+			})
+		}
 		if t, ok := c.(tryAppender[T]); ok {
 			return t.tryAppend(v)
 		}
@@ -339,8 +391,50 @@ func tryAppend[T any](c Column[T], v T) error {
 	return nil
 }
 
+// tryCustom calls add, which appends n values to a column of another package. If
+// that refuses one, the rows and the error it keeps are taken out again.
+func tryCustom(col ColumnCore, n int, add func() error) error {
+	col = unwrapTuple1(col) // a Tuple1 does not have the error of its column
+	c, _ := col.(interface {
+		AppendErr() error
+		clearAppendErr()
+	})
+	if c != nil {
+		if err := c.AppendErr(); err != nil { // not of these values
+			return err
+		}
+	}
+	rows := col.NumRow()
+	err := add()
+	if err == nil && c != nil {
+		err = c.AppendErr()
+	}
+	if added := col.NumRow() - rows; err == nil && added != n {
+		err = fmt.Errorf("the column added %d rows", added)
+	}
+	if err == nil {
+		return nil
+	}
+	col.Remove(rows)
+	if c != nil {
+		c.clearAppendErr()
+	}
+	return err
+}
+
 func (c *column) AppendErr() error {
 	return c.appendErr
+}
+
+// keepAppendErr keeps the error of a refused row for ValidateInsert.
+func (c *column) keepAppendErr(err error) {
+	if err != nil {
+		c.appendErr = err
+	}
+}
+
+func (c *column) clearAppendErr() {
+	c.appendErr = nil
 }
 
 // hasKinds reports whether the column is read in the Sparse or Replicated

@@ -27,8 +27,7 @@ type Tuple struct {
 	column
 	isNamed bool
 	isEmpty bool
-	// refuse is canRefuse once refuseKnown is set.
-	refuse, refuseKnown bool
+	refusal refusal
 	// escapeNames is set when JSON needs one of the names escaped.
 	escapeNames bool
 	columns     []ColumnCore
@@ -236,7 +235,7 @@ func (c *Tuple) scanSlice(row int, val reflect.Value) error {
 
 func getStructFieldValue(field reflect.Value, name string) (reflect.Value, bool) {
 	for sf, v := range field.Fields() {
-		if tag := sf.Tag.Get("db"); tag == name {
+		if dbTag(&sf) == name {
 			return v, true
 		}
 		if tag := sf.Tag.Get("json"); tag == name {
@@ -363,10 +362,15 @@ func (c *Tuple) chconnType() string {
 }
 
 func (c *Tuple) canRefuse() bool {
-	if !c.refuseKnown {
-		c.refuse, c.refuseKnown = slices.ContainsFunc(c.columns, ColumnCore.canRefuse), true
+	return c.refusal != refusesNever && c.findRefusal()
+}
+
+func (c *Tuple) findRefusal() bool {
+	if c.refusal == refusalUnknown {
+		c.refusal = refusalOf(c.columns...)
 	}
-	return c.refuse
+	return c.refusal == refusesValues ||
+		c.refusal == refusalVaries && slices.ContainsFunc(c.columns, ColumnCore.canRefuse)
 }
 
 // hasNames reports whether the elements have names, by which Scan finds the
