@@ -85,31 +85,29 @@ func (c *BaseNullable[T]) RowAny(i int) any {
 }
 
 func (c *BaseNullable[T]) Scan(row int, dest any) error {
-	if c.RowIsNil(row) {
-		switch d := dest.(type) {
-		case *T:
+	switch d := dest.(type) {
+	case *T:
+		if c.RowIsNil(row) {
 			// The server may have a value below a NULL.
 			var zero T
 			*d = zero
 			return nil
-		case **T:
-			*d = nil
-			return nil
-		case *any, sql.Scanner:
-			return scanNull(dest)
 		}
-	}
-	switch d := dest.(type) {
-	case *T:
 		*d = c.Row(row)
 		return nil
 	case **T:
 		*d = c.RowP(row)
 		return nil
 	case *any:
+		if c.RowIsNil(row) {
+			return scanNull(dest)
+		}
 		*d = c.Row(row)
 		return nil
 	case sql.Scanner:
+		if c.RowIsNil(row) {
+			return scanNull(dest)
+		}
 		return d.Scan(c.Row(row))
 	}
 
