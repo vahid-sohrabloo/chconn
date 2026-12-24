@@ -42,6 +42,9 @@ type Dynamic struct {
 	// columnsRead          map[string]ColumnCore
 	sharedVariant *SharedVariant
 	zone          string // of the server the header was read from
+	// headerSet says that HeaderWriter made variant of the appended rows, and that
+	// none of these rows were removed since.
+	headerSet bool
 	// asShared has the members whose values WriteTo sends as shared ones; it is
 	// empty when there are none.
 	asShared         []bool
@@ -123,6 +126,7 @@ func (c *Dynamic) NumRow() int {
 func (c *Dynamic) Reset() {
 	c.pathRow = 0
 	c.appendErr = nil
+	c.headerSet = false
 	if c.withDynamicColumn {
 		c.discriminatorsAppend = c.discriminatorsAppend[:0]
 		c.appendRows = c.appendRows[:0]
@@ -171,6 +175,7 @@ func (c *Dynamic) ReadRaw(num int) error {
 
 func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
 	c.appendErr = nil
+	c.headerSet = false
 	c.readMode = false
 	clear(c.sent) // the columns it names may be large
 	c.sent = c.sent[:0]
@@ -723,6 +728,9 @@ func (c *Dynamic) WriteTo(w io.Writer) (int64, error) {
 // headerHasRows says if the variant that HeaderWriter made of the appended rows
 // has the rows as they are.
 func (c *Dynamic) headerHasRows() bool {
+	if c.headerSet && c.variant.discriminators.numRow == len(c.discriminatorsAppend) {
+		return true
+	}
 	return c.variant != nil && len(c.variant.columns) == len(c.appendMembers())+1 &&
 		slices.EqualFunc(c.variant.discriminators.values, c.discriminatorsAppend, func(d uint8, col ColumnCore) bool {
 			if col == nil {
@@ -796,6 +804,7 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 			}
 			c.variant.discriminators.Append(col.getLocationInParent())
 		}
+		c.headerSet = true
 	}
 
 	clear(c.sent)
@@ -841,6 +850,7 @@ func (c *Dynamic) Remove(n int) {
 	if c.NumRow() == 0 || c.NumRow() <= n {
 		return
 	}
+	c.headerSet = false
 	if c.withDynamicColumn && !c.readMode {
 		// Count how many rows to keep per sub-column (entries before index n)
 		keepCount := make(map[ColumnCore]int, len(c.columnsAppend))
@@ -931,6 +941,7 @@ func (c *Dynamic) DeleteFunc(del func(row int) bool) {
 
 // dynamicDeleteRows removes rows matching del from the dynamic column path (withDynamicColumn=true).
 func (c *Dynamic) dynamicDeleteRows(del func(row int) bool) {
+	c.headerSet = false
 	// Track which sub-column rows to delete
 	subDeletes := make(map[ColumnCore][]bool, len(c.columnsAppend))
 	for _, col := range c.columnsAppend {
