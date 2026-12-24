@@ -239,3 +239,44 @@ func TestScanLowCardinalityNullInside(t *testing.T) {
 	putBelow(null)
 	requireScan(t, nested, []pair{{Col2: 7}})
 }
+
+// The entries of a row do not share the memory of their values.
+func TestMapScanEntriesOwnTheirValues(t *testing.T) {
+	seven, eight := int64(7), int64(8)
+	nulls := New[int64]().Nullable()
+	lists := withType(t, NewMap[string, []int64](NewString(), NewArray[int64](nulls)), "Map(String, Array(Nullable(Int64)))",
+		map[string]any{"a": []*int64{nil, &seven}, "b": []*int64{&eight, nil}}, map[string]any{"a": []*int64{&eight}})
+	for i := range nulls.NumRow() {
+		if nulls.RowIsNil(i) {
+			nulls.dataColumn.values[i] = 99
+		}
+	}
+	want := map[string][]int64{"a": {0, 7}, "b": {8, 0}}
+	var got, next map[string][]int64
+	require.NoError(t, lists.Scan(0, &got))
+	require.Equal(t, want, got)
+	got["a"][0], got["a"][1] = 1, 2
+	require.Equal(t, []int64{8, 0}, got["b"])
+	require.NoError(t, lists.Scan(1, &next))
+	require.Equal(t, map[string][]int64{"a": {8}}, next)
+	require.Equal(t, map[string][]int64{"a": {1, 2}, "b": {8, 0}}, got)
+	requireScan(t, lists, want)
+
+	type pair = types.Tuple2[int64, []int64]
+	nulls = New[int64]().Nullable()
+	tuples := withType(t, NewMap[string, pair](NewString(), NewTuple2[pair](nulls, New[int64]().Array())),
+		"Map(String, Tuple(Nullable(Int64), Array(Int64)))",
+		map[string]any{"a": []any{nil, []int64{1, 2}}, "b": []any{int64(7), []int64{3}}})
+	for i := range nulls.NumRow() {
+		if nulls.RowIsNil(i) {
+			nulls.dataColumn.values[i] = 99
+		}
+	}
+	wantPairs := map[string]pair{"a": {Col2: []int64{1, 2}}, "b": {Col1: 7, Col2: []int64{3}}}
+	var gotPairs map[string]pair
+	require.NoError(t, tuples.Scan(0, &gotPairs))
+	require.Equal(t, wantPairs, gotPairs)
+	gotPairs["a"].Col2[0] = 5
+	require.Equal(t, []int64{3}, gotPairs["b"].Col2)
+	requireScan(t, tuples, wantPairs)
+}
