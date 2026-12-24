@@ -18,8 +18,8 @@ type Tuple2[T ~struct {
 	Col2 T2
 }, T1, T2 any] struct {
 	Tuple
-	col1 Column[T1]
-	col2 Column[T2]
+	col1 innerColumn[T1]
+	col2 innerColumn[T2]
 }
 
 // NewTuple2 create a new tuple of Tuple(T1, T2) ClickHouse data type
@@ -39,8 +39,8 @@ func NewTuple2[T ~struct {
 				column2,
 			},
 		},
-		col1: column1,
-		col2: column2,
+		col1: newInnerColumn(column1),
+		col2: newInnerColumn(column2),
 	}
 }
 
@@ -82,8 +82,8 @@ func (c *Tuple2[T, T1, T2]) Read(value []T) []T {
 
 	val := valTuple[len(valTuple)-c.NumRow():]
 	for i := 0; i < c.NumRow(); i++ {
-		val[i].Col1 = c.col1.Row(i)
-		val[i].Col2 = c.col2.Row(i)
+		val[i].Col1 = c.col1.col.Row(i)
+		val[i].Col2 = c.col2.col.Row(i)
 	}
 	return *(*[]T)(unsafe.Pointer(&valTuple))
 }
@@ -92,8 +92,8 @@ func (c *Tuple2[T, T1, T2]) Read(value []T) []T {
 // NOTE: Row number start from zero
 func (c *Tuple2[T, T1, T2]) Row(row int) T {
 	return T(tuple2Value[T1, T2]{
-		Col1: c.col1.Row(row),
-		Col2: c.col2.Row(row),
+		Col1: c.col1.col.Row(row),
+		Col2: c.col2.col.Row(row),
 	})
 }
 
@@ -106,8 +106,8 @@ func (c *Tuple2[T, T1, T2]) RowAny(row int) any {
 // Append value for insert
 func (c *Tuple2[T, T1, T2]) Append(v T) {
 	t := tuple2Value[T1, T2](v)
-	c.col1.Append(t.Col1)
-	c.col2.Append(t.Col2)
+	c.col1.col.Append(t.Col1)
+	c.col2.col.Append(t.Col2)
 }
 
 // Scan scans the row into dest: a *T, or what [Tuple.Scan] takes. A *T goes by the
@@ -118,10 +118,10 @@ func (c *Tuple2[T, T1, T2]) Scan(row int, dest any) error {
 		return c.Tuple.Scan(row, dest)
 	}
 	t := tuple2Value[T1, T2](*d)
-	if err := scanElement(c.col1, row, &t.Col1); err != nil {
+	if err := scanElement(c.col1.col, row, &t.Col1); err != nil {
 		return fmt.Errorf("tuple: scan 0: %w", err)
 	}
-	if err := scanElement(c.col2, row, &t.Col2); err != nil {
+	if err := scanElement(c.col2.col, row, &t.Col2); err != nil {
 		return fmt.Errorf("tuple: scan 1: %w", err)
 	}
 	*d = T(t)
@@ -157,10 +157,10 @@ func (c *Tuple2[T, T1, T2]) canAppend(value any) bool {
 			return false
 		}
 
-		if !c.col1.canAppend(v[0]) {
+		if !c.col1.col.canAppend(v[0]) {
 			return false
 		}
-		if !c.col2.canAppend(v[1]) {
+		if !c.col2.col.canAppend(v[1]) {
 			return false
 		}
 
@@ -173,11 +173,11 @@ func (c *Tuple2[T, T1, T2]) canAppend(value any) bool {
 func (c *Tuple2[T, T1, T2]) tryAppend(v T) error {
 	t := tuple2Value[T1, T2](v)
 	start := c.NumRow()
-	if err := tryAppend(c.col1, t.Col1); err != nil {
+	if err := c.col1.tryAppend(t.Col1); err != nil {
 		c.Remove(start)
 		return fmt.Errorf("could not append col1: %w", err)
 	}
-	if err := tryAppend(c.col2, t.Col2); err != nil {
+	if err := c.col2.tryAppend(t.Col2); err != nil {
 		c.Remove(start)
 		return fmt.Errorf("could not append col2: %w", err)
 	}
@@ -198,13 +198,13 @@ func (c *Tuple2[T, T1, T2]) AppendAny(value any) error {
 			return fmt.Errorf("length of the value slice must be 2")
 		}
 
-		err := c.col1.AppendAny(v[0])
+		err := c.col1.col.AppendAny(v[0])
 		if err != nil {
 			return fmt.Errorf("could not append col1: %w", err)
 		}
-		err = c.col2.AppendAny(v[1])
+		err = c.col2.col.AppendAny(v[1])
 		if err != nil {
-			removeLast(c.col1)
+			removeLast(c.col1.col)
 			return fmt.Errorf("could not append col2: %w", err)
 		}
 
@@ -218,8 +218,8 @@ func (c *Tuple2[T, T1, T2]) AppendAny(value any) error {
 func (c *Tuple2[T, T1, T2]) AppendMulti(v ...T) {
 	for _, v := range v {
 		t := tuple2Value[T1, T2](v)
-		c.col1.Append(t.Col1)
-		c.col2.Append(t.Col2)
+		c.col1.col.Append(t.Col1)
+		c.col2.col.Append(t.Col2)
 	}
 }
 

@@ -10,6 +10,8 @@ import (
 type Array3[T any] struct {
 	ArrayBase
 	rtype reflect.Type
+	// items is dataColumn.
+	items innerColumn[[][]T]
 }
 
 // NewArray create a new array column of Array(Array(Array(T))) ClickHouse data type
@@ -17,6 +19,7 @@ func NewArray3[T any](array *Array2[T]) *Array3[T] {
 	rtype := reflect.TypeFor[T]()
 	a := &Array3[T]{
 		rtype: rtype,
+		items: newInnerColumn[[][]T](array),
 		ArrayBase: ArrayBase{
 			dataColumn:      array,
 			offsetColumn:    New[uint64](),
@@ -58,7 +61,7 @@ func (c *Array3[T]) Row(row int) [][][]T {
 	}
 	var val [][][]T
 	lastRow := c.offsetColumn.Row(row)
-	dataColumn := c.dataColumn.(Column[[][]T])
+	dataColumn := c.items.col
 	for ; lastOffset < lastRow; lastOffset++ {
 		val = append(val, dataColumn.Row(int(lastOffset)))
 	}
@@ -100,7 +103,7 @@ func (c *Array3[T]) Append(v [][][]T) {
 		return
 	}
 	c.AppendLen(len(v))
-	c.dataColumn.(Column[[][]T]).AppendMulti(v...)
+	c.items.col.AppendMulti(v...)
 }
 
 func (c *Array3[T]) canAppend(value any) bool {
@@ -131,7 +134,7 @@ func (c *Array3[T]) appendsExactly(value any) bool {
 }
 
 func (c *Array3[T]) tryAppend(v [][][]T) error {
-	return appendItems(&c.ArrayBase, v)
+	return appendItems(&c.ArrayBase, &c.items, v)
 }
 
 func (c *Array3[T]) AppendAny(value any) error {
@@ -158,7 +161,7 @@ func (c *Array3[T]) AppendMulti(v ...[][][]T) {
 	}
 	for _, v := range v {
 		c.AppendLen(len(v))
-		c.dataColumn.(Column[[][]T]).AppendMulti(v...)
+		c.items.col.AppendMulti(v...)
 	}
 }
 

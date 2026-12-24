@@ -28,10 +28,13 @@ const (
 // Dynamic represents a ClickHouse Dynamic column type that can hold values of different types at runtime.
 type Dynamic struct {
 	column
-	variant              *Variant
-	withDynamicColumn    bool
-	readMode             bool
-	columnsAppend        map[reflect.Type]ColumnCore
+	variant           *Variant
+	withDynamicColumn bool
+	readMode          bool
+	columnsAppend     map[reflect.Type]ColumnCore
+	// firstAppend has the first types looked up in columnsAppend, at most
+	// maxFirstAppend: for these few a search is quicker than the map.
+	firstAppend          []typeColumn
 	discriminatorsAppend []ColumnCore
 	// appendRows is the row in its own column of each row in discriminatorsAppend.
 	appendRows  []int
@@ -39,6 +42,9 @@ type Dynamic struct {
 	// columnsRead          map[string]ColumnCore
 	sharedVariant *SharedVariant
 	zone          string // of the server the header was read from
+	// headerSet says that HeaderWriter made variant of the appended rows, and that
+	// none of these rows were removed since.
+	headerSet bool
 	// asShared has the members whose values WriteTo sends as shared ones; it is
 	// empty when there are none.
 	asShared         []bool
@@ -50,6 +56,14 @@ type Dynamic struct {
 	// pathRow is, for a path of a JSON column that an appended row added, the
 	// number of that row, from 1. It is 0 for another, or when rows moved.
 	pathRow int
+}
+
+const maxFirstAppend = 4
+
+// typeColumn is an entry of Dynamic.columnsAppend.
+type typeColumn struct {
+	rtype reflect.Type
+	col   ColumnCore
 }
 
 // NewDynamic creates a new Dynamic column that can hold values of different types at runtime.
@@ -112,6 +126,7 @@ func (c *Dynamic) NumRow() int {
 func (c *Dynamic) Reset() {
 	c.pathRow = 0
 	c.appendErr = nil
+	c.headerSet = false
 	if c.withDynamicColumn {
 		c.discriminatorsAppend = c.discriminatorsAppend[:0]
 		c.appendRows = c.appendRows[:0]
@@ -128,6 +143,7 @@ func (c *Dynamic) Reset() {
 	}
 	if c.readMode {
 		clear(c.columnsAppend)
+		c.firstAppend = nil
 		c.readMode = false
 	}
 }
@@ -159,10 +175,12 @@ func (c *Dynamic) ReadRaw(num int) error {
 
 func (c *Dynamic) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
 	c.appendErr = nil
+	c.headerSet = false
 	c.readMode = false
 	clear(c.sent) // the columns it names may be large
 	c.sent = c.sent[:0]
 	clear(c.columnsAppend)
+	c.firstAppend = nil
 	c.discriminatorsAppend = c.discriminatorsAppend[:0]
 	c.appendRows = c.appendRows[:0]
 	err := c.column.ReadHeader(r, serverInfo)
@@ -333,7 +351,7 @@ func (c *Dynamic) AppendAny(value any) error {
 	if rtype.Kind() == reflect.Pointer {
 		rtype = rtype.Elem()
 	}
-	column, ok := c.columnsAppend[rtype]
+	column, ok := c.columnOf(rtype)
 	if !ok {
 		var err error
 		column, err = type2Column(rtype, 0, false)
@@ -356,6 +374,20 @@ func (c *Dynamic) AppendAny(value any) error {
 	c.discriminatorsAppend = append(c.discriminatorsAppend, column)
 	c.appendRows = append(c.appendRows, column.NumRow()-1)
 	return nil
+}
+
+// columnOf returns the column of columnsAppend for a type.
+func (c *Dynamic) columnOf(rtype reflect.Type) (ColumnCore, bool) {
+	for i := range c.firstAppend {
+		if c.firstAppend[i].rtype == rtype {
+			return c.firstAppend[i].col, true
+		}
+	}
+	col, ok := c.columnsAppend[rtype]
+	if ok && len(c.firstAppend) < maxFirstAppend {
+		c.firstAppend = append(c.firstAppend, typeColumn{rtype, col})
+	}
+	return col, ok
 }
 
 // appendMembers returns the columns of the appended rows. Go types with the same
@@ -381,7 +413,7 @@ func (c *Dynamic) appendRead(value any) error {
 	if rtype.Kind() == reflect.Pointer {
 		rtype = rtype.Elem()
 	}
-	col, ok := c.columnsAppend[rtype]
+	col, ok := c.columnOf(rtype)
 	if !ok {
 		var err error
 		col, err = type2Column(rtype, 0, false)
@@ -696,6 +728,9 @@ func (c *Dynamic) WriteTo(w io.Writer) (int64, error) {
 // headerHasRows says if the variant that HeaderWriter made of the appended rows
 // has the rows as they are.
 func (c *Dynamic) headerHasRows() bool {
+	if c.headerSet && len(c.variant.discriminators.values) == len(c.discriminatorsAppend) {
+		return true
+	}
 	return c.variant != nil && len(c.variant.columns) == len(c.appendMembers())+1 &&
 		slices.EqualFunc(c.variant.discriminators.values, c.discriminatorsAppend, func(d uint8, col ColumnCore) bool {
 			if col == nil {
@@ -769,6 +804,7 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 			}
 			c.variant.discriminators.Append(col.getLocationInParent())
 		}
+		c.headerSet = true
 	}
 
 	clear(c.sent)
@@ -814,6 +850,7 @@ func (c *Dynamic) Remove(n int) {
 	if c.NumRow() == 0 || c.NumRow() <= n {
 		return
 	}
+	c.headerSet = false
 	if c.withDynamicColumn && !c.readMode {
 		// Count how many rows to keep per sub-column (entries before index n)
 		keepCount := make(map[ColumnCore]int, len(c.columnsAppend))
@@ -824,6 +861,7 @@ func (c *Dynamic) Remove(n int) {
 		}
 		c.discriminatorsAppend = c.discriminatorsAppend[:n]
 		c.appendRows = c.appendRows[:n]
+		c.firstAppend = nil
 		for rtype, col := range c.columnsAppend {
 			col.Remove(keepCount[col])
 			if keepCount[col] == 0 && !c.inHeader(col) {
@@ -864,6 +902,7 @@ func (c *Dynamic) dropAppendedTypes() {
 	c.variant.reorderColumn()
 	c.variant.moveDiscriminators(oldColumns)
 	c.variant.rebuildPositions()
+	c.firstAppend = nil
 	maps.DeleteFunc(c.columnsAppend, func(_ reflect.Type, col ColumnCore) bool { return !slices.Contains(columns, col) })
 }
 
@@ -902,6 +941,7 @@ func (c *Dynamic) DeleteFunc(del func(row int) bool) {
 
 // dynamicDeleteRows removes rows matching del from the dynamic column path (withDynamicColumn=true).
 func (c *Dynamic) dynamicDeleteRows(del func(row int) bool) {
+	c.headerSet = false
 	// Track which sub-column rows to delete
 	subDeletes := make(map[ColumnCore][]bool, len(c.columnsAppend))
 	for _, col := range c.columnsAppend {

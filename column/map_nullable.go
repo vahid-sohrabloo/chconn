@@ -20,6 +20,8 @@ func NewMapNullable[K comparable, V any](
 	a := &MapNullable[K, V]{
 		valueColumn: valueColumn,
 		Map: Map[K, V]{
+			keys: newInnerColumn(keyColumn),
+			vals: newInnerColumn[V](valueColumn),
 			MapBase: MapBase{
 				keyColumn:     keyColumn,
 				valueColumn:   valueColumn,
@@ -37,7 +39,7 @@ func (c *MapNullable[T, V]) DataP() []map[T]*V {
 	if len(values) == 0 {
 		return values
 	}
-	keyColumnData := c.keyColumn.(Column[T]).Data()
+	keyColumnData := c.keys.col.Data()
 	valueColumnData := c.valueColumn.DataP()
 	var lastOffset uint64
 	for i := 0; i < c.offsetColumn.numRow; i++ {
@@ -64,7 +66,7 @@ func (c *MapNullable[T, V]) RowP(row int) map[T]*V {
 	if row != 0 {
 		lastOffset = c.offsetColumn.Row(row - 1)
 	}
-	keyColumn := c.keyColumn.(Column[T])
+	keyColumn := c.keys.col
 	val := make(map[T]*V)
 	offset := c.offsetColumn.Row(row)
 	for i := lastOffset; i < offset; i++ {
@@ -80,17 +82,17 @@ func (c *MapNullable[K, V]) AppendP(v map[K]*V) {
 	}
 	c.AppendLen(len(v))
 	for k, d := range v {
-		c.keyColumn.(Column[K]).Append(unhashed(k))
+		c.keys.col.Append(unhashed(k))
 		c.valueColumn.AppendP(d)
 	}
 }
 
 // tryAppendP appends a row, or nothing if a column refuses a key or value.
 func (c *MapNullable[K, V]) tryAppendP(v map[K]*V) error {
-	keyColumn := c.keyColumn.(Column[K])
-	start := keyColumn.NumRow()
+	keyColumn := &c.keys
+	start := c.keyColumn.NumRow()
 	for k, d := range v {
-		err := tryAppend(keyColumn, unhashed(k))
+		err := keyColumn.tryAppend(unhashed(k))
 		if err == nil {
 			err = tryCustom(c.valueColumn, 1, func() error {
 				c.valueColumn.AppendP(d)
@@ -98,7 +100,7 @@ func (c *MapNullable[K, V]) tryAppendP(v map[K]*V) error {
 			})
 		}
 		if err != nil {
-			keyColumn.Remove(start)
+			c.keyColumn.Remove(start)
 			c.valueColumn.Remove(start)
 			return fmt.Errorf("could not append the entry of key %v: %w", k, err)
 		}

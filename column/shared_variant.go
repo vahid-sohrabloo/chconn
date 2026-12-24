@@ -809,7 +809,7 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 		var leaves []jsonLeaf
 		err := r.eachJSONPath(t, func(path string, t *sharedType) error {
 			v, err := r.readValue(t)
-			leaves = append(leaves, jsonLeaf{path, r.keys.split(path), v})
+			leaves = append(leaves, jsonLeaf{path, r.keys.isOneKey(path), v})
 			return err
 		})
 		return jsonRow(leaves), err

@@ -11,6 +11,8 @@ import (
 type Array[T any] struct {
 	ArrayBase
 	rtype reflect.Type
+	// items is dataColumn.
+	items innerColumn[T]
 }
 
 // NewArray create a new array column of Array(T) ClickHouse data type
@@ -18,6 +20,7 @@ func NewArray[T any](dataColumn Column[T]) *Array[T] {
 	rtype := reflect.TypeFor[T]()
 	a := &Array[T]{
 		rtype: rtype,
+		items: newInnerColumn[T](dataColumn),
 		ArrayBase: ArrayBase{
 			dataColumn:      dataColumn,
 			offsetColumn:    New[uint64](),
@@ -32,7 +35,7 @@ func (c *Array[T]) Data() [][]T {
 	values := make([][]T, c.offsetColumn.numRow)
 	offsets := c.Offsets()
 	var lastOffset uint64
-	columnData := c.dataColumn.(Column[T]).Data()
+	columnData := c.items.col.Data()
 	for i, offset := range offsets {
 		val := make([]T, offset-lastOffset)
 		copy(val, columnData[lastOffset:offset])
@@ -46,7 +49,7 @@ func (c *Array[T]) Data() [][]T {
 func (c *Array[T]) Read(value [][]T) [][]T {
 	offsets := c.Offsets()
 	var lastOffset uint64
-	columnData := c.dataColumn.(Column[T]).Data()
+	columnData := c.items.col.Data()
 	for _, offset := range offsets {
 		val := make([]T, offset-lastOffset)
 		copy(val, columnData[lastOffset:offset])
@@ -68,7 +71,7 @@ func (c *Array[T]) Row(row int) []T {
 	if offset > lastOffset {
 		val = make([]T, 0, offset-lastOffset)
 	}
-	dataColumn := c.dataColumn.(Column[T])
+	dataColumn := c.items.col
 	for i := lastOffset; i < offset; i++ {
 		val = append(val, dataColumn.Row(int(i)))
 	}
@@ -114,7 +117,7 @@ func (c *Array[T]) Append(v []T) {
 		return
 	}
 	c.AppendLen(len(v))
-	c.dataColumn.(Column[T]).AppendMulti(v...)
+	c.items.col.AppendMulti(v...)
 }
 
 func (c *Array[T]) canAppend(value any) bool {
@@ -173,7 +176,7 @@ func (c *Array[T]) appendsExactly(value any) bool {
 }
 
 func (c *Array[T]) tryAppend(v []T) error {
-	return appendItems(&c.ArrayBase, v)
+	return appendItems(&c.ArrayBase, &c.items, v)
 }
 
 func (c *Array[T]) AppendAny(value any) error {
@@ -201,7 +204,7 @@ func (c *Array[T]) AppendMulti(v ...[]T) {
 	}
 	for _, v := range v {
 		c.AppendLen(len(v))
-		c.dataColumn.(Column[T]).AppendMulti(v...)
+		c.items.col.AppendMulti(v...)
 	}
 }
 
@@ -215,7 +218,7 @@ func (c *Array[T]) AppendMulti(v ...[]T) {
 //	c.AppendItem(1)
 //	c.AppendItem(2)
 func (c *Array[T]) AppendItem(v T) {
-	c.dataColumn.(Column[T]).Append(v)
+	c.items.col.Append(v)
 }
 
 // Array return a Array type for this column
