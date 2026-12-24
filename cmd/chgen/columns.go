@@ -430,6 +430,9 @@ func (r *resolver) mapTupleValue(m *types.Map, keyChType, valChType string) (col
 	if err != nil {
 		return colInfo{}, fmt.Errorf("map key: %w", err)
 	}
+	if keyInfo.isTuple || keyInfo.isNested {
+		return colInfo{}, fmt.Errorf("map key: %q is not supported", keyChType)
+	}
 	val := types.TypeString(m.Elem(), r.qual)
 	valCtor, err := r.tupleConstructor(m.Elem(), val, valChType)
 	if err != nil {
@@ -490,12 +493,14 @@ func tupleFields(st *types.Struct) (fields []*types.Var, names []string) {
 	return fields, names
 }
 
-// lookupTypeName returns the type named name in the package or the universe.
+// lookupTypeName returns the type named name in the package, or in the universe
+// when the package declares nothing with that name.
 func (r *resolver) lookupTypeName(name string) (*types.TypeName, bool) {
-	if tn, ok := r.pkg.Types.Scope().Lookup(name).(*types.TypeName); ok {
-		return tn, true
+	obj := r.pkg.Types.Scope().Lookup(name)
+	if obj == nil {
+		obj = types.Universe.Lookup(name)
 	}
-	tn, ok := types.Universe.Lookup(name).(*types.TypeName)
+	tn, ok := obj.(*types.TypeName)
 	return tn, ok
 }
 

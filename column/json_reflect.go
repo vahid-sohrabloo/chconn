@@ -771,12 +771,17 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 			continue
 		}
 		path := c.typedPaths[i]
-		if field := dest.FieldByIndex(idx); isWideNumber(field.Type()) && !c.typedBelow(path) {
+		if field := dest.FieldByIndex(idx); (isWideNumber(field.Type()) || isTupleField(field.Type(), c.typedColumns[i])) &&
+			!c.typedBelow(path) {
 			if err := scanField(c.typedColumns[i], row, field); err != nil {
 				return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
 			}
 			objects, whole = append(objects, idx), append(whole, idx)
 			continue
+		}
+		if t := dest.FieldByIndex(idx).Type(); isTupleField(t, c.typedColumns[i]) && isTypesTuple(t) && !c.typedField(path, t.NumField()) {
+			//nolint:err113
+			return nil, nil, fmt.Errorf("json: scan struct field %q: %s cannot take the paths below it", path, t)
 		}
 		col, colRow, err := objectColumn(c.typedColumns[i], row)
 		if err != nil {
@@ -793,6 +798,23 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 		}
 	}
 	return objects, whole, nil
+}
+
+// typedField reports whether a path of a field of a types.Tuple2 to types.Tuple5, one
+// with n fields, below path is typed, or one below that.
+func (c *JSON) typedField(path string, n int) bool {
+	return slices.ContainsFunc(tupleNFields[:n], func(name string) bool {
+		field := path + "." + name
+		_, ok := c.typedPathIndex[field]
+		return ok || c.typedBelow(field)
+	})
+}
+
+// isTupleField reports whether a field of type t is a types.Tuple2 to types.Tuple5 for
+// the Tuple col. It is one value, and its fields are not paths.
+func isTupleField(t reflect.Type, col ColumnCore) bool {
+	_, ok := col.(interface{ hasFieldNames() bool })
+	return ok && isTupleN(t)
 }
 
 // scanObject fills the struct dest from a row of an objectColumn.
@@ -816,7 +838,8 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 		if idx, ok := info.fields[key]; ok {
 			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
-		} else if idx, ok := info.objects[key]; ok && isWideNumber(dest.FieldByIndex(idx).Type()) {
+		} else if idx, ok := info.objects[key]; ok && (isWideNumber(dest.FieldByIndex(idx).Type()) ||
+			isTupleField(dest.FieldByIndex(idx).Type(), c.valueColumn)) {
 			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
 		} else if ok {

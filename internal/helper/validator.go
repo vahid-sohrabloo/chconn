@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
 )
@@ -270,35 +271,40 @@ func TypesInParentheses(b []byte) ([]ColumnData, error) {
 	return append(columns, colData), nil
 }
 
+// lazyRegexp returns expr as a function that compiles it on the first call.
+func lazyRegexp(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
+
 // The server writes a name that is plain without quotes, but for some words.
-var plainName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
+var plainName = lazyRegexp("^[A-Za-z_][A-Za-z0-9_]*$")
 
 // nameStyle is how the names in a type are written.
 type nameStyle struct {
-	reserved *regexp.Regexp // the plain names in quotes
-	skip     bool           // whether skip is too, as a typed path of a JSON
-	add      bool           // add quotes that are missing
-	keep     bool           // keep the order of the types of a Variant
-	asIs     bool           // take no quotes away
+	reserved func() *regexp.Regexp // the plain names in quotes
+	skip     bool                  // whether skip is too, as a typed path of a JSON
+	add      bool                  // add quotes that are missing
+	keep     bool                  // keep the order of the types of a Variant
+	asIs     bool                  // take no quotes away
 }
 
 var (
-	styleGiven = nameStyle{reserved: regexp.MustCompile("(?i)^(all|distinct|from|null|select|table|values)$"), skip: true}
+	styleGiven = nameStyle{reserved: lazyRegexp("(?i)^(all|distinct|from|null|select|table|values)$"), skip: true}
 	// versionStyles are those of ClickHouse 24.8, 25.8, 26.3 and 26.8.
 	versionStyles = [...]nameStyle{
-		{reserved: regexp.MustCompile("(?i)^(all|distinct|null|table)$"), add: true},
-		{reserved: regexp.MustCompile("(?i)^(all|distinct|null|table)$"), skip: true, add: true},
-		{reserved: regexp.MustCompile("(?i)^(all|distinct|null|select|table)$"), skip: true, add: true},
+		{reserved: lazyRegexp("(?i)^(all|distinct|null|table)$"), add: true},
+		{reserved: lazyRegexp("(?i)^(all|distinct|null|table)$"), skip: true, add: true},
+		{reserved: lazyRegexp("(?i)^(all|distinct|null|select|table)$"), skip: true, add: true},
 		{reserved: styleGiven.reserved, skip: true, add: true},
 	}
 	// styleQuoteSkips only adds the quotes of skip.
-	styleQuoteSkips = nameStyle{reserved: regexp.MustCompile("^$"), skip: true, add: true, keep: true, asIs: true}
-	skipName        = regexp.MustCompile(`(?i)\bskip\b`)
-	varyingName     = regexp.MustCompile(`(?i)\b(from|select|skip|values)\b`)
+	styleQuoteSkips = nameStyle{reserved: lazyRegexp("^$"), skip: true, add: true, keep: true, asIs: true}
+	skipName        = lazyRegexp(`(?i)\bskip\b`)
+	varyingName     = lazyRegexp(`(?i)\b(from|select|skip|values)\b`)
 )
 
 func (s *nameStyle) quotes(name []byte, jsonPath bool) bool {
-	return s.reserved.Match(name) || s.skip && jsonPath && bytes.EqualFold(name, []byte("skip"))
+	return s.reserved().Match(name) || s.skip && jsonPath && bytes.EqualFold(name, []byte("skip"))
 }
 
 // nameEscaper writes a name in backticks as the server does.
@@ -307,7 +313,7 @@ var nameEscaper = strings.NewReplacer("\\", `\\`, "`", "\\`",
 
 // QuoteName returns the name of an element of a Tuple as it is in a type.
 func QuoteName(name string) string {
-	if plainName.MatchString(name) && !styleGiven.reserved.MatchString(name) {
+	if plainName().MatchString(name) && !styleGiven.reserved().MatchString(name) {
 		return name
 	}
 	return "`" + nameEscaper.Replace(name) + "`"
@@ -327,7 +333,7 @@ func ServerType(b []byte) []byte {
 // TypeNames returns the names that the server versions give the type b, one for
 // each way of writing names, or nil if it is the same for all.
 func TypeNames(b []byte) [][]byte {
-	if bytes.IndexByte(b, '(') < 0 || !varyingName.Match(b) {
+	if bytes.IndexByte(b, '(') < 0 || !varyingName().Match(b) {
 		return nil
 	}
 	names := make([][]byte, len(versionStyles))
@@ -384,7 +390,7 @@ func NameVersions(server *shared.ServerInfo) (from, to int) {
 // QuoteSkips returns the type b with quotes around each typed path skip of a
 // JSON: 24.8 writes it without, and then reads its own name as the keyword SKIP.
 func QuoteSkips(b []byte) []byte {
-	if !bytes.Contains(b, []byte("JSON(")) || !skipName.Match(b) {
+	if !bytes.Contains(b, []byte("JSON(")) || !skipName().Match(b) {
 		return b
 	}
 	return styleQuoteSkips.write(b)
@@ -430,7 +436,7 @@ func (s *nameStyle) types(b []byte, parent string) (types [][]byte, rest []byte)
 		case '\'', '`':
 			n = quotedLen(b)
 			name := bytes.Trim(b[:n], "`")
-			if len(name) == n-2 && plainName.Match(name) && !s.asIs && !s.quotes(name, isJSON && len(t) == 0) {
+			if len(name) == n-2 && plainName().Match(name) && !s.asIs && !s.quotes(name, isJSON && len(t) == 0) {
 				t, b = append(t, name...), b[n:]
 				continue
 			}

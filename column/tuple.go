@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // TupleStruct is the interface for typed tuple columns that map to a Go struct.
@@ -158,6 +160,10 @@ func (c *Tuple) ScanValue(row int, dest reflect.Value) error {
 			dest.Elem().Set(reflect.MakeSlice(t, 0, 0))
 		case reflect.Interface:
 			dest.Elem().SetZero()
+		case reflect.Struct:
+			if isTupleN(t) && isTypesTuple(t) {
+				return fmt.Errorf("tuple: scan: %s has %d fields for 0 elements", t, t.NumField())
+			}
 		}
 		return nil
 	}
@@ -201,6 +207,9 @@ func (c *Tuple) scanMap(row int, val reflect.Value) error {
 }
 
 func (c *Tuple) scanStruct(row int, val reflect.Value) error {
+	if t := val.Type().Elem(); isTupleN(t) && row < c.NumRow() && c.scansByOrder(t) {
+		return c.scanByOrder(row, val.Elem())
+	}
 	for i, col := range c.columns {
 		colName := string(col.Name())
 		if colName == "" {
@@ -214,6 +223,42 @@ func (c *Tuple) scanStruct(row int, val reflect.Value) error {
 		err := col.Scan(row, sField.Addr().Interface())
 		if err != nil {
 			return fmt.Errorf("tuple: scan %s: %w", colName, err)
+		}
+	}
+	return nil
+}
+
+// scansByOrder reports whether Scan into t, a struct for which isTupleN is true, goes by
+// the order of the elements and not by their names. One of the package types does but for
+// hasFieldNames. Another one can have its names from the server, so one name is enough.
+func (c *Tuple) scansByOrder(t reflect.Type) bool {
+	n := t.NumField()
+	inOrder, found := n == len(c.columns), false
+	for i, col := range c.columns {
+		field := tupleNField(col.Name())
+		inOrder, found = inOrder && field == i, found || field >= 0 && field < n
+	}
+	if inOrder || !found {
+		return true // for both
+	}
+	return isTypesTuple(t) && (n != len(c.columns) || !c.hasFieldNames())
+}
+
+// scanByOrder scans the row into a struct for which isTupleN is true.
+func (c *Tuple) scanByOrder(row int, dest reflect.Value) error {
+	if n := dest.NumField(); n != len(c.columns) {
+		return fmt.Errorf("tuple: scan: %s has %d fields for %d elements", dest.Type(), n, len(c.columns))
+	}
+	for i, col := range c.columns {
+		field := dest.Field(i)
+		if field.Kind() != reflect.Struct {
+			field.SetZero() // Scan of a NULL does not change it
+		}
+		if col.onlyColumn() != nil {
+			col = tuple1ColumnFor(col, field.Type())
+		}
+		if err := col.Scan(row, field.Addr().Interface()); err != nil {
+			return fmt.Errorf("tuple: scan %d: %w", i, err)
 		}
 	}
 	return nil
@@ -272,12 +317,12 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 
 	if c.typesOf == nil || !bytes.Equal(c.typesOf, chType) {
 		of := bytes.Clone(chType)
-		types, err := helper.TypesInParentheses(of[helper.LenTupleStr : len(of)-1])
+		elements, err := helper.TypesInParentheses(of[helper.LenTupleStr : len(of)-1])
 		if err != nil {
 			return fmt.Errorf("tuple invalid types %w", err)
 		}
-		c.elementTypes, c.typesOf = types, of
-		c.escapeNames = slices.ContainsFunc(types, func(t helper.ColumnData) bool {
+		c.elementTypes, c.typesOf = elements, of
+		c.escapeNames = slices.ContainsFunc(elements, func(t helper.ColumnData) bool {
 			return len(helper.AppendJSONSting(nil, true, t.Name)) != len(t.Name)
 		})
 	}
@@ -361,6 +406,8 @@ func (c *Tuple) chconnType() string {
 	return result[:len(result)-2] + ")"
 }
 
+func (c *Tuple) hidesNull() bool { return slices.ContainsFunc(c.columns, ColumnCore.hidesNull) }
+
 func (c *Tuple) canRefuse() bool {
 	return c.refusal != refusesNever && c.findRefusal()
 }
@@ -373,25 +420,70 @@ func (c *Tuple) findRefusal() bool {
 		c.refusal == refusalVaries && slices.ContainsFunc(c.columns, ColumnCore.canRefuse)
 }
 
-// hasNames reports whether the elements have names, by which Scan finds the
-// fields of a struct.
-func (c *Tuple) hasNames() bool {
-	return slices.ContainsFunc(c.columns, func(col ColumnCore) bool { return len(col.Name()) != 0 })
+// hasFieldNames reports whether the names of the elements are those of the fields of
+// a types.TupleN, Col1 to ColN, each once and in another order. Scan finds the fields
+// by name then.
+func (c *Tuple) hasFieldNames() bool {
+	n := len(c.columns)
+	var seen [len(tupleNFields)]bool
+	sorted := true
+	for at, col := range c.columns {
+		i := tupleNField(col.Name())
+		if i < 0 || i >= n || seen[i] {
+			return false
+		}
+		seen[i] = true
+		sorted = sorted && i == at
+	}
+	return !sorted
+}
+
+var tupleNFields = [...]string{"Col1", "Col2", "Col3", "Col4", "Col5"}
+
+// tupleNField returns the index of name in tupleNFields, or -1.
+func tupleNField(name []byte) int {
+	if len(name) != 4 || string(name[:3]) != "Col" || name[3] < '1' || name[3] > '5' {
+		return -1
+	}
+	return int(name[3] - '1')
+}
+
+// isTupleN reports whether the struct t has the fields of types.Tuple2 to
+// types.Tuple5: Col1 to ColN without a tag.
+func isTupleN(t reflect.Type) bool {
+	n := t.NumField()
+	if n < 2 || n > len(tupleNFields) {
+		return false
+	}
+	for i, name := range tupleNFields[:n] {
+		if f := t.Field(i); f.Name != name || f.Tag != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// isTypesTuple reports whether t, for which isTupleN is true, is of the package types.
+func isTypesTuple(t reflect.Type) bool {
+	return t.PkgPath() == reflect.TypeFor[types.Point]().PkgPath()
 }
 
 // scanElement scans the element of a typed tuple into its field. One that can
 // hold an any goes by Scan, which converts the values and has their errors.
-func scanElement[T any](col Column[T], row int, dest *T) error {
-	if t1, ok := col.(*Tuple1[T]); ok {
-		return scanElement(t1.col1.col, row, dest) // its values are those of its column
+func scanElement[T any](c *innerColumn[T], row int, dest *T) error {
+	if t1, ok := c.col.(*Tuple1[T]); ok {
+		return scanElement(&t1.col1, row, dest) // its values are those of its column
 	}
-	if t := reflect.TypeFor[T](); (t.Kind() == reflect.Struct || holdsInterface(t)) && !isCustomColumn(col) {
+	if t := reflect.TypeFor[T](); (t.Kind() == reflect.Struct || holdsInterface(t)) && !c.custom {
 		if t.Kind() != reflect.Struct {
 			*dest = *new(T) // Scan of a NULL does not change it
 		}
-		return col.Scan(row, dest)
+		return c.col.Scan(row, dest)
 	}
-	*dest = col.Row(row)
+	*dest = c.col.Row(row)
+	if c.nulls != nil {
+		c.nulls(unsafe.Pointer(dest), row)
+	}
 	return nil
 }
 

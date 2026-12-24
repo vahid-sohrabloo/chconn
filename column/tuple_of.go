@@ -23,6 +23,8 @@ type TupleOf[T any] struct {
 	hasOthers bool
 	// scans is set when a field can hold an any.
 	scans bool
+	// nulls is nil when no field can have the value below a NULL.
+	nulls clearNull
 	// checked is set when a field can refuse a value.
 	checked bool
 	// onHeap is set when a field needs its address in the heap.
@@ -63,6 +65,8 @@ type tupleField struct {
 	canRefuse, hasSize bool
 	// scans is set when the field can hold an any.
 	scans bool
+	// elements are the fields of a Tuple2 to Tuple5 that can hold an any.
+	elements []tupleField
 }
 
 // NewTupleOf create a new tuple of Tuple(T1,T2,.....,Tn) ClickHouse data type
@@ -146,32 +150,24 @@ func (c *TupleOf[T]) setFields() error {
 			wrong = append(wrong, fmt.Sprintf("the column of field %s is nil", f.Name))
 			continue
 		}
-		if j := firstField(fieldOf, columns, i); j != i {
+		j, twice := firstField(fieldOf, columns, i)
+		if j != i {
 			wrong = append(wrong, fmt.Sprintf("fields %s and %s have the same column", fields[j].Name, f.Name))
 			continue
 		}
-		inner := unwrapTuple1(col)
-		access := inner.fieldAccessFor(inner, f.Type)
-		reflected := access.read == nil
-		if reflected {
-			access = reflectAccess(inner, f.Type)
-			c.onHeap = true
+		if twice {
+			wrong = append(wrong, fmt.Sprintf("the column of field %s has the same column twice", f.Name))
+			continue
 		}
-		if access.read == nil {
+		inner := unwrapTuple1(col)
+		field := newTupleField(inner, f)
+		c.onHeap = c.onHeap || field.reflected
+		if field.read == nil {
 			wrong = append(wrong, fmt.Sprintf("field %s is %s, but its column %T has values of type %s",
 				f.Name, f.Type, col, fieldTypes(col)))
 			continue
 		}
-		field := tupleField{
-			fieldAccess: access,
-			col:         inner,
-			name:        f.Name,
-			element:     elements[i],
-			offset:      f.Offset,
-			typ:         f.Type,
-			custom:      isCustomColumn(inner),
-			reflected:   reflected,
-		}
+		field.element = elements[i]
 		field.setChecks(f.Type)
 		c.fields[i] = field
 		c.scans = c.scans || field.scans
@@ -180,7 +176,27 @@ func (c *TupleOf[T]) setFields() error {
 	if len(wrong) > 0 {
 		return errors.New(strings.Join(wrong, "; "))
 	}
+	c.nulls = newClearNull(c, t)
 	return nil
+}
+
+// newTupleField returns the field f with its column, without a read if col does not
+// have the type of f.
+func newTupleField(col ColumnCore, f *reflect.StructField) tupleField {
+	access := col.fieldAccessFor(col, f.Type)
+	reflected := access.read == nil
+	if reflected {
+		access = reflectAccess(col, f.Type)
+	}
+	return tupleField{
+		fieldAccess: access,
+		col:         col,
+		name:        f.Name,
+		offset:      f.Offset,
+		typ:         f.Type,
+		custom:      isCustomColumn(col),
+		reflected:   reflected,
+	}
 }
 
 // elementName returns the name of the element of a field, or false for a field
@@ -210,16 +226,37 @@ func NewNestedOf[T any](columns ...ColumnCore) *Array[T] {
 // setChecks finds out how the column can refuse a value of the field, which has
 // type t, and whether Scan needs that of the column.
 func (f *tupleField) setChecks(t reflect.Type) {
-	nested, ok := f.col.(interface{ hasScans() bool })
-	f.scans = holdsInterface(t) || ok && nested.hasScans()
-	if f.reflected {
-		f.scans = false // Scan can be that of the column inside, for another type
-	}
+	f.setScans()
 	if f.custom {
 		return // what is inside can get other values than the field has
 	}
 	f.hasSize = hasFixedString(f.col)
 	f.canRefuse = t.Kind() == reflect.Interface || refusalOf(f.col) != refusesNever
+}
+
+// setScans finds out whether Scan needs that of the column. A Tuple2 to Tuple5 is
+// scanned by its elements: its own Scan goes by their names when those are Col1 to ColN,
+// and Row does not.
+func (f *tupleField) setScans() {
+	if f.reflected {
+		return // Scan can be that of the column inside, for another type
+	}
+	if nested, ok := f.col.(interface{ hasScans() bool }); ok {
+		f.scans = nested.hasScans()
+		return
+	}
+	f.scans = holdsInterface(f.typ)
+	tuple, ok := f.col.(interface{ Columns() []ColumnCore })
+	if !ok || f.custom || f.typ.Kind() != reflect.Struct {
+		return
+	}
+	for i, col := range tuple.Columns() {
+		sf := f.typ.Field(i)
+		element := newTupleField(unwrapTuple1(col), &sf)
+		element.setScans()
+		f.elements = append(f.elements, element)
+		f.scans = f.scans || element.scans
+	}
 }
 
 // hasFixedString reports whether there is a FixedString in col.
@@ -245,20 +282,21 @@ func hasFixedString(col ColumnCore) bool {
 }
 
 // firstField returns the first field that has one of the columns of field i, or
-// i, and keeps in fieldOf that they are in field i.
-func firstField(fieldOf map[ColumnCore]int, columns []ColumnCore, i int) int {
-	first := i
+// i, and whether one of them is in field i twice. It keeps in fieldOf that they are
+// in field i.
+func firstField(fieldOf map[ColumnCore]int, columns []ColumnCore, i int) (first int, twice bool) {
+	first = i
 	for _, col := range columns {
 		if !reflect.ValueOf(col).Comparable() {
 			continue
 		}
 		if j, ok := fieldOf[col]; ok {
-			first = min(first, j)
+			first, twice = min(first, j), twice || i == j
 		} else {
 			fieldOf[col] = i
 		}
 	}
-	return first
+	return first, twice
 }
 
 // columnsIn returns col and all the columns inside of it.
@@ -372,36 +410,55 @@ func (c *TupleOf[T]) Scan(row int, dest any) error {
 	switch d := dest.(type) {
 	case *T:
 		if c.scans {
-			return c.scanFields(row, d)
+			v := new(T)
+			if err := scanFields(c.fields, unsafe.Pointer(v), row); err != nil {
+				return err
+			}
+			*d = *v
+		} else {
+			*d = c.Row(row)
 		}
-		*d = c.Row(row)
+		if c.nulls != nil {
+			c.nulls(unsafe.Pointer(d), row)
+		}
 		return nil
 	case *any:
-		*d = c.Row(row)
+		v := c.Row(row)
+		if c.nulls != nil {
+			v = withoutNulls(c.nulls, row, v)
+		}
+		*d = v
 		return nil
 	}
 	return c.Tuple.Scan(row, dest)
+}
+
+func (c *TupleOf[T]) tupleFields() []tupleField {
+	return c.fields
 }
 
 func (c *TupleOf[T]) hasScans() bool {
 	return c.scans
 }
 
-// scanFields sets dest to the row, or leaves it as it is if a field has an error.
-func (c *TupleOf[T]) scanFields(row int, dest *T) error {
-	v := new(T)
-	for i := range c.fields {
-		f := &c.fields[i]
-		p := unsafe.Add(unsafe.Pointer(v), f.offset)
-		if !f.scans {
+// scanFields scans the row into the zero struct at p.
+func scanFields(fields []tupleField, p unsafe.Pointer, row int) error {
+	for i := range fields {
+		f := &fields[i]
+		p := unsafe.Add(p, f.offset)
+		var err error
+		switch {
+		case !f.scans:
 			f.rowField(p, row)
-			continue
+		case f.elements != nil:
+			err = scanFields(f.elements, p, row)
+		default:
+			err = f.col.Scan(row, reflect.NewAt(f.typ, p).Interface())
 		}
-		if err := f.col.Scan(row, reflect.NewAt(f.typ, p).Interface()); err != nil {
+		if err != nil {
 			return fmt.Errorf("tuple: scan %s: %w", f.name, err)
 		}
 	}
-	*dest = *v
 	return nil
 }
 

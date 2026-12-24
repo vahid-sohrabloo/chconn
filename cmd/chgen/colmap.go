@@ -239,6 +239,9 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 		if err != nil {
 			return colInfo{}, fmt.Errorf("map key: %w", err)
 		}
+		if keyInfo.isTuple || keyInfo.isNested {
+			return colInfo{}, fmt.Errorf("map key: %q is not supported", keyChType)
+		}
 		valInfo, err := colMapping(valGoType, valChType)
 		if err != nil {
 			return colInfo{}, fmt.Errorf("map value: %w", err)

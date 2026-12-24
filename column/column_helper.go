@@ -43,6 +43,11 @@ type ColumnCore interface {
 	AppendAny(any) error
 	canAppend(any) bool
 	canRefuse() bool
+	// hidesNull reports whether Row can have a value that the server has below a
+	// NULL, as its type has no NULL.
+	hidesNull() bool
+	// onlyColumn is the column in a Tuple1, and nil for another column.
+	onlyColumn() ColumnCore
 	// appendsExactly tells a value of the column's own Go type from one it only
 	// converts.
 	appendsExactly(value any) bool
@@ -325,6 +330,10 @@ func (c *column) canRefuse() bool {
 	return false
 }
 
+func (c *column) hidesNull() bool { return false }
+
+func (c *column) onlyColumn() ColumnCore { return nil }
+
 // refusal is what canRefuse of a column with other columns in it answers, so that
 // it does not ask them for each row.
 type refusal uint8
@@ -379,12 +388,14 @@ type tryAppender[T any] interface {
 type innerColumn[T any] struct {
 	col    Column[T]
 	custom bool
+	// nulls is nil when Row of the column has no value below a NULL.
+	nulls clearNull
 	// try is nil for a column that has no tryAppend, or is one of the user.
 	try tryAppender[T]
 }
 
 func newInnerColumn[T any](col Column[T]) innerColumn[T] {
-	c := innerColumn[T]{col: col, custom: isCustomColumn(col)}
+	c := innerColumn[T]{col: col, custom: isCustomColumn(col), nulls: newClearNull(col, reflect.TypeFor[T]())}
 	if !c.custom { // that one has the tryAppend of the column that it embeds
 		c.try, _ = col.(tryAppender[T])
 	}

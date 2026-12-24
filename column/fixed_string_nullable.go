@@ -142,6 +142,8 @@ func (c *FixedStringNullable) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }
 
+func (c *FixedStringNullable) hidesNull() bool { return true }
+
 // RowIsNil returns true if the row is null.
 func (c *FixedStringNullable) RowIsNil(row int) bool {
 	return c.values[row] == 1
