@@ -9,7 +9,7 @@ require (
 	github.com/jackc/puddle/v2 v2.2.4
 	github.com/kelindar/bitmap v1.5.7
 	github.com/stretchr/testify v1.12.1
-	github.com/vahid-sohrabloo/fastcompress v0.3.1
+	github.com/vahid-sohrabloo/fastcompress v0.4.0
 	golang.org/x/tools v0.54.0
 )
 
