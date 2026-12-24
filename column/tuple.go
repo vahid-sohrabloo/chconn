@@ -12,6 +12,7 @@ import (
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // TupleStruct is the interface for typed tuple columns that map to a Go struct.
@@ -201,7 +202,7 @@ func (c *Tuple) scanMap(row int, val reflect.Value) error {
 }
 
 func (c *Tuple) scanStruct(row int, val reflect.Value) error {
-	if t := val.Type().Elem(); isTupleN(t) && row < c.NumRow() && (t.NumField() != len(c.columns) || !c.hasFieldNames()) {
+	if t := val.Type().Elem(); isTupleN(t) && row < c.NumRow() && c.scansByOrder(t) {
 		return c.scanByOrder(row, val.Elem())
 	}
 	for i, col := range c.columns {
@@ -222,7 +223,22 @@ func (c *Tuple) scanStruct(row int, val reflect.Value) error {
 	return nil
 }
 
-// scanByOrder scans the row into a types.Tuple2 to types.Tuple5.
+// scansByOrder reports whether Scan into t, a struct for which isTupleN is true, goes by
+// the order of the elements and not by their names. One of the package types does but for
+// hasFieldNames. Another one can have its names from the server, so one name is enough.
+func (c *Tuple) scansByOrder(t reflect.Type) bool {
+	if isTypesTuple(t) {
+		return t.NumField() != len(c.columns) || !c.hasFieldNames()
+	}
+	for _, col := range c.columns {
+		if slices.Contains(tupleNFields[:t.NumField()], string(col.Name())) {
+			return false
+		}
+	}
+	return true
+}
+
+// scanByOrder scans the row into a struct for which isTupleN is true.
 func (c *Tuple) scanByOrder(row int, dest reflect.Value) error {
 	if n := dest.NumField(); n != len(c.columns) {
 		return fmt.Errorf("tuple: scan: %s has %d fields for %d elements", dest.Type(), n, len(c.columns))
@@ -293,12 +309,12 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 
 	if c.typesOf == nil || !bytes.Equal(c.typesOf, chType) {
 		of := bytes.Clone(chType)
-		types, err := helper.TypesInParentheses(of[helper.LenTupleStr : len(of)-1])
+		elements, err := helper.TypesInParentheses(of[helper.LenTupleStr : len(of)-1])
 		if err != nil {
 			return fmt.Errorf("tuple invalid types %w", err)
 		}
-		c.elementTypes, c.typesOf = types, of
-		c.escapeNames = slices.ContainsFunc(types, func(t helper.ColumnData) bool {
+		c.elementTypes, c.typesOf = elements, of
+		c.escapeNames = slices.ContainsFunc(elements, func(t helper.ColumnData) bool {
 			return len(helper.AppendJSONSting(nil, true, t.Name)) != len(t.Name)
 		})
 	}
@@ -431,6 +447,11 @@ func isTupleN(t reflect.Type) bool {
 		}
 	}
 	return true
+}
+
+// isTypesTuple reports whether t, for which isTupleN is true, is of the package types.
+func isTypesTuple(t reflect.Type) bool {
+	return t.PkgPath() == reflect.TypeFor[types.Point]().PkgPath()
 }
 
 // scanElement scans the element of a typed tuple into its field. One that can
