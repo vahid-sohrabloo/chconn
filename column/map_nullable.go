@@ -19,6 +19,8 @@ func NewMapNullable[K comparable, V any](
 	a := &MapNullable[K, V]{
 		valueColumn: valueColumn,
 		Map: Map[K, V]{
+			keys: keyColumn,
+			vals: valueColumn,
 			MapBase: MapBase{
 				keyColumn:     keyColumn,
 				valueColumn:   valueColumn,
@@ -36,7 +38,7 @@ func (c *MapNullable[T, V]) DataP() []map[T]*V {
 	if len(values) == 0 {
 		return values
 	}
-	keyColumnData := c.keyColumn.(Column[T]).Data()
+	keyColumnData := c.keys.Data()
 	valueColumnData := c.valueColumn.DataP()
 	var lastOffset uint64
 	for i := 0; i < c.offsetColumn.numRow; i++ {
@@ -63,7 +65,7 @@ func (c *MapNullable[T, V]) RowP(row int) map[T]*V {
 	if row != 0 {
 		lastOffset = c.offsetColumn.Row(row - 1)
 	}
-	keyColumn := c.keyColumn.(Column[T])
+	keyColumn := c.keys
 	val := make(map[T]*V)
 	offset := c.offsetColumn.Row(row)
 	for i := lastOffset; i < offset; i++ {
@@ -75,7 +77,7 @@ func (c *MapNullable[T, V]) RowP(row int) map[T]*V {
 func (c *MapNullable[K, V]) AppendP(v map[K]*V) {
 	c.AppendLen(len(v))
 	for k, d := range v {
-		c.keyColumn.(Column[K]).Append(k)
+		c.keys.Append(k)
 		c.valueColumn.AppendP(d)
 	}
 }

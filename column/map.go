@@ -9,6 +9,10 @@ import (
 // Map in clickhouse actually is a array of pair(K,V)
 type Map[K comparable, V any] struct {
 	MapBase
+	// keys and vals are keyColumn and valueColumn: finding the methods of these as
+	// a Column takes a while.
+	keys Column[K]
+	vals Column[V]
 }
 
 // NewMap create a new map column of Map(K,V) ClickHouse data type
@@ -17,6 +21,8 @@ func NewMap[K comparable, V any](
 	valueColumn Column[V],
 ) *Map[K, V] {
 	a := &Map[K, V]{
+		keys: keyColumn,
+		vals: valueColumn,
 		MapBase: MapBase{
 			keyColumn:     keyColumn,
 			valueColumn:   valueColumn,
@@ -34,8 +40,8 @@ func (c *Map[K, V]) Data() []map[K]V {
 	if len(offsets) == 0 {
 		return values
 	}
-	keyColumnData := c.keyColumn.(Column[K]).Data()
-	valueColumnData := c.valueColumn.(Column[V]).Data()
+	keyColumnData := c.keys.Data()
+	valueColumnData := c.vals.Data()
 	var lastOffset uint64
 	for i, offset := range offsets {
 		val := make(map[K]V)
@@ -73,8 +79,8 @@ func (c *Map[K, V]) Row(row int) map[K]V {
 	if row != 0 {
 		lastOffset = c.offsetColumn.Row(row - 1)
 	}
-	keyColumn := c.keyColumn.(Column[K])
-	valueColumn := c.valueColumn.(Column[V])
+	keyColumn := c.keys
+	valueColumn := c.vals
 
 	val := make(map[K]V)
 	offset := c.offsetColumn.Row(row)
@@ -136,8 +142,8 @@ func changeAny(val reflect.Value, change func(any) any) {
 func (c *Map[K, V]) Append(v map[K]V) {
 	c.AppendLen(len(v))
 	for k, d := range v {
-		c.keyColumn.(Column[K]).Append(unhashed(k))
-		c.valueColumn.(Column[V]).Append(d)
+		c.keys.Append(unhashed(k))
+		c.vals.Append(d)
 	}
 }
 
@@ -151,7 +157,7 @@ func (c *Map[K, V]) canAppend(value any) bool {
 }
 
 func (c *Map[K, V]) tryAppend(v map[K]V) error {
-	keyColumn, valueColumn := c.keyColumn.(Column[K]), c.valueColumn.(Column[V])
+	keyColumn, valueColumn := c.keys, c.vals
 	start := keyColumn.NumRow()
 	for k, d := range v {
 		if err := tryAppend(keyColumn, unhashed(k)); err != nil {
@@ -185,20 +191,20 @@ func (c *Map[K, V]) AppendMulti(val ...map[K]V) {
 	for _, v := range val {
 		c.AppendLen(len(v))
 		for k, d := range v {
-			c.keyColumn.(Column[K]).Append(unhashed(k))
-			c.valueColumn.(Column[V]).Append(d)
+			c.keys.Append(unhashed(k))
+			c.vals.Append(d)
 		}
 	}
 }
 
 // KeyColumn return the key column
 func (c *Map[K, V]) KeyColumn() Column[K] {
-	return c.keyColumn.(Column[K])
+	return c.keys
 }
 
 // ValueColumn return the value column
 func (c *Map[K, V]) ValueColumn() Column[V] {
-	return c.valueColumn.(Column[V])
+	return c.vals
 }
 
 // Array return a Array type for this column

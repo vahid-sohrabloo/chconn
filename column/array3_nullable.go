@@ -19,6 +19,7 @@ func NewArray3Nullable[T any](dataColumn *Array2Nullable[T]) *Array3Nullable[T] 
 		dataColumn: dataColumn,
 		Array3: Array3[T]{
 			rtype: rtype,
+			items: dataColumn,
 			ArrayBase: ArrayBase{
 				dataColumn:      dataColumn,
 				offsetColumn:    New[uint64](),
