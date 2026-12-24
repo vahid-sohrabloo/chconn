@@ -208,23 +208,23 @@ func (c *Tuple4[T, T1, T2, T3, T4]) canAppend(value any) bool {
 	}
 }
 
+// tryAppend appends a row, or nothing if a column refuses its value. That one is then as
+// it was, so its rows are those that the others had too.
 func (c *Tuple4[T, T1, T2, T3, T4]) tryAppend(v T) error {
 	t := tuple4Value[T1, T2, T3, T4](v)
-	start := c.NumRow()
 	if err := c.col1.tryAppend(t.Col1); err != nil {
-		c.Remove(start)
 		return fmt.Errorf("could not append col1: %w", err)
 	}
 	if err := c.col2.tryAppend(t.Col2); err != nil {
-		c.Remove(start)
+		c.Remove(c.col2.col.NumRow())
 		return fmt.Errorf("could not append col2: %w", err)
 	}
 	if err := c.col3.tryAppend(t.Col3); err != nil {
-		c.Remove(start)
+		c.Remove(c.col3.col.NumRow())
 		return fmt.Errorf("could not append col3: %w", err)
 	}
 	if err := c.col4.tryAppend(t.Col4); err != nil {
-		c.Remove(start)
+		c.Remove(c.col4.col.NumRow())
 		return fmt.Errorf("could not append col4: %w", err)
 	}
 	return nil

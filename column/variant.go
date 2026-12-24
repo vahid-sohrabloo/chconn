@@ -500,11 +500,11 @@ func holdsTimes(t reflect.Type) bool {
 // appendTo appends the value to a member, and a row for it: a Tuple does not
 // add its own.
 func (c *Variant) appendTo(col ColumnCore, value any) error {
-	rows := c.NumRow()
+	rows := len(c.discriminators.values)
 	if err := col.AppendAny(value); err != nil {
 		return err
 	}
-	if c.NumRow() == rows {
+	if len(c.discriminators.values) == rows {
 		c.AppendDiscriminators(col.getLocationInParent())
 	}
 	return nil
