@@ -124,6 +124,26 @@ func TestListScanValueBelowNull(t *testing.T) {
 			func(t *testing.T, c ColumnCore) { requireScan(t, c, []pair{want}) },
 		},
 		{
+			"Tuple1 in a Tuple into a slice", func(n *BaseNullable[int64]) ColumnCore { return NewTuple(NewTuple1(n)) },
+			"Tuple(Tuple(Nullable(Int64)))", []any{nil},
+			func(t *testing.T, c ColumnCore) { requireScan(t, c, []int64{0}); requireScan(t, c, []any{int64(0)}) },
+		},
+		{
+			"Tuple1 of an Array in a Tuple into a slice", func(n *BaseNullable[int64]) ColumnCore {
+				return NewTuple(NewTuple1(n.Array()))
+			},
+			"Tuple(Tuple(Array(Nullable(Int64))))", []any{[]*int64{nil}},
+			func(t *testing.T, c ColumnCore) { requireScan(t, c, [][]int64{{0}}) },
+		},
+		{
+			"Tuple1 in a Map", func(n *BaseNullable[int64]) ColumnCore { return NewMap[string, int64](NewString(), NewTuple1(n)) },
+			"Map(String, Tuple(Nullable(Int64)))", map[string]any{"k": nil},
+			func(t *testing.T, c ColumnCore) {
+				type named map[string]int64
+				requireScan(t, c, named{"k": 0})
+			},
+		},
+		{
 			"Nested in Tuple2", func(n *BaseNullable[int64]) ColumnCore {
 				return NewTuple2[types.Tuple2[[]pair, int64]](NewNested2[pair](n, New[int64]()), New[int64]())
 			},
@@ -140,4 +160,27 @@ func TestListScanValueBelowNull(t *testing.T) {
 			tt.scan(t, c)
 		})
 	}
+}
+
+// The same for a NULL inside the key of a Map.
+func TestMapScanKeyBelowNull(t *testing.T) {
+	type (
+		pair  = types.Tuple2[int64, int64]
+		named map[pair]string
+		outer = types.Tuple2[map[pair]string, int64]
+	)
+	null := New[int64]().Nullable()
+	m := NewMap[pair, string](NewTuple2[pair](null, New[int64]()), NewString())
+	c := withType(t, NewTuple2[outer](m, New[int64]()), "Tuple(Map(Tuple(Nullable(Int64), Int64), String), Int64)")
+	require.NoError(t, m.KeyColumn().AppendAny([]any{nil, int64(7)}))
+	m.ValueColumn().Append("v")
+	m.AppendLen(1)
+	require.NoError(t, c.Columns()[1].AppendAny(int64(1)))
+	putBelowNull(t, null)
+
+	want := map[pair]string{{Col2: 7}: "v"}
+	requireScan(t, m, want)
+	requireScan[any](t, m, want)
+	requireScan(t, m, named(want))
+	requireScan(t, c, outer{Col1: want, Col2: 1})
 }

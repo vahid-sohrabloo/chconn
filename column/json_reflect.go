@@ -779,7 +779,7 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 			objects, whole = append(objects, idx), append(whole, idx)
 			continue
 		}
-		if t := dest.FieldByIndex(idx).Type(); isTupleField(t, c.typedColumns[i]) && isTypesTuple(t) && !c.typedField(path) {
+		if t := dest.FieldByIndex(idx).Type(); isTupleField(t, c.typedColumns[i]) && isTypesTuple(t) && !c.typedField(path, t.NumField()) {
 			//nolint:err113
 			return nil, nil, fmt.Errorf("json: scan struct field %q: %s cannot take the paths below it", path, t)
 		}
@@ -800,10 +800,10 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 	return objects, whole, nil
 }
 
-// typedField reports whether a path of a field of a types.Tuple2 to types.Tuple5 below
-// path is typed.
-func (c *JSON) typedField(path string) bool {
-	return slices.ContainsFunc(tupleNFields[:], func(name string) bool {
+// typedField reports whether a path of a field of a types.Tuple2 to types.Tuple5, one
+// with n fields, below path is typed.
+func (c *JSON) typedField(path string, n int) bool {
+	return slices.ContainsFunc(tupleNFields[:n], func(name string) bool {
 		_, ok := c.typedPathIndex[path+"."+name]
 		return ok
 	})

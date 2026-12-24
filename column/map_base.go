@@ -83,7 +83,7 @@ func (c *MapBase) AppendLen(v int) {
 	c.offsetColumn.Append(c.offset)
 }
 
-func (c *MapBase) hidesNull() bool { return c.valueColumn.hidesNull() }
+func (c *MapBase) hidesNull() bool { return c.keyColumn.hidesNull() || c.valueColumn.hidesNull() }
 
 func (c *MapBase) canRefuse() bool {
 	return c.refusal != refusesNever && c.findRefusal()
@@ -421,7 +421,8 @@ func (s *itemScanner) scan(col ColumnCore, row int) (reflect.Value, error) {
 				return v, nil
 			}
 			dest := reflect.New(vt)
-			return dest.Elem(), col.Scan(row, dest.Interface())
+			// Scan of a Tuple1 can be for the whole tuple, and v is the value in it.
+			return dest.Elem(), unwrapTuple1(col).Scan(row, dest.Interface())
 		}
 	}
 	dest := reflect.New(s.t)

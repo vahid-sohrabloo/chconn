@@ -81,4 +81,9 @@ func TestJSONTupleWithPathBelowIntoTuple2(t *testing.T) {
 	require.NoError(t, c.AppendAny(map[string]any{"p": []any{"a", int64(7)}, "p.Col2": int64(1)}))
 	require.NoError(t, c.Scan(0, &got))
 	require.Equal(t, pair{Col2: 1}, got.P)
+
+	// A types.Tuple2 has no Col5.
+	c = typedJSON(t, "JSON(p Tuple(name String, n Int64), p.Col5 Int64)")
+	require.NoError(t, c.AppendAny(map[string]any{"p": []any{"a", int64(7)}, "p.Col5": int64(1)}))
+	require.ErrorContains(t, c.Scan(0, &got), `"p"`)
 }

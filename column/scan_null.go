@@ -33,7 +33,8 @@ func newClearNull(col ColumnCore, t reflect.Type) clearNull {
 		keyAndValue() (key, value ColumnCore)
 		scanRowAny(row int) any
 	}: // a Map
-		if _, value := c.keyAndValue(); t.Kind() != reflect.Map || newClearNull(value, t.Elem()) == nil {
+		key, value := c.keyAndValue()
+		if t.Kind() != reflect.Map || newClearNull(key, t.Key()) == nil && newClearNull(value, t.Elem()) == nil {
 			return nil
 		}
 		return func(p unsafe.Pointer, row int) {
@@ -96,6 +97,9 @@ func clearFields(n int, field func(i int) (col ColumnCore, t reflect.Type, offse
 
 // withoutNulls returns v, the value of the row, with the zero value for each NULL.
 func withoutNulls[T any](nulls clearNull, row int, v T) T {
+	if nulls == nil {
+		return v
+	}
 	p := new(T)
 	*p = v
 	nulls(unsafe.Pointer(p), row)
