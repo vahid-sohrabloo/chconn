@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"slices"
 )
 
 // Array is a column of Array(T) ClickHouse data type
@@ -144,15 +145,26 @@ func (c *Array[T]) canAppend(value any) bool {
 // holdsInterface reports whether values of t can hold values of different
 // types: t is an interface, or a slice, array, pointer or map of one.
 func holdsInterface(t reflect.Type) bool {
+	return holdsInterfaceIn(t, nil)
+}
+
+// holdsInterfaceIn is holdsInterface for a type in the named types outer, as only
+// those can hold themselves.
+func holdsInterfaceIn(t reflect.Type, outer []reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Interface:
 		return true
-	case reflect.Slice, reflect.Array, reflect.Pointer:
-		return holdsInterface(t.Elem())
-	case reflect.Map:
-		return holdsInterface(t.Key()) || holdsInterface(t.Elem())
+	case reflect.Slice, reflect.Array, reflect.Pointer, reflect.Map:
+	default:
+		return false
 	}
-	return false
+	if t.Name() != "" {
+		if slices.Contains(outer, t) {
+			return false
+		}
+		outer = append(outer, t)
+	}
+	return t.Kind() == reflect.Map && holdsInterfaceIn(t.Key(), outer) || holdsInterfaceIn(t.Elem(), outer)
 }
 
 func (c *Array[T]) appendsExactly(value any) bool {

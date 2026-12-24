@@ -344,3 +344,36 @@ func TestCustomColumnInTuple1Refused(t *testing.T) {
 	require.NoError(t, m.ValidateInsert())
 	require.Equal(t, 1, m.NumRow())
 }
+
+// path and tree are types that hold themselves.
+type (
+	path []path
+	tree map[string]tree
+)
+
+type pathColumn struct{ *column.Base[int64] }
+
+func (c pathColumn) Append(v path)    { c.Base.Append(int64(len(v))) }
+func (c pathColumn) Row(row int) path { return make(path, c.Base.Row(row)) }
+
+type treeColumn struct{ *column.String }
+
+func (c treeColumn) Append(v tree) {
+	for k := range v {
+		c.String.Append(k)
+	}
+}
+func (c treeColumn) Row(row int) tree { return tree{c.String.Row(row): nil} }
+
+func TestTupleOfRecursiveType(t *testing.T) {
+	type row struct {
+		Path path
+		Tree tree
+	}
+	c := column.NewTupleOf[row](pathColumn{column.New[int64]()}, treeColumn{column.NewString()})
+	want := row{path{nil, nil}, tree{"a": nil}}
+	require.NoError(t, c.AppendAny(want))
+	var got row
+	require.NoError(t, c.Scan(0, &got))
+	assert.Equal(t, want, got)
+}
