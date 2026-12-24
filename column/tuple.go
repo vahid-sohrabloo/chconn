@@ -243,6 +243,7 @@ func (c *Tuple) scanSlice(row int, val reflect.Value) error {
 	list := reflect.MakeSlice(val.Elem().Type(), len(c.columns), len(c.columns))
 	items := itemScanner{t: list.Type().Elem()}
 	for i, col := range c.columns {
+		items.checked = false // that was another column
 		item, err := items.scan(col, row)
 		if err != nil {
 			return fmt.Errorf("tuple: scan %d: %w", i, err)
@@ -434,17 +435,17 @@ func isTupleN(t reflect.Type) bool {
 
 // scanElement scans the element of a typed tuple into its field. One that can
 // hold an any goes by Scan, which converts the values and has their errors.
-func scanElement[T any](col Column[T], row int, dest *T) error {
-	if t1, ok := col.(*Tuple1[T]); ok {
-		return scanElement(t1.col1.col, row, dest) // its values are those of its column
+func scanElement[T any](c *innerColumn[T], row int, dest *T) error {
+	if t1, ok := c.col.(*Tuple1[T]); ok {
+		return scanElement(&t1.col1, row, dest) // its values are those of its column
 	}
-	if t := reflect.TypeFor[T](); (t.Kind() == reflect.Struct || holdsInterface(t)) && !isCustomColumn(col) {
+	if t := reflect.TypeFor[T](); (t.Kind() == reflect.Struct || holdsInterface(t)) && !c.custom {
 		if t.Kind() != reflect.Struct {
 			*dest = *new(T) // Scan of a NULL does not change it
 		}
-		return col.Scan(row, dest)
+		return c.col.Scan(row, dest)
 	}
-	*dest = col.Row(row)
+	*dest = c.scanRow(row)
 	return nil
 }
 

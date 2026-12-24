@@ -1,0 +1,143 @@
+package column
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/types"
+)
+
+// putBelowNull puts 99 below the only row of c, a NULL.
+func putBelowNull(t *testing.T, c *BaseNullable[int64]) {
+	t.Helper()
+	require.Equal(t, 1, c.NumRow())
+	require.True(t, c.RowIsNil(0))
+	c.dataColumn.values[0] = 99
+}
+
+// The server can have any value below a NULL. Scan into a field that has no NULL gives
+// the zero value, as Scan of the Nullable does.
+func TestTupleScanValueBelowNull(t *testing.T) {
+	type pair = types.Tuple2[int64, int64]
+	newNull := func() *BaseNullable[int64] { return New[int64]().Nullable() }
+	row := []any{nil, int64(7)}
+
+	for _, chType := range []string{
+		"Tuple(Nullable(Int64), Int64)", "Tuple(Col1 Nullable(Int64), Col2 Int64)", "Tuple(a Nullable(Int64), b Int64)",
+	} {
+		null := newNull()
+		c := withType(t, NewTuple2[pair](null, New[int64]()), chType, row)
+		putBelowNull(t, null)
+		got := pair{Col1: 5, Col2: 5}
+		require.NoError(t, c.Scan(0, &got))
+		assert.Equal(t, pair{Col2: 7}, got, chType)
+	}
+
+	null := newNull()
+	one := withType(t, NewTuple2[pair](NewTuple1(null), New[int64]()), "Tuple(Tuple(Nullable(Int64)), Int64)", row)
+	putBelowNull(t, null)
+	requireScan(t, one, pair{Col2: 7})
+
+	type outer = types.Tuple2[pair, int64]
+	null = newNull()
+	two := withType(t, NewTuple2[outer](NewTuple2[pair](null, New[int64]()), New[int64]()),
+		"Tuple(Tuple(Nullable(Int64), Int64), Int64)", []any{row, int64(1)})
+	putBelowNull(t, null)
+	requireScan(t, two, outer{Col1: pair{Col2: 7}, Col2: 1})
+
+	type fields struct {
+		Skip string `db:"-"`
+		A    int64
+		P    *int64
+		In   pair
+		List []int64
+		M    map[string]int64
+	}
+	nulls := []*BaseNullable[int64]{newNull(), newNull(), newNull(), newNull(), newNull()}
+	of := NewTupleOf[fields](nulls[0], nulls[1], NewTuple2[pair](nulls[2], New[int64]()), nulls[3].Array(),
+		NewMap[string, int64](NewString(), nulls[4]))
+	withType(t, of, "Tuple(Nullable(Int64), Nullable(Int64), Tuple(Nullable(Int64), Int64), "+
+		"Array(Nullable(Int64)), Map(String, Nullable(Int64)))",
+		[]any{nil, nil, row, []*int64{nil}, map[string]*int64{"k": nil}})
+	for _, null := range nulls {
+		putBelowNull(t, null)
+	}
+	want := fields{In: pair{Col2: 7}, List: []int64{0}, M: map[string]int64{"k": 0}}
+	requireScan(t, of, want)
+	requireScan[any](t, of, want)
+}
+
+// The same for the elements of an Array and the values of a Map, also in a tuple.
+func TestListScanValueBelowNull(t *testing.T) {
+	type pair = types.Tuple2[int64, int64]
+	const chPair = "Tuple(Nullable(Int64), Int64)"
+	want := pair{Col2: 7}
+	row := []any{nil, int64(7)}
+	for _, tt := range []struct {
+		name string
+		col  func(null *BaseNullable[int64]) ColumnCore
+		typ  string
+		row  any
+		scan func(t *testing.T, c ColumnCore)
+	}{
+		{
+			"Array of a Nullable", func(n *BaseNullable[int64]) ColumnCore { return NewArray[int64](n) },
+			"Array(Nullable(Int64))", []*int64{nil},
+			func(t *testing.T, c ColumnCore) { requireScan(t, c, []int64{0}); requireScan[any](t, c, []int64{0}) },
+		},
+		{
+			"Nested", func(n *BaseNullable[int64]) ColumnCore { return NewNested2[pair](n, New[int64]()) },
+			"Array(" + chPair + ")", []any{row},
+			func(t *testing.T, c ColumnCore) { requireScan(t, c, []pair{want}) },
+		},
+		{
+			"Array2", func(n *BaseNullable[int64]) ColumnCore { return NewNested2[pair](n, New[int64]()).Array() },
+			"Array(Array(" + chPair + "))", []any{[]any{row}},
+			func(t *testing.T, c ColumnCore) { requireScan(t, c, [][]pair{{want}}) },
+		},
+		{
+			"Array3", func(n *BaseNullable[int64]) ColumnCore { return NewNested2[pair](n, New[int64]()).Array().Array() },
+			"Array(Array(Array(" + chPair + ")))", []any{[]any{[]any{row}}},
+			func(t *testing.T, c ColumnCore) { requireScan(t, c, [][][]pair{{{want}}}) },
+		},
+		{
+			"Map", func(n *BaseNullable[int64]) ColumnCore {
+				return NewMap[string, pair](NewString(), NewTuple2[pair](n, New[int64]()))
+			},
+			"Map(String, " + chPair + ")", map[string]any{"k": row},
+			func(t *testing.T, c ColumnCore) {
+				type named map[string]pair
+				requireScan(t, c, map[string]pair{"k": want})
+				requireScan(t, c, named{"k": want})
+			},
+		},
+		{
+			"MapNullable", func(n *BaseNullable[int64]) ColumnCore { return NewMapNullable[string, int64](NewString(), n) },
+			"Map(String, Nullable(Int64))", map[string]*int64{"k": nil},
+			func(t *testing.T, c ColumnCore) { requireScan(t, c, map[string]int64{"k": 0}) },
+		},
+		{
+			"Tuple into a slice", func(n *BaseNullable[int64]) ColumnCore { return NewTuple(NewTuple2[pair](n, New[int64]())) },
+			"Tuple(" + chPair + ")", []any{row},
+			func(t *testing.T, c ColumnCore) { requireScan(t, c, []pair{want}) },
+		},
+		{
+			"Nested in Tuple2", func(n *BaseNullable[int64]) ColumnCore {
+				return NewTuple2[types.Tuple2[[]pair, int64]](NewNested2[pair](n, New[int64]()), New[int64]())
+			},
+			"Tuple(Array(" + chPair + "), Int64)", []any{[]any{row}, int64(1)},
+			func(t *testing.T, c ColumnCore) {
+				requireScan(t, c, types.Tuple2[[]pair, int64]{Col1: []pair{want}, Col2: 1})
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			null := New[int64]().Nullable()
+			c := withType(t, tt.col(null), tt.typ, tt.row)
+			putBelowNull(t, null)
+			tt.scan(t, c)
+		})
+	}
+}

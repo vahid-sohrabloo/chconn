@@ -56,14 +56,31 @@ func (c *Map[K, V]) Data() []map[K]V {
 func (c *Map[K, V]) Scan(row int, dest any) error {
 	switch v := dest.(type) {
 	case *map[K]V:
-		*v = c.Row(row)
+		*v = c.scanRow(row)
 		return nil
 	case *any:
-		*v = c.Row(row)
+		*v = c.scanRow(row)
 		return nil
 	default:
 		return c.MapBase.Scan(row, dest)
 	}
+}
+
+// scanRow is Row, with the zero value for a NULL.
+func (c *Map[K, V]) scanRow(row int) map[K]V {
+	if c.vals.nulls {
+		val := make(map[K]V)
+		start := c.rowStart(row)
+		for i := start; i < start+c.rowLen(row); i++ {
+			val[hashable(c.keys.col.Row(i))] = c.vals.scanRow(i)
+		}
+		return val
+	}
+	return c.Row(row)
+}
+
+func (c *Map[K, V]) scanRowAny(row int) any {
+	return c.scanRow(row)
 }
 
 // Read reads all the data in current block and append to the input.

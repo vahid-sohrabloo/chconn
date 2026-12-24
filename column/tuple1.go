@@ -78,7 +78,7 @@ func (c *Tuple1[T]) Scan(row int, dest any) error {
 	if !ok || d == nil || reflect.TypeFor[T]().Kind() != reflect.Struct || row >= c.NumRow() {
 		return c.Tuple.Scan(row, dest)
 	}
-	if err := scanElement(c.col1.col, row, d); err != nil {
+	if err := scanElement(&c.col1, row, d); err != nil {
 		return fmt.Errorf("tuple: scan 0: %w", err)
 	}
 	return nil

@@ -77,13 +77,13 @@ func (c *Array2[T]) RowAny(row int) any {
 func (c *Array2[T]) Scan(row int, dest any) error {
 	switch d := dest.(type) {
 	case *[][]T:
-		*d = c.Row(row)
+		*d = c.scanRow(row)
 		return nil
 	case *any:
-		*d = c.Row(row)
+		*d = c.scanRow(row)
 		return nil
 	case sql.Scanner:
-		return d.Scan(c.Row(row))
+		return d.Scan(c.scanRow(row))
 	}
 
 	if err := c.ScanValue(row, reflect.ValueOf(dest)); err == nil {
@@ -94,6 +94,14 @@ func (c *Array2[T]) Scan(row int, dest any) error {
 		destType:   reflect.TypeOf(dest).String(),
 		columnType: "*[][]" + c.rtype.String(),
 	}
+}
+
+// scanRow is Row, with the zero value for a NULL.
+func (c *Array2[T]) scanRow(row int) [][]T {
+	if c.items.nulls {
+		return withoutNulls(c, row, c.Row(row))
+	}
+	return c.Row(row)
 }
 
 func (c *Array2[T]) Append(v [][]T) {

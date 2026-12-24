@@ -144,16 +144,16 @@ func (c *Tuple4[T, T1, T2, T3, T4]) Scan(row int, dest any) error {
 		return c.Tuple.Scan(row, dest)
 	}
 	t := tuple4Value[T1, T2, T3, T4](*d)
-	if err := scanElement(c.col1.col, row, &t.Col1); err != nil {
+	if err := scanElement(&c.col1, row, &t.Col1); err != nil {
 		return fmt.Errorf("tuple: scan 0: %w", err)
 	}
-	if err := scanElement(c.col2.col, row, &t.Col2); err != nil {
+	if err := scanElement(&c.col2, row, &t.Col2); err != nil {
 		return fmt.Errorf("tuple: scan 1: %w", err)
 	}
-	if err := scanElement(c.col3.col, row, &t.Col3); err != nil {
+	if err := scanElement(&c.col3, row, &t.Col3); err != nil {
 		return fmt.Errorf("tuple: scan 2: %w", err)
 	}
-	if err := scanElement(c.col4.col, row, &t.Col4); err != nil {
+	if err := scanElement(&c.col4, row, &t.Col4); err != nil {
 		return fmt.Errorf("tuple: scan 3: %w", err)
 	}
 	*d = T(t)

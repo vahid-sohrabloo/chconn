@@ -265,6 +265,14 @@ func (c *ArrayBase) Scan(row int, dest any) error {
 	return c.ScanValue(row, reflect.ValueOf(dest))
 }
 
+// rowStart returns the row of the first item of the row in the column inside.
+func (c *ArrayBase) rowStart(row int) int {
+	if row == 0 {
+		return 0
+	}
+	return int(c.offsetColumn.Row(row - 1))
+}
+
 func (c *ArrayBase) ScanValue(row int, dest reflect.Value) error {
 	destValue := reflect.Indirect(dest)
 	if destValue.Kind() != reflect.Slice || !destValue.CanSet() {
