@@ -136,17 +136,19 @@ func (c *TupleOf[T]) setFields() error {
 	c.fields = make([]tupleField, len(fields))
 	c.hasOthers = len(fields) != t.NumField()
 	var wrong []string
+	fieldOf := make(map[ColumnCore]int) // the first field each column is in
 	for i, col := range c.columns {
 		f := &fields[i]
-		if slices.ContainsFunc(columnsIn(col), isNilColumn) {
+		columns := columnsIn(col)
+		if slices.ContainsFunc(columns, isNilColumn) {
 			wrong = append(wrong, fmt.Sprintf("the column of field %s is nil", f.Name))
 			continue
 		}
-		inner := unwrapTuple1(col)
-		if j := slices.IndexFunc(c.fields[:i], func(f tupleField) bool { return sameColumn(f.col, inner) }); j >= 0 {
+		if j := firstField(fieldOf, columns, i); j != i {
 			wrong = append(wrong, fmt.Sprintf("fields %s and %s have the same column", fields[j].Name, f.Name))
 			continue
 		}
+		inner := unwrapTuple1(col)
 		access := inner.fieldAccessFor(inner, f.Type)
 		if access == nil {
 			access = newReflectField(inner, f.Type)
@@ -238,8 +240,21 @@ func hasFixedString(col ColumnCore) bool {
 	return false
 }
 
-func sameColumn(a, b ColumnCore) bool {
-	return a != nil && reflect.ValueOf(a).Comparable() && a == b
+// firstField returns the first field that has one of the columns of field i, or
+// i, and keeps in fieldOf that they are in field i.
+func firstField(fieldOf map[ColumnCore]int, columns []ColumnCore, i int) int {
+	first := i
+	for _, col := range columns {
+		if !reflect.ValueOf(col).Comparable() {
+			continue
+		}
+		if j, ok := fieldOf[col]; ok {
+			first = min(first, j)
+		} else {
+			fieldOf[col] = i
+		}
+	}
+	return first
 }
 
 // columnsIn returns col and all the columns inside of it.
@@ -254,6 +269,10 @@ func columnsIn(col ColumnCore) []ColumnCore {
 		if !c.withDynamicColumn {
 			inside = c.variant.columns
 		}
+	case *String:
+		inside = []ColumnCore{&c.StringBase} // which its Nullable has
+	case interface{ valuesColumn() ColumnCore }: // a Nullable or LowCardinality
+		inside = []ColumnCore{c.valuesColumn()}
 	case interface{ Column() ColumnCore }: // an Array
 		inside = []ColumnCore{c.Column()}
 	case interface {

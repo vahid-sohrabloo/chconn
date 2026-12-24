@@ -11,6 +11,7 @@ import (
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 type setupUser struct {
@@ -115,6 +116,38 @@ func TestTupleOfSetupError(t *testing.T) {
 		"field B is map[string]*int, but its column *column.Base[int64] has values of type int64; "+
 		"field C is interface {}, but its column *column.Base[int64] has values of type int64",
 		New[int64](), New[int64](), New[int64]())
+}
+
+// A column that is inside of two fields would get two values for each row.
+func TestTupleOfSameColumnInside(t *testing.T) {
+	n, s := New[int64](), NewString()
+	numbers := NewLC(n)
+	type row struct{ A, B any }
+	for name, columns := range map[string][2]ColumnCore{
+		"TupleOf":         {n, NewTupleOf[struct{ A int64 }](n)},
+		"both":            {NewTupleOf[struct{ A int64 }](n), NewTuple1(n).Array()},
+		"Tuple":           {NewTuple(NewString(), n), n},
+		"Array":           {n, n.Array()},
+		"Array3":          {n.Array().Array().Array(), n},
+		"Map key":         {n, NewMap(n, NewString())},
+		"Map value":       {NewMap(NewString(), n), n},
+		"MapNullable":     {NewMapNullable(NewString(), n.Nullable()), n},
+		"Variant":         {n, NewVariant(NewString(), n)},
+		"Dynamic":         {NewDynamic(NewString(), n), n},
+		"Nullable":        {n, n.Nullable()},
+		"Nullables":       {n.Nullable(), n.Nullable().Array()},
+		"LowCardinality":  {n, numbers},
+		"LowCardinality2": {numbers.Array(), NewLCNullable(n)},
+		"String":          {s, s.Nullable()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorContains(t, NewTupleOf[row](columns[0], columns[1]).AppendErr(), "fields A and B have the same column")
+		})
+	}
+	date, fixed, nothing := NewDate[types.Date](), NewFixedString(2), NewNothing()
+	for _, columns := range [][2]ColumnCore{{date, date.Nullable()}, {fixed, fixed.Nullable()}, {nothing, NewNothingNullable(nothing)}} {
+		require.ErrorContains(t, NewTupleOf[row](columns[0], columns[1]).AppendErr(), "fields A and B have the same column")
+	}
 }
 
 // The error comes out of every column a TupleOf can be in, and not one that

@@ -394,6 +394,10 @@ func (c *FixedStringNullable) chconnType() string {
 	return "column.FixedStringNullable"
 }
 
+func (c *FixedStringNullable) valuesColumn() ColumnCore {
+	return c.dataColumn
+}
+
 func (c *FixedStringNullable) structType() string {
 	return strings.ReplaceAll(helper.NullableTypeStr, "<type>", c.dataColumn.structType())
 }
