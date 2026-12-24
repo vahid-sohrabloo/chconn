@@ -168,12 +168,13 @@ func isObjectType(t reflect.Type) bool {
 		!reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
 }
 
-// isWideInt reports whether t is a struct that is one number, which it is at a typed
+// isWideNumber reports whether t is a struct that is one number, which it is at a typed
 // path.
-func isWideInt(t reflect.Type) bool {
+func isWideNumber(t reflect.Type) bool {
 	switch t {
 	case reflect.TypeFor[types.Int128](), reflect.TypeFor[types.Uint128](),
-		reflect.TypeFor[types.Int256](), reflect.TypeFor[types.Uint256]():
+		reflect.TypeFor[types.Int256](), reflect.TypeFor[types.Uint256](),
+		reflect.TypeFor[types.Decimal128](), reflect.TypeFor[types.Decimal256]():
 		return true
 	}
 	return false
@@ -322,7 +323,7 @@ func (c *JSON) flattenTypedObjects(
 		}
 		path := prefixed(prefix, o.path)
 		object := rv.FieldByIndex(o.index)
-		if object.CanAddr() {
+		if object.CanAddr() && !isWideNumber(object.Type()) {
 			object = object.Addr() // Value can be a method of a field's pointer
 		}
 		own, isWhole := c.objectAt(path, object.Interface())
@@ -391,7 +392,7 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 // addressed returns the value of fv for path. A struct at a typed path is a pointer
 // to it, as Value can be a method of a field's pointer.
 func (c *JSON) addressed(fv reflect.Value, path string) any {
-	if _, typed := c.typedPathIndex[path]; typed && fv.CanAddr() && isObjectType(fv.Type()) && !isWideInt(fv.Type()) {
+	if _, typed := c.typedPathIndex[path]; typed && fv.CanAddr() && isObjectType(fv.Type()) && !isWideNumber(fv.Type()) {
 		return fv.Addr().Interface()
 	}
 	return fv.Interface()
@@ -770,7 +771,7 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 			continue
 		}
 		path := c.typedPaths[i]
-		if field := dest.FieldByIndex(idx); isWideInt(field.Type()) && !c.typedBelow(path) {
+		if field := dest.FieldByIndex(idx); isWideNumber(field.Type()) && !c.typedBelow(path) {
 			if err := scanField(c.typedColumns[i], row, field); err != nil {
 				return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
 			}
@@ -815,7 +816,7 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 		if idx, ok := info.fields[key]; ok {
 			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
-		} else if idx, ok := info.objects[key]; ok && isWideInt(dest.FieldByIndex(idx).Type()) {
+		} else if idx, ok := info.objects[key]; ok && isWideNumber(dest.FieldByIndex(idx).Type()) {
 			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
 		} else if ok {

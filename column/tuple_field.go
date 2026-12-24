@@ -7,132 +7,125 @@ import (
 	"unsafe"
 )
 
-// fieldAccess moves values between a column and one field of a struct. p is the
-// address of the field, which has the type fieldAccessFor was given.
+// fieldAccess moves values between a column and one field of a struct. It is only
+// two functions, as code for each type of value that a column can have is much of
+// what the package takes to compile.
 //
-// No method keeps p: a TupleOf gives the address of a variable on the stack.
-type fieldAccess interface {
-	// readField writes the first n rows to n fields that are stride bytes apart.
-	readField(p unsafe.Pointer, stride uintptr, n int)
-	rowField(p unsafe.Pointer, row int)
-	appendField(p unsafe.Pointer)
-	// tryField is appendField for a column that can refuse the value: it returns
-	// the error, and the column is then as it was.
-	tryField(p unsafe.Pointer) error
-	fieldValue(p unsafe.Pointer) any
+// The zero value is that of a column that does not have the type of the field.
+type fieldAccess struct {
+	// read and add get the address of the field, which has the type fieldAccessFor
+	// was given. They do not keep it: a TupleOf gives that of a variable on the
+	// stack.
+	read func(p unsafe.Pointer, row int)
+	// add appends the field. With try, which it takes only when tries is set, it
+	// returns the error of a value that the column refuses, and the column is then
+	// as it was.
+	add   func(p unsafe.Pointer, try bool) error
+	tries bool
 }
 
-// rowAppender is what a fieldAccess uses of a column with values of type V.
-type rowAppender[V any] interface {
-	Row(row int) V
-	Append(v V)
-}
-
-// typedField is the access of a column with values of type V.
-type typedField[V any] struct {
-	rowAppender[V]
-	col ColumnCore
-}
-
-func (f *typedField[V]) readField(p unsafe.Pointer, stride uintptr, n int) {
+// readField writes the first n rows to n fields that are stride bytes apart.
+func (f *tupleField) readField(p unsafe.Pointer, stride uintptr, n int) {
 	for i := range n {
-		*(*V)(unsafe.Add(p, uintptr(i)*stride)) = f.Row(i)
+		f.read(unsafe.Add(p, uintptr(i)*stride), i)
 	}
 }
 
-func (f *typedField[V]) rowField(p unsafe.Pointer, row int) { *(*V)(p) = f.Row(row) }
-func (f *typedField[V]) appendField(p unsafe.Pointer)       { f.Append(*(*V)(p)) }
-func (f *typedField[V]) fieldValue(p unsafe.Pointer) any    { return *(*V)(p) }
+func (f *tupleField) rowField(p unsafe.Pointer, row int) { f.read(p, row) }
+func (f *tupleField) appendField(p unsafe.Pointer)       { _ = f.add(p, false) }
 
-func (f *typedField[V]) tryField(p unsafe.Pointer) error {
-	if c, ok := f.col.(tryAppender[V]); ok {
-		return c.tryAppend(*(*V)(p))
+func (f *tupleField) tryField(p unsafe.Pointer) error {
+	if f.tries {
+		return f.add(p, true)
 	}
-	return f.col.AppendAny(*(*V)(p))
+	return f.col.AppendAny(f.fieldValue(p))
 }
 
-// baseField is a typedField without the call through an interface.
-type baseField[T BaseType] struct {
-	typedField[T]
-	base *Base[T]
+func (f *tupleField) fieldValue(p unsafe.Pointer) any {
+	return reflect.NewAt(f.typ, p).Elem().Interface()
 }
 
-func (f *baseField[T]) rowField(p unsafe.Pointer, row int) { *(*T)(p) = f.base.Row(row) }
-func (f *baseField[T]) appendField(p unsafe.Pointer)       { f.base.Append(*(*T)(p)) }
-
-// stringField is a typedField without the call through an interface.
-type stringField[T ~string] struct {
-	typedField[T]
-	base *StringBase[T]
-}
-
-func (f *stringField[T]) rowField(p unsafe.Pointer, row int) { *(*T)(p) = f.base.Row(row) }
-func (f *stringField[T]) appendField(p unsafe.Pointer)       { f.base.Append(*(*T)(p)) }
-
-// valueField returns the access of self for a field of type t, or nil if self
-// is not a column of t. V is the type of its Row and Append.
+// valueField returns the access of self for a field of type t, if self is a
+// column of t. V is the type of its Row and Append.
 func valueField[V any](self ColumnCore, t reflect.Type) fieldAccess {
-	if c, ok := self.(rowAppender[V]); ok && t == reflect.TypeFor[V]() {
-		return &typedField[V]{c, self}
+	if t != reflect.TypeFor[V]() {
+		return fieldAccess{}
 	}
-	return nil
+	c, ok := self.(interface {
+		Row(row int) V
+		Append(v V)
+	})
+	if !ok {
+		return fieldAccess{}
+	}
+	tryer, tries := self.(tryAppender[V])
+	return fieldAccess{
+		read: func(p unsafe.Pointer, row int) { *(*V)(p) = c.Row(row) },
+		add: func(p unsafe.Pointer, try bool) error {
+			if try {
+				return tryer.tryAppend(*(*V)(p))
+			}
+			c.Append(*(*V)(p))
+			return nil
+		},
+		tries: tries,
+	}
 }
-
-// pointerColumn is what a nullable column has for values of type P.
-type pointerColumn[P any] interface {
-	RowP(row int) P
-	AppendP(v P)
-}
-
-type pointerRows[P any] struct{ pointerColumn[P] }
-
-func (c pointerRows[P]) Row(row int) P { return c.RowP(row) }
-func (c pointerRows[P]) Append(v P)    { c.AppendP(v) }
 
 // nullableField is valueField for a column that also has RowP and AppendP, of P.
 func nullableField[V, P any](self ColumnCore, t reflect.Type) fieldAccess {
-	if c, ok := self.(pointerColumn[P]); ok && t == reflect.TypeFor[P]() {
-		return &typedField[P]{pointerRows[P]{c}, self}
+	if t != reflect.TypeFor[P]() {
+		return valueField[V](self, t)
 	}
-	return valueField[V](self, t)
+	c, ok := self.(interface {
+		RowP(row int) P
+		AppendP(v P)
+	})
+	if !ok {
+		return valueField[V](self, t)
+	}
+	return fieldAccess{
+		read: func(p unsafe.Pointer, row int) { *(*P)(p) = c.RowP(row) },
+		add: func(p unsafe.Pointer, _ bool) error {
+			c.AppendP(*(*P)(p))
+			return nil
+		},
+	}
 }
-
-type anyRows struct{ ColumnCore }
-
-func (c anyRows) Row(row int) any { return c.RowAny(row) }
-
-// Append has no error to return. A TupleOf uses tryField for a field of
-// type any.
-func (c anyRows) Append(v any) { _ = c.AppendAny(v) }
 
 // anyField is valueField for a column that can be without a typed Append.
 func anyField(self ColumnCore, t reflect.Type) fieldAccess {
-	if f := valueField[any](self, t); f != nil || t != reflect.TypeFor[any]() {
+	if f := valueField[any](self, t); f.read != nil || t != reflect.TypeFor[any]() {
 		return f
 	}
-	return &typedField[any]{anyRows{self}, self}
+	return fieldAccess{
+		read: func(p unsafe.Pointer, row int) { *(*any)(p) = self.RowAny(row) },
+		add:  func(p unsafe.Pointer, _ bool) error { return self.AppendAny(*(*any)(p)) },
+	}
 }
 
-// reflectField is the access of a column of the user that has another type than
-// the column it embeds, so no code of this package is compiled for that type.
-type reflectField struct {
-	col      ColumnCore
-	typ      reflect.Type
-	row, add reflect.Value
-}
-
-// newReflectField returns nil if self has no method pair for a field of type t.
-func newReflectField(self ColumnCore, t reflect.Type) fieldAccess {
+// reflectAccess is the access of a column of the user that has another type than
+// the column it embeds, so no code of this package is compiled for that type. The
+// zero value is that of a self without a method pair for a field of type t.
+func reflectAccess(self ColumnCore, t reflect.Type) fieldAccess {
 	v := reflect.ValueOf(self)
 	for _, m := range [][2]reflect.Value{
 		{v.MethodByName("Row"), v.MethodByName("Append")},
 		{v.MethodByName("RowP"), v.MethodByName("AppendP")},
 	} {
 		if rowType(m[0]) == t && m[1].IsValid() && m[1].Type() == reflect.FuncOf([]reflect.Type{t}, nil, false) {
-			return &reflectField{col: self, typ: t, row: m[0], add: m[1]}
+			return fieldAccess{
+				read: func(p unsafe.Pointer, row int) {
+					reflect.NewAt(t, p).Elem().Set(m[0].Call([]reflect.Value{reflect.ValueOf(row)})[0])
+				},
+				add: func(p unsafe.Pointer, _ bool) error {
+					m[1].Call([]reflect.Value{reflect.NewAt(t, p).Elem()})
+					return nil
+				},
+			}
 		}
 	}
-	return nil
+	return fieldAccess{}
 }
 
 // rowType returns what a Row or RowP method returns, or nil if it is not one.
@@ -160,33 +153,20 @@ func fieldTypes(col ColumnCore) string {
 	return fmt.Sprintf("%s or %s", row, rowP)
 }
 
-func (f *reflectField) at(p unsafe.Pointer) reflect.Value { return reflect.NewAt(f.typ, p).Elem() }
-
-func (f *reflectField) readField(p unsafe.Pointer, stride uintptr, n int) {
-	for i := range n {
-		f.rowField(unsafe.Add(p, uintptr(i)*stride), i)
-	}
-}
-
-func (f *reflectField) rowField(p unsafe.Pointer, row int) {
-	f.at(p).Set(f.row.Call([]reflect.Value{reflect.ValueOf(row)})[0])
-}
-
-func (f *reflectField) appendField(p unsafe.Pointer) { f.add.Call([]reflect.Value{f.at(p)}) }
-
-func (f *reflectField) tryField(p unsafe.Pointer) error {
-	return f.col.AppendAny(f.at(p).Interface())
-}
-
-func (f *reflectField) fieldValue(p unsafe.Pointer) any { return f.at(p).Interface() }
-
 // The fieldAccessFor methods. A column of the user that embeds one of these
 // columns has its method too: self is the column of the user, so its own Row and
 // Append are used.
 
 func (c *Base[T]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
 	if self == ColumnCore(c) && t == reflect.TypeFor[T]() {
-		return &baseField[T]{typedField[T]{c, c}, c}
+		// Without the calls through an interface.
+		return fieldAccess{
+			read: func(p unsafe.Pointer, row int) { *(*T)(p) = c.Row(row) },
+			add: func(p unsafe.Pointer, _ bool) error {
+				c.Append(*(*T)(p))
+				return nil
+			},
+		}
 	}
 	return valueField[T](self, t)
 }
@@ -207,7 +187,14 @@ func (c *StringBase[T]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAcc
 	switch self.(type) {
 	case *String, *StringBase[T]:
 		if t == reflect.TypeFor[T]() {
-			return &stringField[T]{typedField[T]{c, c}, c}
+			// Without the calls through an interface.
+			return fieldAccess{
+				read: func(p unsafe.Pointer, row int) { *(*T)(p) = c.Row(row) },
+				add: func(p unsafe.Pointer, _ bool) error {
+					c.Append(*(*T)(p))
+					return nil
+				},
+			}
 		}
 	}
 	return valueField[T](self, t)
