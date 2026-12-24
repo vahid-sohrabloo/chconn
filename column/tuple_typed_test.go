@@ -204,14 +204,16 @@ func TestTypedTupleListWithDynamic(t *testing.T) {
 	require.Equal(t, triple{Col1: "b", Col2: "a", Col3: 2}, c.Row(1))
 }
 
-// Scan into the struct of a typed tuple goes by the names, if one is that of a field.
+// Scan into the struct of a typed tuple goes by the names, if all are those of the fields.
 func TestTypedTupleScanNames(t *testing.T) {
 	type pair = types.Tuple2[int64, int64]
 	for chType, want := range map[string]pair{
 		"Tuple(Int64, Int64)":            {Col1: 10, Col2: 20},
 		"Tuple(Col1 Int64, Col2 Int64)":  {Col1: 10, Col2: 20},
 		"Tuple(Col2 Int64, Col1 Int64)":  {Col1: 20, Col2: 10},
-		"Tuple(Col1 Int64, other Int64)": {Col1: 10, Col2: 99},
+		"Tuple(Col1 Int64, other Int64)": {Col1: 10, Col2: 20},
+		"Tuple(Col2 Int64, other Int64)": {Col1: 10, Col2: 20},
+		"Tuple(Col3 Int64, Col1 Int64)":  {Col1: 10, Col2: 20},
 		"Tuple(one Int64, other Int64)":  {Col1: 10, Col2: 20},
 	} {
 		t.Run(chType, func(t *testing.T) {
@@ -458,7 +460,7 @@ func TestMapScanAnyError(t *testing.T) {
 	}
 }
 
-// Scan keeps a field that has no element, but not the value of the row before.
+// Scan keeps nothing of the row before.
 func TestTypedTupleScanReused(t *testing.T) {
 	type inner = types.Tuple2[int64, int64]
 	type row = types.Tuple2[inner, any]
@@ -470,9 +472,9 @@ func TestTypedTupleScanReused(t *testing.T) {
 	c.Append(row{Col1: inner{Col1: 3, Col2: 4}})
 	got := row{Col1: inner{Col2: 9}}
 	require.NoError(t, c.Scan(0, &got))
-	require.Equal(t, row{Col1: inner{Col1: 1, Col2: 9}, Col2: "a"}, got)
+	require.Equal(t, row{Col1: inner{Col1: 1, Col2: 2}, Col2: "a"}, got)
 	require.NoError(t, c.Scan(1, &got))
-	require.Equal(t, row{Col1: inner{Col1: 3, Col2: 9}}, got)
+	require.Equal(t, row{Col1: inner{Col1: 3, Col2: 4}}, got)
 }
 
 // A Tuple1 is looked through for the size of a FixedString.

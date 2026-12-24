@@ -33,7 +33,8 @@ func requireScan[T any](t *testing.T, col ColumnCore, want T) {
 func TestTypedTupleScanByOrder(t *testing.T) {
 	newPair := func() *Tuple2[orderPair, string, int64] { return NewTuple2[orderPair](NewString(), New[int64]()) }
 	for _, chType := range []string{
-		"Tuple(String, Int64)", "Tuple(name String, n Int64)", "Tuple(Col3 String, col1 Int64)",
+		"Tuple(String, Int64)", "Tuple(name String, n Int64)", "Tuple(Col3 String, col1 Int64)", "Tuple(Col1 String, n Int64)",
+		"Tuple(Col2 String, n Int64)",
 	} {
 		c := withType(t, newPair(), chType, orderPair{Col1: "a", Col2: 7})
 		require.Equal(t, orderPair{Col1: "a", Col2: 7}, c.Row(0), chType)
@@ -57,7 +58,7 @@ func TestTypedTupleScanByOrder(t *testing.T) {
 func TestTupleScanIntoTuple2(t *testing.T) {
 	want := orderPair{Col1: "a", Col2: 7}
 	row := []any{"a", int64(7)}
-	for _, pair := range []string{"Tuple(String, Int64)", "Tuple(name String, n Int64)"} {
+	for _, pair := range []string{"Tuple(String, Int64)", "Tuple(name String, n Int64)", "Tuple(Col2 String, n Int64)"} {
 		byType := func(chType string, values ...any) ColumnCore {
 			c, err := ColumnByType([]byte(chType), 0, false, false, "")
 			require.NoError(t, err)
@@ -93,7 +94,7 @@ func TestTupleScanIntoTuple2(t *testing.T) {
 		})
 	}
 
-	// The names that are fields go by name, as before.
+	// Names that are those of all fields go by name.
 	requireScan(t, withType(t, NewTuple(New[int64](), NewString()), "Tuple(Col2 Int64, Col1 String)", []any{int64(7), "a"}), want)
 	// An any that is NULL replaces the value before.
 	c := withType(t, NewTuple(NewVariant(NewString()), New[int64]()), "Tuple(v Variant(String), n Int64)", []any{nil, int64(7)})
@@ -106,6 +107,10 @@ func TestTupleScanIntoOtherSize(t *testing.T) {
 	c := withType(t, NewTuple(NewString(), New[int64](), New[int8]()), "Tuple(a String, b Int64, c Int8)", []any{"a", int64(7), int8(1)})
 	var pair orderPair
 	require.EqualError(t, c.Scan(0, &pair), "tuple: scan: types.Tuple2[string,int64] has 2 fields for 3 elements")
+
+	c = withType(t, NewTuple(NewString(), New[int64](), New[int8]()), "Tuple(Col1 String, Col2 Int64, Col3 Int8)",
+		[]any{"a", int64(7), int8(1)})
+	require.ErrorContains(t, c.Scan(0, &pair), "has 2 fields for 3 elements")
 
 	// The struct of a user has no order: a name without a field is left out.
 	var user struct{ X, Y, Z string }

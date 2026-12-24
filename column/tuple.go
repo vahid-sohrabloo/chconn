@@ -201,7 +201,7 @@ func (c *Tuple) scanMap(row int, val reflect.Value) error {
 }
 
 func (c *Tuple) scanStruct(row int, val reflect.Value) error {
-	if t := val.Type().Elem(); isTupleN(t) && !c.hasFieldNames(t.NumField()) && row < c.NumRow() {
+	if t := val.Type().Elem(); isTupleN(t) && row < c.NumRow() && (t.NumField() != len(c.columns) || !c.hasFieldNames()) {
 		return c.scanByOrder(row, val.Elem())
 	}
 	for i, col := range c.columns {
@@ -393,13 +393,23 @@ func (c *Tuple) findRefusal() bool {
 		c.refusal == refusalVaries && slices.ContainsFunc(c.columns, ColumnCore.canRefuse)
 }
 
-// hasFieldNames reports whether an element has the name of a field of the
-// types.TupleN with n fields, Col1 to ColN. Scan finds the fields by name then.
-func (c *Tuple) hasFieldNames(n int) bool {
-	return slices.ContainsFunc(c.columns, func(col ColumnCore) bool {
+// hasFieldNames reports whether the names of the elements are those of the fields of
+// a types.TupleN, Col1 to ColN, each once. Scan finds the fields by name then.
+func (c *Tuple) hasFieldNames() bool {
+	n := len(c.columns)
+	var seen [6]bool
+	for _, col := range c.columns {
 		name := col.Name()
-		return len(name) == 4 && string(name[:3]) == "Col" && name[3] >= '1' && int(name[3]-'0') <= n
-	})
+		if len(name) != 4 || string(name[:3]) != "Col" || name[3] < '1' || name[3] > '5' {
+			return false
+		}
+		i := int(name[3] - '0')
+		if i > n || seen[i] {
+			return false
+		}
+		seen[i] = true
+	}
+	return true
 }
 
 // isTupleN reports whether the struct t has the fields of types.Tuple2 to

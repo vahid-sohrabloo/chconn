@@ -232,7 +232,7 @@ func (f *tupleField) setChecks(t reflect.Type) {
 }
 
 // setScans finds out whether Scan needs that of the column. A Tuple2 to Tuple5 is
-// scanned by its elements: its own Scan goes by their names when one is Col1 to ColN,
+// scanned by its elements: its own Scan goes by their names when those are Col1 to ColN,
 // and Row does not.
 func (f *tupleField) setScans() {
 	if f.reflected {

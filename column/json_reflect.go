@@ -733,7 +733,7 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 // isTupleField reports whether a field of type t is a types.Tuple2 to types.Tuple5 for
 // the Tuple col. It is one value, and its fields are not paths.
 func isTupleField(t reflect.Type, col ColumnCore) bool {
-	_, ok := col.(interface{ hasFieldNames(n int) bool })
+	_, ok := col.(interface{ hasFieldNames() bool })
 	return ok && isTupleN(t)
 }
 

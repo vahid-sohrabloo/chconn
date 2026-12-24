@@ -111,10 +111,10 @@ func (c *Tuple2[T, T1, T2]) Append(v T) {
 }
 
 // Scan scans the row into dest: a *T, or what [Tuple.Scan] takes. A *T goes by the
-// order of the elements, or by their names if one is Col1 to Col2.
+// order of the elements, or by their names if those are Col1 to Col2.
 func (c *Tuple2[T, T1, T2]) Scan(row int, dest any) error {
 	d, ok := dest.(*T)
-	if !ok || d == nil || c.hasFieldNames(2) || row >= c.NumRow() {
+	if !ok || d == nil || c.hasFieldNames() || row >= c.NumRow() {
 		return c.Tuple.Scan(row, dest)
 	}
 	t := tuple2Value[T1, T2](*d)
