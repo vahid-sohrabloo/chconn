@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/kelindar/bitmap"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
@@ -46,6 +47,8 @@ func (c *ArrayBase) AppendLen(v int) {
 	c.offsetColumn.Append(c.offset)
 	c.preHookAppend()
 }
+
+func (c *ArrayBase) hidesNull() bool { return c.dataColumn.hidesNull() }
 
 func (c *ArrayBase) canRefuse() bool {
 	return c.refusal != refusesNever && c.findRefusal()
@@ -271,6 +274,16 @@ func (c *ArrayBase) rowStart(row int) int {
 		return 0
 	}
 	return int(c.offsetColumn.Row(row - 1))
+}
+
+// clearItems is the clearNull of an Array, for the slice at p with items of the size
+// that nulls is for.
+func (c *ArrayBase) clearItems(p unsafe.Pointer, row int, nulls clearNull, size uintptr) {
+	items := *(*unsafe.Pointer)(p) // the first word of a slice
+	start := c.rowStart(row)
+	for i := range c.rowStart(row+1) - start {
+		nulls(unsafe.Add(items, uintptr(i)*size), start+i)
+	}
 }
 
 func (c *ArrayBase) ScanValue(row int, dest reflect.Value) error {

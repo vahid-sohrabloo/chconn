@@ -93,6 +93,8 @@ func (c *LowCardinalityNullable[T]) RowAny(row int) any {
 	return c.RowP(row)
 }
 
+func (c *LowCardinalityNullable[T]) hidesNull() bool { return true }
+
 // RowIsNil return true if value of given row is null
 // NOTE: Row number start from zero
 func (c *LowCardinalityNullable[T]) RowIsNil(row int) bool {

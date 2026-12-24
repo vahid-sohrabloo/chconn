@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unsafe"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
@@ -44,6 +43,11 @@ type ColumnCore interface {
 	AppendAny(any) error
 	canAppend(any) bool
 	canRefuse() bool
+	// hidesNull reports whether Row can have a value that the server has below a
+	// NULL, as its type has no NULL.
+	hidesNull() bool
+	// onlyColumn is the column in a Tuple1, and nil for another column.
+	onlyColumn() ColumnCore
 	// appendsExactly tells a value of the column's own Go type from one it only
 	// converts.
 	appendsExactly(value any) bool
@@ -326,6 +330,10 @@ func (c *column) canRefuse() bool {
 	return false
 }
 
+func (c *column) hidesNull() bool { return false }
+
+func (c *column) onlyColumn() ColumnCore { return nil }
+
 // refusal is what canRefuse of a column with other columns in it answers, so that
 // it does not ask them for each row.
 type refusal uint8
@@ -380,98 +388,18 @@ type tryAppender[T any] interface {
 type innerColumn[T any] struct {
 	col    Column[T]
 	custom bool
-	// nulls is set when Row of the column can have the value below a NULL.
-	nulls bool
+	// nulls is nil when Row of the column has no value below a NULL.
+	nulls clearNull
 	// try is nil for a column that has no tryAppend, or is one of the user.
 	try tryAppender[T]
 }
 
 func newInnerColumn[T any](col Column[T]) innerColumn[T] {
-	c := innerColumn[T]{col: col, custom: isCustomColumn(col), nulls: hidesNull(col)}
+	c := innerColumn[T]{col: col, custom: isCustomColumn(col), nulls: newClearNull(col, reflect.TypeFor[T]())}
 	if !c.custom { // that one has the tryAppend of the column that it embeds
 		c.try, _ = col.(tryAppender[T])
 	}
 	return c
-}
-
-// scanRow returns the value of the row for Scan: as Row does, but with the zero value
-// for a NULL.
-func (c *innerColumn[T]) scanRow(row int) T {
-	if c.nulls {
-		return withoutNulls(c.col, row, c.col.Row(row))
-	}
-	return c.col.Row(row)
-}
-
-// hidesNull reports whether Row of col, in a type that has no NULL, can have a value
-// that the server has below a NULL. A column of the user has its own Row.
-func hidesNull(col ColumnCore) bool {
-	col = unwrapTuple1(col)
-	if isNilColumn(col) || isCustomType(col) {
-		return false
-	}
-	switch c := col.(type) {
-	case *Variant, *Dynamic: // nil for a NULL
-		return false
-	case interface{ RowIsNil(row int) bool }:
-		return true
-	case interface{ Column() ColumnCore }: // an Array
-		return hidesNull(c.Column())
-	case interface{ base() *MapBase }:
-		return hidesNull(c.base().valueColumn)
-	case interface{ Columns() []ColumnCore }: // a Tuple
-		return slices.ContainsFunc(c.Columns(), hidesNull)
-	}
-	return false
-}
-
-// withoutNulls returns v, the value of the row of col, with the zero value for each NULL.
-func withoutNulls[T any](col ColumnCore, row int, v T) T {
-	p := &v
-	clearNulls(col, row, reflect.ValueOf(p).Elem())
-	return *p
-}
-
-// clearNulls sets what is a NULL in v, the value of the row of col, to zero.
-func clearNulls(col ColumnCore, row int, v reflect.Value) {
-	col = unwrapTuple1(col)
-	if !hidesNull(col) {
-		return
-	}
-	switch c := col.(type) {
-	case interface{ RowIsNil(row int) bool }:
-		if c.RowIsNil(row) {
-			v.SetZero()
-		}
-	case interface {
-		Column() ColumnCore
-		rowStart(row int) int
-	}:
-		if v.Kind() != reflect.Slice || v.Type().Elem().Kind() == reflect.Interface {
-			return // of an ArrayBase, which has nil for a NULL
-		}
-		start := c.rowStart(row)
-		for i := range v.Len() {
-			clearNulls(c.Column(), start+i, v.Index(i))
-		}
-	case interface{ scanRowAny(row int) any }: // a Map
-		if m := reflect.ValueOf(c.scanRowAny(row)); m.Type() == v.Type() { // or it has pointers
-			v.Set(m)
-		}
-	case interface{ tupleFields() []tupleField }:
-		fields := c.tupleFields()
-		for i := range fields {
-			f := &fields[i]
-			clearNulls(f.col, row, reflect.NewAt(f.typ, unsafe.Add(v.Addr().UnsafePointer(), f.offset)).Elem())
-		}
-	case interface{ Columns() []ColumnCore }:
-		if v.Kind() != reflect.Struct {
-			return // of a Tuple, which has nil for a NULL
-		}
-		for i, col := range c.Columns() {
-			clearNulls(col, row, v.Field(i))
-		}
-	}
 }
 
 // tryAppend appends v by tryAppend of the column, or by Append when that is the

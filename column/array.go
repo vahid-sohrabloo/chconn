@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"unsafe"
 )
 
 // Array is a column of Array(T) ClickHouse data type
@@ -87,7 +88,10 @@ func (c *Array[T]) RowAny(row int) any {
 func (c *Array[T]) Scan(row int, dest any) error {
 	switch d := dest.(type) {
 	case *[]T:
-		*d = c.scanRow(row)
+		*d = c.Row(row)
+		if c.items.nulls != nil {
+			c.clearItems(unsafe.Pointer(d), row, c.items.nulls, unsafe.Sizeof((*d)[0]))
+		}
 		return nil
 	case *any:
 		*d = c.scanRow(row)
@@ -112,10 +116,11 @@ func (c *Array[T]) Scan(row int, dest any) error {
 
 // scanRow is Row, with the zero value for a NULL.
 func (c *Array[T]) scanRow(row int) []T {
-	if c.items.nulls {
-		return withoutNulls(c, row, c.Row(row))
+	v := c.Row(row)
+	if c.items.nulls != nil {
+		c.clearItems(unsafe.Pointer(&v), row, c.items.nulls, unsafe.Sizeof(v[0]))
 	}
-	return c.Row(row)
+	return v
 }
 
 // Append value for insert

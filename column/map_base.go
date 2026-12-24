@@ -83,6 +83,8 @@ func (c *MapBase) AppendLen(v int) {
 	c.offsetColumn.Append(c.offset)
 }
 
+func (c *MapBase) hidesNull() bool { return c.valueColumn.hidesNull() }
+
 func (c *MapBase) canRefuse() bool {
 	return c.refusal != refusesNever && c.findRefusal()
 }
@@ -408,8 +410,6 @@ type itemScanner struct {
 	t reflect.Type
 	// direct is the type of the last value that was assignable to t.
 	direct reflect.Type
-	// nulls is hidesNull of the column, when checked is set.
-	checked, nulls bool
 }
 
 func (s *itemScanner) scan(col ColumnCore, row int) (reflect.Value, error) {
@@ -417,19 +417,11 @@ func (s *itemScanner) scan(col ColumnCore, row int) (reflect.Value, error) {
 		vt := v.Type()
 		if vt == s.direct || vt.AssignableTo(s.t) {
 			s.direct = vt
-			switch vt.Kind() {
-			case reflect.Struct, reflect.Slice, reflect.Map:
-				if !s.checked {
-					s.checked, s.nulls = true, hidesNull(col)
-				}
-				if s.nulls {
-					p := reflect.New(vt).Elem()
-					p.Set(v)
-					clearNulls(col, row, p)
-					return p, nil
-				}
+			if vt.Kind() == reflect.Pointer || !col.hidesNull() || isCustomColumn(col) {
+				return v, nil
 			}
-			return v, nil
+			dest := reflect.New(vt)
+			return dest.Elem(), col.Scan(row, dest.Interface())
 		}
 	}
 	dest := reflect.New(s.t)

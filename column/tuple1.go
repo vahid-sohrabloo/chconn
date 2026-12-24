@@ -110,13 +110,14 @@ func tuple1ColumnFor(col ColumnCore, t reflect.Type) ColumnCore {
 
 // unwrapTuple1 returns the column in a Tuple1, which has the same values, or col.
 func unwrapTuple1(col ColumnCore) ColumnCore {
-	for {
-		c, ok := col.(interface{ onlyColumn() ColumnCore })
-		if !ok || isNilColumn(col) || isCustomType(col) {
-			return col
+	for !isNilColumn(col) {
+		inner := col.onlyColumn()
+		if inner == nil || isCustomType(col) {
+			break
 		}
-		col = c.onlyColumn()
+		col = inner
 	}
+	return col
 }
 
 func (c *Tuple1[T]) canAppend(value any) bool {

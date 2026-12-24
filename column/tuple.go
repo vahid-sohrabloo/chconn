@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
@@ -231,15 +232,16 @@ func (c *Tuple) scanStruct(row int, val reflect.Value) error {
 // the order of the elements and not by their names. One of the package types does but for
 // hasFieldNames. Another one can have its names from the server, so one name is enough.
 func (c *Tuple) scansByOrder(t reflect.Type) bool {
-	if isTypesTuple(t) {
-		return t.NumField() != len(c.columns) || !c.hasFieldNames()
+	n := t.NumField()
+	inOrder, found := n == len(c.columns), false
+	for i, col := range c.columns {
+		field := tupleNField(col.Name())
+		inOrder, found = inOrder && field == i, found || field >= 0 && field < n
 	}
-	for _, col := range c.columns {
-		if slices.Contains(tupleNFields[:t.NumField()], string(col.Name())) {
-			return false
-		}
+	if inOrder || !found {
+		return true // for both
 	}
-	return true
+	return isTypesTuple(t) && (n != len(c.columns) || !c.hasFieldNames())
 }
 
 // scanByOrder scans the row into a struct for which isTupleN is true.
@@ -252,7 +254,10 @@ func (c *Tuple) scanByOrder(row int, dest reflect.Value) error {
 		if field.Kind() != reflect.Struct {
 			field.SetZero() // Scan of a NULL does not change it
 		}
-		if err := tuple1ColumnFor(col, field.Type()).Scan(row, field.Addr().Interface()); err != nil {
+		if col.onlyColumn() != nil {
+			col = tuple1ColumnFor(col, field.Type())
+		}
+		if err := col.Scan(row, field.Addr().Interface()); err != nil {
 			return fmt.Errorf("tuple: scan %d: %w", i, err)
 		}
 	}
@@ -263,7 +268,6 @@ func (c *Tuple) scanSlice(row int, val reflect.Value) error {
 	list := reflect.MakeSlice(val.Elem().Type(), len(c.columns), len(c.columns))
 	items := itemScanner{t: list.Type().Elem()}
 	for i, col := range c.columns {
-		items.checked = false // that was another column
 		item, err := items.scan(col, row)
 		if err != nil {
 			return fmt.Errorf("tuple: scan %d: %w", i, err)
@@ -402,6 +406,8 @@ func (c *Tuple) chconnType() string {
 	return result[:len(result)-2] + ")"
 }
 
+func (c *Tuple) hidesNull() bool { return slices.ContainsFunc(c.columns, ColumnCore.hidesNull) }
+
 func (c *Tuple) canRefuse() bool {
 	return c.refusal != refusesNever && c.findRefusal()
 }
@@ -419,24 +425,28 @@ func (c *Tuple) findRefusal() bool {
 // by name then.
 func (c *Tuple) hasFieldNames() bool {
 	n := len(c.columns)
-	var seen [6]bool
+	var seen [len(tupleNFields)]bool
 	sorted := true
 	for at, col := range c.columns {
-		name := col.Name()
-		if len(name) != 4 || string(name[:3]) != "Col" || name[3] < '1' || name[3] > '5' {
-			return false
-		}
-		i := int(name[3] - '0')
-		if i > n || seen[i] {
+		i := tupleNField(col.Name())
+		if i < 0 || i >= n || seen[i] {
 			return false
 		}
 		seen[i] = true
-		sorted = sorted && i == at+1
+		sorted = sorted && i == at
 	}
 	return !sorted
 }
 
 var tupleNFields = [...]string{"Col1", "Col2", "Col3", "Col4", "Col5"}
+
+// tupleNField returns the index of name in tupleNFields, or -1.
+func tupleNField(name []byte) int {
+	if len(name) != 4 || string(name[:3]) != "Col" || name[3] < '1' || name[3] > '5' {
+		return -1
+	}
+	return int(name[3] - '1')
+}
 
 // isTupleN reports whether the struct t has the fields of types.Tuple2 to
 // types.Tuple5: Col1 to ColN without a tag.
@@ -470,7 +480,10 @@ func scanElement[T any](c *innerColumn[T], row int, dest *T) error {
 		}
 		return c.col.Scan(row, dest)
 	}
-	*dest = c.scanRow(row)
+	*dest = c.col.Row(row)
+	if c.nulls != nil {
+		c.nulls(unsafe.Pointer(dest), row)
+	}
 	return nil
 }
 

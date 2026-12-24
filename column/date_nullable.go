@@ -177,6 +177,8 @@ func (c *DateNullable[T]) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }
 
+func (c *DateNullable[T]) hidesNull() bool { return true }
+
 // RowIsNil return true if the row is null
 func (c *DateNullable[T]) RowIsNil(row int) bool {
 	return c.values[row] == 1

@@ -23,8 +23,8 @@ type TupleOf[T any] struct {
 	hasOthers bool
 	// scans is set when a field can hold an any.
 	scans bool
-	// nulls is set when a field can have the value below a NULL.
-	nulls bool
+	// nulls is nil when no field can have the value below a NULL.
+	nulls clearNull
 	// checked is set when a field can refuse a value.
 	checked bool
 	// onHeap is set when a field needs its address in the heap.
@@ -171,12 +171,12 @@ func (c *TupleOf[T]) setFields() error {
 		field.setChecks(f.Type)
 		c.fields[i] = field
 		c.scans = c.scans || field.scans
-		c.nulls = c.nulls || hidesNull(inner)
 		c.checked = c.checked || c.onHeap || field.canRefuse || field.custom
 	}
 	if len(wrong) > 0 {
 		return errors.New(strings.Join(wrong, "; "))
 	}
+	c.nulls = newClearNull(c, t)
 	return nil
 }
 
@@ -415,26 +415,22 @@ func (c *TupleOf[T]) Scan(row int, dest any) error {
 				return err
 			}
 			*d = *v
-			if c.nulls {
-				clearNulls(c, row, reflect.ValueOf(d).Elem())
-			}
-			return nil
+		} else {
+			*d = c.Row(row)
 		}
-		*d = c.scanRow(row)
+		if c.nulls != nil {
+			c.nulls(unsafe.Pointer(d), row)
+		}
 		return nil
 	case *any:
-		*d = c.scanRow(row)
+		v := c.Row(row)
+		if c.nulls != nil {
+			v = withoutNulls(c.nulls, row, v)
+		}
+		*d = v
 		return nil
 	}
 	return c.Tuple.Scan(row, dest)
-}
-
-// scanRow is Row, with the zero value for a NULL.
-func (c *TupleOf[T]) scanRow(row int) T {
-	if c.nulls {
-		return withoutNulls(c, row, c.Row(row))
-	}
-	return c.Row(row)
 }
 
 func (c *TupleOf[T]) tupleFields() []tupleField {
