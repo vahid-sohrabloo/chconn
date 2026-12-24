@@ -1,6 +1,8 @@
 package column
 
 import (
+	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -279,4 +281,42 @@ func TestMapScanEntriesOwnTheirValues(t *testing.T) {
 	gotPairs["a"].Col2[0] = 5
 	require.Equal(t, []int64{3}, gotPairs["b"].Col2)
 	requireScan(t, tuples, wantPairs)
+}
+
+// A key that Go cannot hash is an error of Scan, however deep the interface with it is.
+func TestMapScanKeyNotHashable(t *testing.T) {
+	type (
+		in    struct{ V any }
+		inner struct {
+			Name string
+			In   [1]in
+		}
+		hidden struct{ in }
+		plain  struct {
+			A int64
+			P *any
+		}
+	)
+	for typ, want := range map[reflect.Type]bool{
+		reflect.TypeFor[string](): false, reflect.TypeFor[[2]int64](): false, reflect.TypeFor[plain](): false,
+		reflect.TypeFor[any](): true, reflect.TypeFor[in](): true, reflect.TypeFor[inner](): true,
+		reflect.TypeFor[hidden](): true, reflect.TypeFor[[2]any](): true, reflect.TypeFor[fmt.Stringer](): true,
+	} {
+		for range 2 { // the second is from the cache
+			require.Equal(t, want, canHoldInterface(typ), typ)
+		}
+	}
+
+	type key struct{ A any }
+	c := NewMapBase(NewTuple(NewVariant(New[int64](), New[int64]().Array())), New[int64]())
+	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Map(Tuple(A Variant(Array(Int64), Int64)), Int64)")}))
+	for _, a := range []any{int64(1), []int64{1, 2}} {
+		require.NoError(t, c.KeyColumn().AppendAny([]any{a}))
+		require.NoError(t, c.ValueColumn().AppendAny(int64(7)))
+		c.AppendLen(1)
+	}
+	requireScan(t, c, map[key]int64{{int64(1)}: 7})
+	var got map[key]int64
+	require.ErrorContains(t, c.Scan(1, &got), "cannot be the key of a Go map")
+	require.Nil(t, got)
 }
