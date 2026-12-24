@@ -387,6 +387,7 @@ func tryAppend[T any](c Column[T], v T) error {
 // tryCustom calls add, which appends n values to a column of another package. If
 // that refuses one, the rows and the error it keeps are taken out again.
 func tryCustom(col ColumnCore, n int, add func() error) error {
+	col = unwrapTuple1(col) // a Tuple1 does not have the error of its column
 	c, _ := col.(interface {
 		AppendErr() error
 		clearAppendErr()

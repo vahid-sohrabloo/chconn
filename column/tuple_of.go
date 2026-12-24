@@ -47,6 +47,7 @@ type brokenTuple struct {
 // tupleField is a field of the struct of a TupleOf and its column.
 type tupleField struct {
 	fieldAccess
+	// col is the column in a Tuple1, which has the same values.
 	col  ColumnCore
 	name string
 	// element is the name of the element in ClickHouse: the db tag, or name.
@@ -141,9 +142,10 @@ func (c *TupleOf[T]) setFields() error {
 			wrong = append(wrong, fmt.Sprintf("the column of field %s is nil", f.Name))
 			continue
 		}
-		access := col.fieldAccessFor(col, f.Type)
+		inner := unwrapTuple1(col)
+		access := inner.fieldAccessFor(inner, f.Type)
 		if access == nil {
-			access = newReflectField(col, f.Type)
+			access = newReflectField(inner, f.Type)
 			c.onHeap = true
 		}
 		if access == nil {
@@ -153,12 +155,12 @@ func (c *TupleOf[T]) setFields() error {
 		}
 		field := tupleField{
 			fieldAccess: access,
-			col:         col,
+			col:         inner,
 			name:        f.Name,
 			element:     elements[i],
 			offset:      f.Offset,
 			typ:         f.Type,
-			custom:      isCustomColumn(col),
+			custom:      isCustomColumn(inner),
 		}
 		field.setChecks(f.Type)
 		c.fields[i] = field
