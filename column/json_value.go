@@ -183,17 +183,25 @@ func (c *JSON) flattenMap(m, out map[string]any) error {
 	return c.flattenBelow(m, out, "", 1)
 }
 
-func (c *JSON) flattenBelow(m, out map[string]any, prefix string, depth int) error {
+// flattenBelow is flattenMap for the object at the path parent, at a depth from 2.
+func (c *JSON) flattenBelow(m, out map[string]any, parent string, depth int) error {
 	if depth > maxJSONPathDepth {
 		//nolint:err113
 		return fmt.Errorf("json: objects nested more than %d deep", maxJSONPathDepth)
 	}
 	for k, v := range m {
-		path := prefix + k
+		path := k
+		if depth > 1 {
+			path = parent + "." + k
+		}
 		if nested, ok := v.(map[string]any); ok {
-			own, whole := c.objectAt(path, nested)
+			var own any
+			var whole bool
+			if len(c.typedPaths) > 0 {
+				own, whole = c.objectAt(path, nested)
+			}
 			if !whole {
-				if err := c.flattenBelow(nested, out, path+".", depth+1); err != nil {
+				if err := c.flattenBelow(nested, out, path, depth+1); err != nil {
 					return err
 				}
 			}

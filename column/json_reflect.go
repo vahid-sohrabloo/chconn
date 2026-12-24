@@ -430,9 +430,9 @@ func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, d
 	}
 	switch object := object.(type) {
 	case map[string]any:
-		return true, c.flattenBelow(object, out, path+".", depth+1)
+		return true, c.flattenBelow(object, out, path, depth+1)
 	case JSONValue:
-		return true, c.flattenBelow(object.valuesByPath, out, path+".", depth+1)
+		return true, c.flattenBelow(object.valuesByPath, out, path, depth+1)
 	}
 	return true, c.flattenStruct(v, out, path+".", depth+1)
 }
@@ -442,10 +442,14 @@ func setJSONPath(out map[string]any, path string, v any) error {
 	n := len(out)
 	out[path] = v
 	if len(out) == n {
-		//nolint:err113
-		return fmt.Errorf("json: path %q is given twice", path)
+		return errPathTwice(path)
 	}
 	return nil
+}
+
+func errPathTwice(path string) error {
+	//nolint:err113
+	return fmt.Errorf("json: path %q is given twice", path)
 }
 
 // scanIntoStruct fills the struct dest from the paths of the row that start with
