@@ -92,7 +92,8 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 		if err != nil {
 			return colInfo{}, err
 		}
-		if inner.constructor == "" {
+		// The Array of a MapNullable has the values without NULL.
+		if inner.constructor == "" || strings.HasPrefix(inner.fieldType, "*column.MapNullable[") {
 			return colInfo{}, fmt.Errorf("unsupported: %q in an Array", innerChType)
 		}
 		// Array(Nullable(T)): inner is nullable → ArrayNullable
