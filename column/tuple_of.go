@@ -146,8 +146,13 @@ func (c *TupleOf[T]) setFields() error {
 			wrong = append(wrong, fmt.Sprintf("the column of field %s is nil", f.Name))
 			continue
 		}
-		if j := firstField(fieldOf, columns, i); j != i {
+		j, twice := firstField(fieldOf, columns, i)
+		if j != i {
 			wrong = append(wrong, fmt.Sprintf("fields %s and %s have the same column", fields[j].Name, f.Name))
+			continue
+		}
+		if twice {
+			wrong = append(wrong, fmt.Sprintf("the column of field %s has the same column twice", f.Name))
 			continue
 		}
 		inner := unwrapTuple1(col)
@@ -245,20 +250,21 @@ func hasFixedString(col ColumnCore) bool {
 }
 
 // firstField returns the first field that has one of the columns of field i, or
-// i, and keeps in fieldOf that they are in field i.
-func firstField(fieldOf map[ColumnCore]int, columns []ColumnCore, i int) int {
-	first := i
+// i, and whether one of them is in field i twice. It keeps in fieldOf that they are
+// in field i.
+func firstField(fieldOf map[ColumnCore]int, columns []ColumnCore, i int) (first int, twice bool) {
+	first = i
 	for _, col := range columns {
 		if !reflect.ValueOf(col).Comparable() {
 			continue
 		}
 		if j, ok := fieldOf[col]; ok {
-			first = min(first, j)
+			first, twice = min(first, j), twice || i == j
 		} else {
 			fieldOf[col] = i
 		}
 	}
-	return first
+	return first, twice
 }
 
 // columnsIn returns col and all the columns inside of it.
