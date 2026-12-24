@@ -288,22 +288,11 @@ func (c *Variant) canAppend(value any) bool {
 	return false
 }
 
-// exactAppender is a column that can tell a value of its own Go type from one
-// it only converts.
-type exactAppender interface {
-	appendsExactly(value any) bool
-}
-
-func takesExactly(col ColumnCore, value any) bool {
-	e, ok := col.(exactAppender)
-	return ok && e.appendsExactly(value)
-}
-
 // memberForTimes returns the member that keeps the most of times, the times in
 // value, or nil if none takes it: the server lists its members by name, a Date
 // before a DateTime64.
 func (c *Variant) memberForTimes(value any, times []time.Time) ColumnCore {
-	for _, takes := range []func(ColumnCore, any) bool{takesExactly, ColumnCore.canAppend} {
+	for _, takes := range []func(ColumnCore, any) bool{ColumnCore.appendsExactly, ColumnCore.canAppend} {
 		var best ColumnCore
 		var bestScore timeScore
 		for _, col := range c.columns {
@@ -356,6 +345,19 @@ func (c *Variant) AppendAny(value any) error {
 		c.AppendNil()
 		return nil
 	}
+	if isScalar(value) {
+		// As memberFor, without what only lists and structs need.
+		for _, col := range c.columns {
+			if col.appendsExactly(value) {
+				return c.appendTo(col, value)
+			}
+		}
+		for _, col := range c.columns {
+			if col.canAppend(value) {
+				return c.appendTo(col, value)
+			}
+		}
+	}
 	var times []time.Time
 	switch v := value.(type) {
 	case time.Time:
@@ -388,12 +390,23 @@ func (c *Variant) AppendAny(value any) error {
 	return fmt.Errorf("cannot append value of type %T to Variant column. can't find a column that can accept this value", value)
 }
 
+// isScalar reports whether value is one string or number: it holds no times, and
+// is not the own Go type of a column that holdsSizes.
+func isScalar(value any) bool {
+	switch value.(type) {
+	case string, []byte, bool, float32, float64,
+		int8, int16, int32, int64, uint8, uint16, uint32, uint64:
+		return true
+	}
+	return false
+}
+
 // exactMember returns the member of the value's own Go type, or nil. Of tuples of
 // the same struct it is the one with the shortest FixedStrings.
 func (c *Variant) exactMember(value any) (best ColumnCore) {
 	bestSize := 0
 	for _, col := range c.columns {
-		if !takesExactly(col, value) {
+		if !col.appendsExactly(value) {
 			continue
 		}
 		size := 0

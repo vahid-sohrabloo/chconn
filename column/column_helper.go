@@ -42,6 +42,9 @@ type ColumnCore interface {
 	AppendAny(any) error
 	canAppend(any) bool
 	canRefuse() bool
+	// appendsExactly tells a value of the column's own Go type from one it only
+	// converts.
+	appendsExactly(value any) bool
 	FullType() string
 	Remove(n int)
 	Delete(start, end int)
@@ -306,6 +309,10 @@ func (c *column) preHookAppendMulti(n int) {
 			c.variantParent.AppendDiscriminators(c.LocationInParent)
 		}
 	}
+}
+
+func (c *column) appendsExactly(any) bool {
+	return false
 }
 
 // canRefuse reports whether the column can refuse a value of its Go type, as one
