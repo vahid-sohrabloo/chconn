@@ -96,7 +96,7 @@ func (c *Array3[T]) Scan(row int, dest any) error {
 // Append value for insert
 func (c *Array3[T]) Append(v [][][]T) {
 	if c.canRefuse() {
-		c.keepAppendErr(c.tryAppend(v))
+		keepAppendErr(&c.column, c.tryAppend(v))
 		return
 	}
 	c.AppendLen(len(v))
@@ -152,7 +152,7 @@ func (c *Array3[T]) AppendAny(value any) error {
 func (c *Array3[T]) AppendMulti(v ...[][][]T) {
 	if c.canRefuse() {
 		for _, v := range v {
-			c.keepAppendErr(c.tryAppend(v))
+			keepAppendErr(&c.column, c.tryAppend(v))
 		}
 		return
 	}

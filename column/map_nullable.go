@@ -75,7 +75,7 @@ func (c *MapNullable[T, V]) RowP(row int) map[T]*V {
 
 func (c *MapNullable[K, V]) AppendP(v map[K]*V) {
 	if c.canRefuse() {
-		c.keepAppendErr(c.tryAppendP(v))
+		keepAppendErr(&c.column, c.tryAppendP(v))
 		return
 	}
 	c.AppendLen(len(v))

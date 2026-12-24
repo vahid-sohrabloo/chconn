@@ -56,6 +56,8 @@ type tupleField struct {
 	typ     reflect.Type
 	// custom is set for a column of another package, whose Append can do anything.
 	custom bool
+	// reflected is set for one whose access is by reflectAccess.
+	reflected bool
 	// canRefuse is set when a value of the field's type can be refused, and
 	// hasSize when it can have a string for a FixedString.
 	canRefuse, hasSize bool
@@ -150,11 +152,12 @@ func (c *TupleOf[T]) setFields() error {
 		}
 		inner := unwrapTuple1(col)
 		access := inner.fieldAccessFor(inner, f.Type)
-		if access == nil {
-			access = newReflectField(inner, f.Type)
+		reflected := access.read == nil
+		if reflected {
+			access = reflectAccess(inner, f.Type)
 			c.onHeap = true
 		}
-		if access == nil {
+		if access.read == nil {
 			wrong = append(wrong, fmt.Sprintf("field %s is %s, but its column %T has values of type %s",
 				f.Name, f.Type, col, fieldTypes(col)))
 			continue
@@ -167,6 +170,7 @@ func (c *TupleOf[T]) setFields() error {
 			offset:      f.Offset,
 			typ:         f.Type,
 			custom:      isCustomColumn(inner),
+			reflected:   reflected,
 		}
 		field.setChecks(f.Type)
 		c.fields[i] = field
@@ -208,7 +212,7 @@ func NewNestedOf[T any](columns ...ColumnCore) *Array[T] {
 func (f *tupleField) setChecks(t reflect.Type) {
 	nested, ok := f.col.(interface{ hasScans() bool })
 	f.scans = holdsInterface(t) || ok && nested.hasScans()
-	if _, ok := f.fieldAccess.(*reflectField); ok {
+	if f.reflected {
 		f.scans = false // Scan can be that of the column inside, for another type
 	}
 	if f.custom {
@@ -420,7 +424,7 @@ func (c *TupleOf[T]) Append(v T) {
 			c.broken.rows.Append(0)
 			return
 		}
-		c.keepAppendErr(c.tryAppend(v))
+		keepAppendErr(&c.column, c.tryAppend(v))
 		return
 	}
 	p := noescape(unsafe.Pointer(&v))
@@ -674,7 +678,7 @@ func (c *TupleOf[T]) Elem(arrayLevel int) ColumnCore {
 }
 
 // noescape hides p from escape analysis, so the value it points to can stay on
-// the stack. fieldAccess does not keep it.
+// the stack. A fieldAccess does not keep it.
 //
 // It is NoEscape of internal/abi. The result must be a conversion to
 // unsafe.Pointer: only then does the pointer follow a stack that moves.

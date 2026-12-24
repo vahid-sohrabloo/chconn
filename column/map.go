@@ -135,7 +135,7 @@ func changeAny(val reflect.Value, change func(any) any) {
 // Append value for insert
 func (c *Map[K, V]) Append(v map[K]V) {
 	if c.canRefuse() {
-		c.keepAppendErr(c.tryAppend(v))
+		keepAppendErr(&c.column, c.tryAppend(v))
 		return
 	}
 	c.AppendLen(len(v))
@@ -188,7 +188,7 @@ func (c *Map[K, V]) AppendAny(value any) error {
 func (c *Map[K, V]) AppendMulti(val ...map[K]V) {
 	if c.canRefuse() {
 		for _, v := range val {
-			c.keepAppendErr(c.tryAppend(v))
+			keepAppendErr(&c.column, c.tryAppend(v))
 		}
 		return
 	}

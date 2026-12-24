@@ -58,7 +58,7 @@ type ColumnCore interface {
 	appendRowBinary(b []byte, row int) ([]byte, error)
 	gather(idx []int)
 	// fieldAccessFor returns how a TupleOf moves the values of self, which is the
-	// column or one that embeds it, to and from fields of type t; nil if it can't.
+	// column or one that embeds it, to and from fields of type t.
 	fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess
 }
 
@@ -419,8 +419,9 @@ func (c *column) AppendErr() error {
 	return c.appendErr
 }
 
-// keepAppendErr keeps the error of a refused row for ValidateInsert.
-func (c *column) keepAppendErr(err error) {
+// keepAppendErr keeps the error of a refused row for ValidateInsert. A method
+// would be compiled again for each type that embeds c.
+func keepAppendErr(c *column, err error) {
 	if err != nil {
 		c.appendErr = err
 	}
