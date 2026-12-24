@@ -143,6 +143,10 @@ func (c *TupleOf[T]) setFields() error {
 			continue
 		}
 		inner := unwrapTuple1(col)
+		if j := slices.IndexFunc(c.fields[:i], func(f tupleField) bool { return sameColumn(f.col, inner) }); j >= 0 {
+			wrong = append(wrong, fmt.Sprintf("fields %s and %s have the same column", fields[j].Name, f.Name))
+			continue
+		}
 		access := inner.fieldAccessFor(inner, f.Type)
 		if access == nil {
 			access = newReflectField(inner, f.Type)
@@ -232,6 +236,10 @@ func hasFixedString(col ColumnCore) bool {
 		return slices.ContainsFunc(c.Columns(), hasFixedString)
 	}
 	return false
+}
+
+func sameColumn(a, b ColumnCore) bool {
+	return a != nil && reflect.ValueOf(a).Comparable() && a == b
 }
 
 // isNilColumn reports whether col is nil, or a nil pointer.
