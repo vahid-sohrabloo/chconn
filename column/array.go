@@ -181,8 +181,15 @@ func (c *Array[T]) AppendAny(value any) error {
 
 // AppendMulti value for insert
 func (c *Array[T]) AppendMulti(v ...[]T) {
+	if c.canRefuse() {
+		for _, v := range v {
+			c.keepAppendErr(c.tryAppend(v))
+		}
+		return
+	}
 	for _, v := range v {
-		c.Append(v)
+		c.AppendLen(len(v))
+		c.dataColumn.(Column[T]).AppendMulti(v...)
 	}
 }
 

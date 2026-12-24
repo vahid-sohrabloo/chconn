@@ -207,7 +207,7 @@ func (f *tupleField) setChecks(t reflect.Type) {
 		return // what is inside can get other values than the field has
 	}
 	f.hasSize = hasFixedString(f.col)
-	f.canRefuse = t.Kind() == reflect.Interface || f.col.canRefuse()
+	f.canRefuse = t.Kind() == reflect.Interface || refusalOf(f.col) != refusesNever
 }
 
 // hasFixedString reports whether there is a FixedString in col.

@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -314,6 +315,48 @@ func (c *column) preHookAppendMulti(n int) {
 // canRefuse reports whether the column can refuse a value of its Go type, as one
 // of type any. Append keeps the error of that for ValidateInsert.
 func (c *column) canRefuse() bool {
+	return false
+}
+
+// refusal is what canRefuse of a column with other columns in it answers, so that
+// it does not ask them for each row.
+type refusal uint8
+
+const (
+	refusalUnknown refusal = iota
+	refusesNever
+	refusesValues
+	// refusalVaries is for a column of the user in it, which can refuse nothing
+	// now and get another column later.
+	refusalVaries
+)
+
+func refusalOf(columns ...ColumnCore) refusal {
+	switch {
+	case slices.ContainsFunc(columns, ColumnCore.canRefuse):
+		return refusesValues
+	case slices.ContainsFunc(columns, hasCustomColumn):
+		return refusalVaries
+	}
+	return refusesNever
+}
+
+// hasCustomColumn reports whether col is a column of the user, or has one in it.
+func hasCustomColumn(col ColumnCore) bool {
+	if isCustomColumn(col) {
+		return true
+	}
+	switch c := col.(type) {
+	case interface{ Column() ColumnCore }: // an Array
+		return hasCustomColumn(c.Column())
+	case interface {
+		keyAndValue() (key, value ColumnCore)
+	}:
+		key, value := c.keyAndValue()
+		return hasCustomColumn(key) || hasCustomColumn(value)
+	case interface{ Columns() []ColumnCore }: // a Tuple
+		return slices.ContainsFunc(c.Columns(), hasCustomColumn)
+	}
 	return false
 }
 

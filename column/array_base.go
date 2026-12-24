@@ -24,6 +24,7 @@ type ArrayBase struct {
 	dataColumn       ColumnCore
 	offset           uint64
 	arrayChconnType  string
+	refusal          refusal
 	resetHook        func()
 	bitmapDeleteKeep bitmap.Bitmap
 	gatherOffsets    []uint64
@@ -47,7 +48,14 @@ func (c *ArrayBase) AppendLen(v int) {
 }
 
 func (c *ArrayBase) canRefuse() bool {
-	return c.dataColumn.canRefuse()
+	return c.refusal != refusesNever && c.findRefusal()
+}
+
+func (c *ArrayBase) findRefusal() bool {
+	if c.refusal == refusalUnknown {
+		c.refusal = refusalOf(c.dataColumn)
+	}
+	return c.refusal == refusesValues || c.refusal == refusalVaries && c.dataColumn.canRefuse()
 }
 
 // appendItems appends one row of the items v, or none when one is refused.

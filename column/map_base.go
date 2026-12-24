@@ -24,6 +24,7 @@ type MapBase struct {
 	valueColumn      ColumnCore
 	offset           uint64
 	mapChconnType    string
+	refusal          refusal
 	resetHook        func()
 	bitmapDeleteKeep bitmap.Bitmap
 	gatherOffsets    []uint64
@@ -83,7 +84,15 @@ func (c *MapBase) AppendLen(v int) {
 }
 
 func (c *MapBase) canRefuse() bool {
-	return c.keyColumn.canRefuse() || c.valueColumn.canRefuse()
+	return c.refusal != refusesNever && c.findRefusal()
+}
+
+func (c *MapBase) findRefusal() bool {
+	if c.refusal == refusalUnknown {
+		c.refusal = refusalOf(c.keyColumn, c.valueColumn)
+	}
+	return c.refusal == refusesValues ||
+		c.refusal == refusalVaries && (c.keyColumn.canRefuse() || c.valueColumn.canRefuse())
 }
 
 func (c *MapBase) canAppend(value any) bool {

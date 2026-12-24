@@ -186,8 +186,18 @@ func (c *Map[K, V]) AppendAny(value any) error {
 
 // AppendMulti value for insert
 func (c *Map[K, V]) AppendMulti(val ...map[K]V) {
+	if c.canRefuse() {
+		for _, v := range val {
+			c.keepAppendErr(c.tryAppend(v))
+		}
+		return
+	}
 	for _, v := range val {
-		c.Append(v)
+		c.AppendLen(len(v))
+		for k, d := range v {
+			c.keyColumn.(Column[K]).Append(unhashed(k))
+			c.valueColumn.(Column[V]).Append(d)
+		}
 	}
 }
 
