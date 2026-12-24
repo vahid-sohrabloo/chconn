@@ -101,6 +101,11 @@ func TestTupleOfSetupError(t *testing.T) {
 	testBroken[setupUser](t, user+"field ID is int64, but its column *column.BaseNullable[uint8] has values of type uint8 or *uint8; "+
 		"field Name is string, but its column *column.ArrayBase has values of type any", New[uint8]().Nullable(), NewArrayBase(New[int8]()))
 	testBroken[setupUser](t, user+"the column of field ID is nil; the column of field Name is nil", nil, (*String)(nil))
+	testBroken[struct{ A int64 }](t, "column.NewTupleOf[struct { A int64 }]: the column of field A is nil", NewTuple1[int64](nil))
+	testBroken[setupUser](t, user+"the column of field ID is nil; the column of field Name is nil",
+		NewTuple1(NewTuple1[int64](nil)), (*Tuple1[string])(nil))
+	testBroken[struct{ A []any }](t, "column.NewTupleOf[struct { A []interface {} }]: the column of field A is nil",
+		NewArrayBase(NewTuple(New[int64](), nil)))
 	s, n := NewString(), New[int64]()
 	testBroken[struct{ A, B string }](t, "column.NewTupleOf[struct { A string; B string }]: fields A and B have the same column", s, s)
 	testBroken[struct{ A, B, C int64 }](t, "column.NewTupleOf[struct { A int64; B int64; C int64 }]: "+

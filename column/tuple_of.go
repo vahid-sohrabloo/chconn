@@ -138,7 +138,7 @@ func (c *TupleOf[T]) setFields() error {
 	var wrong []string
 	for i, col := range c.columns {
 		f := &fields[i]
-		if isNilColumn(col) {
+		if slices.ContainsFunc(columnsIn(col), isNilColumn) {
 			wrong = append(wrong, fmt.Sprintf("the column of field %s is nil", f.Name))
 			continue
 		}
@@ -240,6 +240,34 @@ func hasFixedString(col ColumnCore) bool {
 
 func sameColumn(a, b ColumnCore) bool {
 	return a != nil && reflect.ValueOf(a).Comparable() && a == b
+}
+
+// columnsIn returns col and all the columns inside of it.
+func columnsIn(col ColumnCore) []ColumnCore {
+	columns := []ColumnCore{col}
+	if isNilColumn(col) {
+		return columns
+	}
+	var inside []ColumnCore
+	switch c := col.(type) {
+	case *Dynamic:
+		if !c.withDynamicColumn {
+			inside = c.variant.columns
+		}
+	case interface{ Column() ColumnCore }: // an Array
+		inside = []ColumnCore{c.Column()}
+	case interface {
+		keyAndValue() (key, value ColumnCore)
+	}:
+		key, value := c.keyAndValue()
+		inside = []ColumnCore{key, value}
+	case interface{ Columns() []ColumnCore }: // a Tuple or Variant
+		inside = c.Columns()
+	}
+	for _, col := range inside {
+		columns = append(columns, columnsIn(col)...)
+	}
+	return columns
 }
 
 // isNilColumn reports whether col is nil, or a nil pointer.
@@ -579,7 +607,7 @@ func (c *TupleOf[T]) FullType() string {
 	types := make([]string, len(c.broken.columns))
 	for i, col := range c.broken.columns {
 		types[i] = "Nothing"
-		if !isNilColumn(col) {
+		if !slices.ContainsFunc(columnsIn(col), isNilColumn) {
 			types[i] = col.FullType()
 		}
 	}
