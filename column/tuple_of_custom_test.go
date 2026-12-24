@@ -377,3 +377,30 @@ func TestTupleOfRecursiveType(t *testing.T) {
 	require.NoError(t, c.Scan(0, &got))
 	assert.Equal(t, want, got)
 }
+
+// The AppendP of a custom column of values is used for each key column.
+func TestMapNullableCustomValues(t *testing.T) {
+	zero, one := int64(0), int64(1)
+	newValues := func() nullIfZero { return nullIfZero{column.New[int64]().Nullable()} }
+	want := map[any]*int64{"a": nil, "b": &one}
+
+	c := column.NewMapNullable[any, int64](column.NewVariant(column.NewString()), newValues())
+	c.AppendP(map[any]*int64{"a": &zero, "b": &one})
+	require.NoError(t, c.ValidateInsert())
+	require.Equal(t, want, c.RowP(0))
+	c.AppendP(map[any]*int64{"a": &one, 1.5: &one})
+	require.Error(t, c.ValidateInsert())
+	require.Equal(t, 1, c.NumRow())
+	require.Equal(t, 2, c.ValueColumn().NumRow())
+
+	type row struct {
+		Counts map[string]*int64
+		Others map[any]*int64
+	}
+	r := column.NewTupleOf[row](
+		column.NewMapNullable[string, int64](column.NewString(), newValues()),
+		column.NewMapNullable[any, int64](column.NewVariant(column.NewString()), newValues()))
+	require.NoError(t, r.AppendAny(row{map[string]*int64{"a": &zero}, map[any]*int64{"a": &zero, "b": &one}}))
+	require.Error(t, r.AppendAny(row{map[string]*int64{"a": &zero}, map[any]*int64{1.5: &one}}))
+	assert.Equal(t, []row{{map[string]*int64{"a": nil}, want}}, r.Data())
+}

@@ -1,6 +1,7 @@
 package column
 
 import (
+	"fmt"
 	"reflect"
 )
 
@@ -74,7 +75,7 @@ func (c *MapNullable[T, V]) RowP(row int) map[T]*V {
 
 func (c *MapNullable[K, V]) AppendP(v map[K]*V) {
 	if c.canRefuse() {
-		c.keepAppendErr(c.AppendAny(v))
+		c.keepAppendErr(c.tryAppendP(v))
 		return
 	}
 	c.AppendLen(len(v))
@@ -82,6 +83,35 @@ func (c *MapNullable[K, V]) AppendP(v map[K]*V) {
 		c.keyColumn.(Column[K]).Append(k)
 		c.valueColumn.AppendP(d)
 	}
+}
+
+// tryAppendP appends a row, or nothing if a column refuses a key or value.
+func (c *MapNullable[K, V]) tryAppendP(v map[K]*V) error {
+	keyColumn := c.keyColumn.(Column[K])
+	start := keyColumn.NumRow()
+	for k, d := range v {
+		err := tryAppend(keyColumn, unhashed(k))
+		if err == nil {
+			err = tryCustom(c.valueColumn, 1, func() error {
+				c.valueColumn.AppendP(d)
+				return nil
+			})
+		}
+		if err != nil {
+			keyColumn.Remove(start)
+			c.valueColumn.Remove(start)
+			return fmt.Errorf("could not append the entry of key %v: %w", k, err)
+		}
+	}
+	c.AppendLen(len(v))
+	return nil
+}
+
+func (c *MapNullable[K, V]) AppendAny(value any) error {
+	if v, ok := value.(map[K]*V); ok {
+		return c.tryAppendP(v)
+	}
+	return c.Map.AppendAny(value)
 }
 
 // ValueColumn return the value column
