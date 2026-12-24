@@ -86,3 +86,19 @@ func TestNested2Refused(t *testing.T) {
 	testRowRefused(t, "Array", newList(), good, bad)
 	testRowRefused(t, "Array2", newList().Array(), [][]row{good, nil}, [][]row{good, bad})
 }
+
+// The key of a list is the array of its values, as in Row and Data of a Map.
+func TestMapNullableListKeys(t *testing.T) {
+	c := NewMapNullable[any, string](NewVariant(New[int64](), New[int64]().Array()), NewString().Nullable())
+	x := "x"
+	rows := []map[any]*string{{[2]int64{1, 2}: &x, int64(3): nil}, {[1]int64{4}: nil}}
+	for _, row := range rows {
+		c.AppendP(row)
+	}
+	require.NoError(t, c.ValidateInsert())
+	require.Equal(t, rows, c.DataP())
+	require.Equal(t, rows, c.ReadP(nil))
+	for i, row := range rows {
+		require.Equal(t, row, c.RowP(i))
+	}
+}

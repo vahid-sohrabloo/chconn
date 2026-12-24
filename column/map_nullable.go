@@ -44,7 +44,7 @@ func (c *MapNullable[T, V]) DataP() []map[T]*V {
 		val := make(map[T]*V)
 		offset := c.offsetColumn.Row(i)
 		for ki, key := range keyColumnData[lastOffset:offset] {
-			val[key] = valueColumnData[lastOffset:offset][ki]
+			val[hashable(key)] = valueColumnData[lastOffset:offset][ki]
 		}
 		values[i] = val
 		lastOffset = c.offsetColumn.Row(i)
@@ -68,7 +68,7 @@ func (c *MapNullable[T, V]) RowP(row int) map[T]*V {
 	val := make(map[T]*V)
 	offset := c.offsetColumn.Row(row)
 	for i := lastOffset; i < offset; i++ {
-		val[keyColumn.Row(int(i))] = c.valueColumn.RowP(int(i))
+		val[hashable(keyColumn.Row(int(i)))] = c.valueColumn.RowP(int(i))
 	}
 	return val
 }
@@ -80,7 +80,7 @@ func (c *MapNullable[K, V]) AppendP(v map[K]*V) {
 	}
 	c.AppendLen(len(v))
 	for k, d := range v {
-		c.keyColumn.(Column[K]).Append(k)
+		c.keyColumn.(Column[K]).Append(unhashed(k))
 		c.valueColumn.AppendP(d)
 	}
 }
