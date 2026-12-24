@@ -383,7 +383,7 @@ func (c *Tuple) hasNames() bool {
 // hold an any goes by Scan, which converts the values and has their errors.
 func scanElement[T any](col Column[T], row int, dest *T) error {
 	if t1, ok := col.(*Tuple1[T]); ok {
-		return scanElement(t1.col1, row, dest) // its values are those of its column
+		return scanElement(t1.col1.col, row, dest) // its values are those of its column
 	}
 	if t := reflect.TypeFor[T](); (t.Kind() == reflect.Struct || holdsInterface(t)) && !isCustomColumn(col) {
 		if t.Kind() != reflect.Struct {
@@ -403,7 +403,7 @@ func isCustomColumn(col ColumnCore) bool {
 
 func isCustomType(col ColumnCore) bool {
 	t := reflect.TypeOf(col)
-	return t.Kind() != reflect.Pointer || t.Elem().PkgPath() != reflect.TypeFor[Tuple]().PkgPath()
+	return t != nil && (t.Kind() != reflect.Pointer || t.Elem().PkgPath() != reflect.TypeFor[Tuple]().PkgPath())
 }
 
 // holdsCustomColumn reports whether there is one in an Array or Map.

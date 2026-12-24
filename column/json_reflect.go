@@ -25,8 +25,68 @@ type structFieldInfo struct {
 	fields map[string][]int
 	// objects maps dot-path to index chain for the structs that hold fields.
 	objects map[string][]int
+	// fieldList and objectList are fields and objects, sorted by path.
+	fieldList, objectList []structField
 	// jsonValue is set when a field is a JSONValue or a pointer to one.
 	jsonValue bool
+}
+
+// structField is a field of a struct, and what its type says of it.
+type structField struct {
+	path  string
+	index []int
+	// valuer is set for a struct, or a pointer to one, that can be a driver.Valuer.
+	valuer bool
+	// object is set when flattenObject can find an object in the field.
+	object bool
+	// below is set when scanBelow fills the field.
+	below bool
+}
+
+// structFieldList returns fields, the fields of t, sorted by path.
+func structFieldList(t reflect.Type, fields map[string][]int) []structField {
+	list := make([]structField, 0, len(fields))
+	for _, path := range slices.Sorted(maps.Keys(fields)) {
+		field := t.FieldByIndex(fields[path]).Type
+		list = append(list, structField{
+			path:   path,
+			index:  fields[path],
+			valuer: canBeValuer(field),
+			object: canHoldObject(field),
+			below:  holdsBelow(field),
+		})
+	}
+	return list
+}
+
+// canBeValuer reports whether t is a struct, or a pointer to one, and it or a
+// pointer to it is a driver.Valuer.
+func canBeValuer(t reflect.Type) bool {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Kind() == reflect.Struct && reflect.PointerTo(t).Implements(reflect.TypeFor[driver.Valuer]())
+}
+
+// valuerOf returns the driver.Valuer that fv, the struct in the field, is, or nil.
+func (f *structField) valuerOf(fv reflect.Value) driver.Valuer {
+	if !f.valuer {
+		return nil
+	}
+	valuer, ok := reflect.TypeAssert[driver.Valuer](fv)
+	if !ok && fv.CanAddr() {
+		// Value can be a method of the pointer.
+		valuer, _ = reflect.TypeAssert[driver.Valuer](fv.Addr())
+	}
+	return valuer
+}
+
+// canHoldObject reports whether a value of type t can be or point to an object.
+func canHoldObject(t reflect.Type) bool {
+	for n := 0; t.Kind() == reflect.Pointer && n < maxJSONPathDepth; n++ { // a pointer can point to itself
+		t = t.Elem()
+	}
+	return t.Kind() == reflect.Interface || t == reflect.TypeFor[map[string]any]() || isObjectType(t)
 }
 
 // inObject reports whether a field is in one of the structs objects.
@@ -54,6 +114,8 @@ func getStructFieldInfo(t reflect.Type) *structFieldInfo {
 		objects: make(map[string][]int),
 	}
 	collectStructFields(t, nil, "", info)
+	info.fieldList = structFieldList(t, info.fields)
+	info.objectList = structFieldList(t, info.objects)
 	structFieldCache.Store(t, info)
 	return info
 }
@@ -251,16 +313,16 @@ func prefixed(prefix, name string) string {
 func (c *JSON) flattenTypedObjects(
 	rv reflect.Value, info *structFieldInfo, out map[string]any, prefix string,
 ) (whole [][]int, err error) {
-	if len(info.objects) == 0 {
+	if len(c.typedPaths) == 0 {
 		return nil, nil
 	}
-	start, end := c.typedWith(prefix)
-	for _, path := range c.typedPaths[start:end] {
-		idx, ok := info.objects[path[len(prefix):]]
-		if !ok {
+	for i := range info.objectList {
+		o := &info.objectList[i]
+		if _, ok := c.typedPathIndex[prefix+o.path]; !ok {
 			continue
 		}
-		object := rv.FieldByIndex(idx)
+		path := prefixed(prefix, o.path)
+		object := rv.FieldByIndex(o.index)
 		if object.CanAddr() && !isWideNumber(object.Type()) {
 			object = object.Addr() // Value can be a method of a field's pointer
 		}
@@ -271,7 +333,7 @@ func (c *JSON) flattenTypedObjects(
 			}
 		}
 		if isWhole {
-			whole = append(whole, idx)
+			whole = append(whole, o.index)
 		}
 	}
 	return whole, nil
@@ -284,12 +346,13 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 	if err != nil {
 		return err
 	}
-	for name, idx := range info.fields {
-		if inObject(whole, idx) {
+	for i := range info.fieldList {
+		f := &info.fieldList[i]
+		if len(whole) > 0 && inObject(whole, f.index) {
 			continue
 		}
-		fv := rv.FieldByIndex(idx)
-		path := prefixed(prefix, name)
+		fv := rv.FieldByIndex(f.index)
+		path := prefixed(prefix, f.path)
 		zero := fv.IsZero()
 		if zero && c.isNoValue(fv, path) {
 			continue
@@ -297,20 +360,14 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 		if fv.Kind() == reflect.Pointer {
 			fv = fv.Elem()
 		}
-		val := fv.Interface()
-		valuer, ok := val.(driver.Valuer)
-		if !ok && fv.CanAddr() {
-			// Value can be a method of the pointer.
-			valuer, ok = reflect.TypeAssert[driver.Valuer](fv.Addr())
-		}
-		if ok && fv.Kind() == reflect.Struct {
-			// Such as a sql.NullString.
-			v, err := valuer.Value()
-			if err != nil {
+		var val any
+		valuer := f.valuerOf(fv)
+		switch {
+		case valuer != nil: // such as a sql.NullString
+			if val, err = valuer.Value(); err != nil {
 				return fmt.Errorf("json: value of path %q: %w", path, err)
 			}
-			val = v
-		} else if len(c.typedPaths) > 0 || info.jsonValue && fv.Type() == jsonValueType {
+		case f.object && (len(c.typedPaths) > 0 || info.jsonValue && fv.Type() == jsonValueType):
 			split, err := c.flattenObject(fv, out, path, depth)
 			if err != nil {
 				return err
@@ -319,6 +376,8 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 				continue
 			}
 			val = c.addressed(fv, path)
+		default:
+			val = fv.Interface()
 		}
 		if zero && !c.takesZero(path, val) {
 			continue
@@ -372,9 +431,9 @@ func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, d
 	}
 	switch object := object.(type) {
 	case map[string]any:
-		return true, c.flattenBelow(object, out, path+".", depth+1)
+		return true, c.flattenBelow(object, out, path, depth+1)
 	case JSONValue:
-		return true, c.flattenBelow(object.valuesByPath, out, path+".", depth+1)
+		return true, c.flattenBelow(object.valuesByPath, out, path, depth+1)
 	}
 	return true, c.flattenStruct(v, out, path+".", depth+1)
 }
@@ -384,10 +443,14 @@ func setJSONPath(out map[string]any, path string, v any) error {
 	n := len(out)
 	out[path] = v
 	if len(out) == n {
-		//nolint:err113
-		return fmt.Errorf("json: path %q is given twice", path)
+		return errPathTwice(path)
 	}
 	return nil
+}
+
+func errPathTwice(path string) error {
+	//nolint:err113
+	return fmt.Errorf("json: path %q is given twice", path)
 }
 
 // scanIntoStruct fills the struct dest from the paths of the row that start with
@@ -409,24 +472,26 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error 
 		return err
 	}
 
-	for name, idx := range info.fields {
-		path := prefixed(prefix, name)
-		col, colRow, found := c.findColumnForPath(row, path)
-		fv := dest.FieldByIndex(idx)
-		switch {
-		case len(whole) > 0 && inObject(whole, idx):
+	for i := range info.fieldList {
+		f := &info.fieldList[i]
+		if len(whole) > 0 && inObject(whole, f.index) {
 			continue
-		case found && len(c.typedPaths) > 0 && c.isNullParent(col, colRow, fv, path):
+		}
+		path := prefixed(prefix, f.path)
+		col, colRow, found := c.findColumnForPath(row, path)
+		fv := dest.FieldByIndex(f.index)
+		switch {
+		case found && f.below && c.isNullParent(col, colRow, path):
 			fv.SetZero() // only the paths below can have values
 		case found:
 			err = scanField(col, colRow, fv)
-		case !scanned[path] && !inObject(objects, idx):
+		case !scanned[path] && !inObject(objects, f.index):
 			err = scanNoValue(fv)
 		}
 		if err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
-		if len(c.typedPaths) > 0 || info.jsonValue && isJSONValue(fv.Type()) {
+		if f.below && (len(c.typedPaths) > 0 || isJSONValue(fv.Type())) {
 			if err := c.scanBelow(row, fv, path); err != nil {
 				return err
 			}
@@ -441,9 +506,10 @@ func (c *JSON) scanSharedPaths(
 	row int, info *structFieldInfo, dest reflect.Value, prefix string, whole [][]int,
 ) (scanned map[string]bool, err error) {
 	n := c.sharedPathCount(row)
-	if n > 0 {
-		scanned = make(map[string]bool, n)
+	if n == 0 {
+		return nil, nil
 	}
+	scanned = make(map[string]bool, n)
 	for path, data := range c.sharedPaths(row) {
 		name, ok := strings.CutPrefix(path, prefix)
 		if !ok {
@@ -574,10 +640,10 @@ func setStored(dest, v reflect.Value) bool {
 	return true
 }
 
-// scanBelow adds to the field of path, a map or a pointer to a struct, the paths
-// below it, when flattenObject would have made them of its value.
+// scanBelow adds to the field of path, which holdsBelow, the paths below it, when
+// flattenObject would have made them of its value.
 func (c *JSON) scanBelow(row int, field reflect.Value, path string) error {
-	if !holdsBelow(field) || !c.hasPathsBelow(field.Type(), path) || !c.hasBelow(row, path+".") {
+	if !c.hasPathsBelow(field.Type(), path) || !c.hasBelow(row, path+".") {
 		return nil
 	}
 	if isJSONValue(field.Type()) {
@@ -607,21 +673,21 @@ func (c *JSON) scanBelow(row int, field reflect.Value, path string) error {
 	return nil
 }
 
-// isNullParent reports whether the value of path is a NULL, and the field one that
-// scanBelow fills from typed paths.
-func (c *JSON) isNullParent(col ColumnCore, row int, field reflect.Value, path string) bool {
-	return holdsBelow(field) && c.typedBelow(path) && isNullAt(col, row)
+// isNullParent reports whether the value of path is a NULL, and there are typed
+// paths below it.
+func (c *JSON) isNullParent(col ColumnCore, row int, path string) bool {
+	return c.typedBelow(path) && isNullAt(col, row)
 }
 
-// holdsBelow reports whether scanBelow fills the field.
-func holdsBelow(field reflect.Value) bool {
-	switch field.Kind() {
+// holdsBelow reports whether scanBelow fills a field of type t.
+func holdsBelow(t reflect.Type) bool {
+	switch t.Kind() {
 	case reflect.Map:
-		return field.Type() == reflect.TypeFor[map[string]any]()
+		return t == reflect.TypeFor[map[string]any]()
 	case reflect.Pointer:
-		return isObjectType(field.Type().Elem())
+		return isObjectType(t.Elem())
 	case reflect.Struct:
-		return field.Type() == jsonValueType
+		return t == jsonValueType
 	}
 	return false
 }
@@ -695,16 +761,16 @@ func isPointerCycle(t reflect.Type) bool {
 // before j.k, and returns their index chains. The whole ones have no typed path
 // below: a dotted path next to them is not a part of them.
 func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Value, prefix string) (objects, whole [][]int, err error) {
-	if len(info.objects) == 0 {
+	if len(c.typedPaths) == 0 {
 		return nil, nil, nil
 	}
-	start, end := c.typedWith(prefix)
-	for i := start; i < end; i++ {
-		path := c.typedPaths[i]
-		idx, ok := info.objects[path[len(prefix):]]
+	for j := range info.objectList { // sorted, as the typed paths are
+		idx := info.objectList[j].index
+		i, ok := c.typedPathIndex[prefix+info.objectList[j].path]
 		if !ok {
 			continue
 		}
+		path := c.typedPaths[i]
 		if field := dest.FieldByIndex(idx); isWideNumber(field.Type()) && !c.typedBelow(path) {
 			if err := scanField(c.typedColumns[i], row, field); err != nil {
 				return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
