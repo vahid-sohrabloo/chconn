@@ -2,6 +2,7 @@ package types
 
 import (
 	"math/big"
+	"math/bits"
 )
 
 // Note, Zero and Max are functions just to make read-only values.
@@ -62,24 +63,16 @@ func Uint256FromBigEx(i *big.Int) (Uint256, bool) {
 		return Uint256Max(), false // value overflows 256-bit!
 	}
 
-	bits := i.Bits()
-
-	var u Uint256
-
-	for idx, b := range bits {
-		switch idx {
-		case 0:
-			u.Lo.Lo = uint64(b)
-		case 1:
-			u.Lo.Hi = uint64(b)
-		case 2:
-			u.Hi.Lo = uint64(b)
-		case 3:
-			u.Hi.Hi = uint64(b)
-		}
+	// A big.Word is 32 bits on some platforms.
+	var words [4]uint64
+	for idx, w := range i.Bits() {
+		bit := idx * bits.UintSize
+		words[bit/64] |= uint64(w) << (bit % 64)
 	}
-
-	return u, true
+	return Uint256{
+		Lo: Uint128{Lo: words[0], Hi: words[1]},
+		Hi: Uint128{Lo: words[2], Hi: words[3]},
+	}, true
 }
 
 // Big returns 256-bit value as a *big.Int.
