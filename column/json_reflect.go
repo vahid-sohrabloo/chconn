@@ -705,7 +705,8 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 		if !ok {
 			continue
 		}
-		if field := dest.FieldByIndex(idx); isWideNumber(field.Type()) && !c.typedBelow(path) {
+		if field := dest.FieldByIndex(idx); (isWideNumber(field.Type()) || isTupleField(field.Type(), c.typedColumns[i])) &&
+			!c.typedBelow(path) {
 			if err := scanField(c.typedColumns[i], row, field); err != nil {
 				return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
 			}
@@ -729,6 +730,13 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 	return objects, whole, nil
 }
 
+// isTupleField reports whether a field of type t is a types.Tuple2 to types.Tuple5 for
+// the Tuple col. It is one value, and its fields are not paths.
+func isTupleField(t reflect.Type, col ColumnCore) bool {
+	_, ok := col.(interface{ hasFieldNames(n int) bool })
+	return ok && isTupleN(t)
+}
+
 // scanObject fills the struct dest from a row of an objectColumn.
 func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 	m, ok := col.(interface{ base() *MapBase })
@@ -750,7 +758,8 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 		if idx, ok := info.fields[key]; ok {
 			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
-		} else if idx, ok := info.objects[key]; ok && isWideNumber(dest.FieldByIndex(idx).Type()) {
+		} else if idx, ok := info.objects[key]; ok && (isWideNumber(dest.FieldByIndex(idx).Type()) ||
+			isTupleField(dest.FieldByIndex(idx).Type(), c.valueColumn)) {
 			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
 		} else if ok {

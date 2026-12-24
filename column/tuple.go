@@ -201,6 +201,9 @@ func (c *Tuple) scanMap(row int, val reflect.Value) error {
 }
 
 func (c *Tuple) scanStruct(row int, val reflect.Value) error {
+	if t := val.Type().Elem(); isTupleN(t) && !c.hasFieldNames(t.NumField()) && row < c.NumRow() {
+		return c.scanByOrder(row, val.Elem())
+	}
 	for i, col := range c.columns {
 		colName := string(col.Name())
 		if colName == "" {
@@ -214,6 +217,23 @@ func (c *Tuple) scanStruct(row int, val reflect.Value) error {
 		err := col.Scan(row, sField.Addr().Interface())
 		if err != nil {
 			return fmt.Errorf("tuple: scan %s: %w", colName, err)
+		}
+	}
+	return nil
+}
+
+// scanByOrder scans the row into a types.Tuple2 to types.Tuple5.
+func (c *Tuple) scanByOrder(row int, dest reflect.Value) error {
+	if n := dest.NumField(); n != len(c.columns) {
+		return fmt.Errorf("tuple: scan: %s has %d fields for %d elements", dest.Type(), n, len(c.columns))
+	}
+	for i, col := range c.columns {
+		field := dest.Field(i)
+		if field.Kind() != reflect.Struct {
+			field.SetZero() // Scan of a NULL does not change it
+		}
+		if err := col.Scan(row, field.Addr().Interface()); err != nil {
+			return fmt.Errorf("tuple: scan %d: %w", i, err)
 		}
 	}
 	return nil
@@ -373,10 +393,28 @@ func (c *Tuple) findRefusal() bool {
 		c.refusal == refusalVaries && slices.ContainsFunc(c.columns, ColumnCore.canRefuse)
 }
 
-// hasNames reports whether the elements have names, by which Scan finds the
-// fields of a struct.
-func (c *Tuple) hasNames() bool {
-	return slices.ContainsFunc(c.columns, func(col ColumnCore) bool { return len(col.Name()) != 0 })
+// hasFieldNames reports whether an element has the name of a field of the
+// types.TupleN with n fields, Col1 to ColN. Scan finds the fields by name then.
+func (c *Tuple) hasFieldNames(n int) bool {
+	return slices.ContainsFunc(c.columns, func(col ColumnCore) bool {
+		name := col.Name()
+		return len(name) == 4 && string(name[:3]) == "Col" && name[3] >= '1' && int(name[3]-'0') <= n
+	})
+}
+
+// isTupleN reports whether the struct t has the fields of types.Tuple2 to
+// types.Tuple5: Col1 to ColN without a tag.
+func isTupleN(t reflect.Type) bool {
+	n := t.NumField()
+	if n < 2 || n > 5 {
+		return false
+	}
+	for i := range n {
+		if f := t.Field(i); f.Name != "Col"+strconv.Itoa(i+1) || f.Tag != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // scanElement scans the element of a typed tuple into its field. One that can

@@ -204,7 +204,7 @@ func TestTypedTupleListWithDynamic(t *testing.T) {
 	require.Equal(t, triple{Col1: "b", Col2: "a", Col3: 2}, c.Row(1))
 }
 
-// Scan into the struct of a typed tuple goes by the names, if there are any.
+// Scan into the struct of a typed tuple goes by the names, if one is that of a field.
 func TestTypedTupleScanNames(t *testing.T) {
 	type pair = types.Tuple2[int64, int64]
 	for chType, want := range map[string]pair{
@@ -212,6 +212,7 @@ func TestTypedTupleScanNames(t *testing.T) {
 		"Tuple(Col1 Int64, Col2 Int64)":  {Col1: 10, Col2: 20},
 		"Tuple(Col2 Int64, Col1 Int64)":  {Col1: 20, Col2: 10},
 		"Tuple(Col1 Int64, other Int64)": {Col1: 10, Col2: 99},
+		"Tuple(one Int64, other Int64)":  {Col1: 10, Col2: 20},
 	} {
 		t.Run(chType, func(t *testing.T) {
 			c := NewTuple2[pair](New[int64](), New[int64]())

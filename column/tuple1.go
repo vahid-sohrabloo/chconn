@@ -1,5 +1,10 @@
 package column
 
+import (
+	"fmt"
+	"reflect"
+)
+
 // Tuple1 is a column of Tuple(T1) ClickHouse data type
 //
 // Deprecated: use [NewTupleOf], which takes a struct with your own field names.
@@ -65,6 +70,18 @@ func (c *Tuple1[T]) RowAny(row int) any {
 // Append value for insert
 func (c *Tuple1[T]) Append(v T) {
 	c.col1.Append(v)
+}
+
+// Scan scans the row into dest: a *T for a struct T, or what [Tuple.Scan] takes.
+func (c *Tuple1[T]) Scan(row int, dest any) error {
+	d, ok := dest.(*T)
+	if !ok || d == nil || reflect.TypeFor[T]().Kind() != reflect.Struct || row >= c.NumRow() {
+		return c.Tuple.Scan(row, dest)
+	}
+	if err := scanElement(c.col1, row, d); err != nil {
+		return fmt.Errorf("tuple: scan 0: %w", err)
+	}
+	return nil
 }
 
 func (c *Tuple1[T]) onlyColumn() ColumnCore {
