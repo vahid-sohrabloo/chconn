@@ -184,3 +184,36 @@ func TestMapScanKeyBelowNull(t *testing.T) {
 	requireScan(t, m, named(want))
 	requireScan(t, c, outer{Col1: want, Col2: 1})
 }
+
+// The same for a LowCardinality(Nullable), where a NULL is the first value of the
+// dictionary.
+func TestScanLowCardinalityNullInside(t *testing.T) {
+	type pair = types.Tuple2[int64, int64]
+	value := int64(7)
+	newNull := func() *LowCardinalityNullable[int64] { return NewLCNullable(New[int64]()) }
+	putBelow := func(c *LowCardinalityNullable[int64]) {
+		require.True(t, c.RowIsNil(0))
+		c.readDict[0] = 99
+		c.dictColumn.(*Base[int64]).values[0] = 99
+	}
+
+	null := newNull()
+	tuple := withType(t, NewTuple2[pair](null, New[int64]()), "Tuple(LowCardinality(Nullable(Int64)), Int64)", []any{nil, value})
+	putBelow(null)
+	requireScan(t, tuple, pair{Col2: 7})
+	requireScan(t, tuple, []int64{0, 7})
+	requireScan(t, tuple, types.Tuple2[*int64, int64]{Col2: 7})
+
+	null = newNull()
+	list := withType(t, NewArray[int64](null), "Array(LowCardinality(Nullable(Int64)))", []*int64{nil, &value})
+	putBelow(null)
+	requireScan(t, list, []int64{0, 7})
+	requireScan[any](t, list, []int64{0, 7})
+	requireScan(t, list, []*int64{nil, &value})
+
+	null = newNull()
+	nested := withType(t, NewNested2[pair](null, New[int64]()),
+		"Array(Tuple(LowCardinality(Nullable(Int64)), Int64))", []any{[]any{nil, value}})
+	putBelow(null)
+	requireScan(t, nested, []pair{{Col2: 7}})
+}
