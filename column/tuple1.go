@@ -88,6 +88,26 @@ func (c *Tuple1[T]) onlyColumn() ColumnCore {
 	return c.col1.col
 }
 
+func (c *Tuple1[T]) valueType() reflect.Type {
+	return reflect.TypeFor[T]()
+}
+
+// tuple1ColumnFor returns the column in the Tuple1 col to Scan its value into a t, or col.
+// A struct, map, slice or any of another type than the value is for the whole tuple.
+func tuple1ColumnFor(col ColumnCore, t reflect.Type) ColumnCore {
+	one, ok := col.(interface{ valueType() reflect.Type })
+	if !ok {
+		return col
+	}
+	switch t.Kind() {
+	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Interface:
+		if one.valueType() != t {
+			return col
+		}
+	}
+	return unwrapTuple1(col)
+}
+
 // unwrapTuple1 returns the column in a Tuple1, which has the same values, or col.
 func unwrapTuple1(col ColumnCore) ColumnCore {
 	for {

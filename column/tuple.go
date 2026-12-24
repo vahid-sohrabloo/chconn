@@ -252,7 +252,7 @@ func (c *Tuple) scanByOrder(row int, dest reflect.Value) error {
 		if field.Kind() != reflect.Struct {
 			field.SetZero() // Scan of a NULL does not change it
 		}
-		if err := col.Scan(row, field.Addr().Interface()); err != nil {
+		if err := tuple1ColumnFor(col, field.Type()).Scan(row, field.Addr().Interface()); err != nil {
 			return fmt.Errorf("tuple: scan %d: %w", i, err)
 		}
 	}
