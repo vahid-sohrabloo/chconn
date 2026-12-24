@@ -66,3 +66,19 @@ func TestTupleScanTuple1IntoTuple2(t *testing.T) {
 	requireScan(t, c, types.Tuple2[[]int64, int64]{Col1: []int64{1}, Col2: 2})
 	requireScan(t, c, types.Tuple2[map[string]int64, int64]{Col1: map[string]int64{"A": 1}, Col2: 2})
 }
+
+// The paths below p are no elements of the Tuple p, so there is no one value for the field.
+func TestJSONTupleWithPathBelowIntoTuple2(t *testing.T) {
+	type pair = types.Tuple2[string, int64]
+	c := typedJSON(t, "JSON(p Tuple(name String, n Int64), p.extra Int64)")
+	require.NoError(t, c.AppendAny(map[string]any{"p": []any{"a", int64(7)}, "p.extra": int64(1)}))
+	var got struct {
+		P pair `json:"p"`
+	}
+	require.ErrorContains(t, c.Scan(0, &got), `"p"`)
+
+	c = typedJSON(t, "JSON(p Tuple(name String, n Int64), p.Col2 Int64)")
+	require.NoError(t, c.AppendAny(map[string]any{"p": []any{"a", int64(7)}, "p.Col2": int64(1)}))
+	require.NoError(t, c.Scan(0, &got))
+	require.Equal(t, pair{Col2: 1}, got.P)
+}
