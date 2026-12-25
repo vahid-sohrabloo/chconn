@@ -35,15 +35,15 @@ func (fw *FileWriter) WriteBlock(cols ...column.ColumnCore) error {
 	if fw.codec == nil {
 		return fw.nw.WriteBlock(cols...)
 	}
+	var buf bytes.Buffer
+	if err := NewNativeWriter(&buf).WriteBlock(cols...); err != nil {
+		return err
+	}
 	if !fw.headerWritten {
 		if err := writeCompressedHeader(fw.w, fw.codec.Name); err != nil {
 			return err
 		}
 		fw.headerWritten = true
-	}
-	var buf bytes.Buffer
-	if err := NewNativeWriter(&buf).WriteBlock(cols...); err != nil {
-		return err
 	}
 	return writeCompressedUnit(fw.w, fw.codec, buf.Bytes())
 }

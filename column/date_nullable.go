@@ -463,6 +463,7 @@ func (c *DateNullable[T]) SetColumnHeader(ch ColumnHeader) error {
 			return err
 		}
 		return &ErrInvalidType{
+			sameLayout: sameLayout(err),
 			chType:     string(c.columnHeader.ChType),
 			goToChType: c.structType(),
 			chconnType: c.chconnType(),

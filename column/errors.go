@@ -10,13 +10,24 @@ type ErrInvalidType struct {
 	chType     string
 	goToChType string
 	chconnType string
+	sameLayout bool
 }
+
+// SameLayout reports whether the data of the column is laid out as that of the type, such
+// as a uint32 for a DateTime. Then it is as right as the numbers in it.
+func (e ErrInvalidType) SameLayout() bool { return e.sameLayout }
 
 func (e ErrInvalidType) Error() string {
 	return fmt.Sprintf("the chconn type '%s' is mapped to ClickHouse type '%s', which does not match the expected ClickHouse type '%s'",
 		e.chconnType,
 		e.goToChType,
 		e.chType)
+}
+
+// sameLayout is SameLayout of the error of a column inside another one.
+func sameLayout(err error) bool {
+	var invalidType *ErrInvalidType
+	return errors.As(err, &invalidType) && invalidType.sameLayout
 }
 
 func isInvalidType(err error) bool {

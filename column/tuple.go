@@ -343,7 +343,7 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 
 	c.isEmpty = isEmpty
 	c.isNamed = false
-	otherType := false // returned after all columns know their type
+	otherType, same := false, true // returned after all columns know their type
 	for i, col := range c.columns {
 		if len(columnsTuple[i].Name) != 0 {
 			c.isNamed = true
@@ -360,11 +360,12 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 			if !isInvalidType(err) {
 				return fmt.Errorf("tuple: set column header index %d: %w", i, err)
 			}
-			otherType = true
+			otherType, same = true, same && sameLayout(err)
 		}
 	}
 	if otherType {
 		return &ErrInvalidType{
+			sameLayout: same,
 			chType:     string(c.columnHeader.ChType),
 			chconnType: c.chconnType(),
 			goToChType: c.structType(),
