@@ -112,3 +112,11 @@ func TestNestedArrayRefusedValue(t *testing.T) {
 	require.NoError(t, col.AppendAny([][][]string{{{"d"}}}))
 	assert.Equal(t, [][][]string{{{"d"}}}, col.RowAny(1))
 }
+
+func TestNestedArrayErrorsNameTheTypes(t *testing.T) {
+	col, err := ColumnByType([]byte("Array(Array(Nullable(Int64)))"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	assert.EqualError(t, col.AppendAny(7), "AppendAny error: expected [][]int64 or [][]*int64, got int")
+	tuple := NewTupleOf[struct{ A []int64 }](col)
+	assert.ErrorContains(t, tuple.ValidateInsert(), "[][]int64 or [][]*int64")
+}

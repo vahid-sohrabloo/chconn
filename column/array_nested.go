@@ -95,9 +95,17 @@ func (c *nestedArray) appendsExactly(value any) bool {
 	return reflect.TypeOf(value) == c.value && c.canAppend(value)
 }
 
+// typeNames names the types of a row, for an error.
+func (c *nestedArray) typeNames() string {
+	if c.value == c.row {
+		return c.value.String()
+	}
+	return fmt.Sprintf("%s or %s", c.value, c.row)
+}
+
 func (c *nestedArray) AppendAny(value any) error {
 	if reflect.ValueOf(value).Kind() != reflect.Slice {
-		return fmt.Errorf("AppendAny error: expected %s, got %T", c.value, value)
+		return fmt.Errorf("AppendAny error: expected %s, got %T", c.typeNames(), value)
 	}
 	return c.ArrayBase.AppendAny(value)
 }
