@@ -267,6 +267,13 @@ func (c *Base[T]) checkDateTime(chType []byte) (bool, error) {
 	return false, nil
 }
 
+// typeParams returns the first parameter of a type and what follows it. nameLen
+// is the length of the name with its parenthesis.
+func typeParams(chType []byte, nameLen int) (first, rest []byte) {
+	first, rest, _ = bytes.Cut(chType[nameLen:len(chType)-1], []byte(","))
+	return bytes.TrimSpace(first), bytes.TrimSpace(rest)
+}
+
 func (c *Base[T]) checkDateTime64(chType []byte) (bool, error) {
 	if helper.IsDateTime64(chType) {
 		if c.strict {
@@ -284,14 +291,8 @@ func (c *Base[T]) checkDateTime64(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
-		parts := bytes.Split(chType[helper.DateTime64StrLen:len(chType)-1], []byte(", "))
-		c.params = []any{
-			parts[0],
-			[]byte{},
-		}
-		if len(parts) > 1 {
-			c.params[1] = parts[1]
-		}
+		digits, zone := typeParams(chType, helper.DateTime64StrLen)
+		c.params = []any{digits, zone}
 		return true, nil
 	}
 	return false, nil
@@ -299,7 +300,7 @@ func (c *Base[T]) checkDateTime64(chType []byte) (bool, error) {
 
 func (c *Base[T]) checkFixedString(chType []byte) (bool, error) {
 	if helper.IsFixedString(chType) {
-		size, err := strconv.Atoi(string(chType[helper.FixedStringStrLen : len(chType)-1]))
+		size, err := strconv.Atoi(string(bytes.TrimSpace(chType[helper.FixedStringStrLen : len(chType)-1])))
 		if err != nil {
 			return true, fmt.Errorf("invalid size: %s", err)
 		}
@@ -319,18 +320,21 @@ func (c *Base[T]) checkFixedString(chType []byte) (bool, error) {
 func (c *Base[T]) checkDecimal(chType []byte) (bool, error) {
 	// TODO: handle strict mode
 	if helper.IsDecimal(chType) {
-		parts := bytes.Split(chType[helper.DecimalStrLen:len(chType)-1], []byte(", "))
-		if len(parts) != 2 {
+		digits, scaleDigits := typeParams(chType, helper.DecimalStrLen)
+		if len(scaleDigits) == 0 {
 			return true, fmt.Errorf("invalid decimal type (should have precision and scale): %s", c.columnHeader.ChType)
 		}
 
-		precision, err := strconv.Atoi(string(parts[0]))
+		precision, err := strconv.Atoi(string(digits))
 		if err != nil {
 			return true, fmt.Errorf("invalid precision: %s", err)
 		}
-		scale, err := strconv.Atoi(string(parts[1]))
+		scale, err := strconv.Atoi(string(scaleDigits))
 		if err != nil {
 			return true, fmt.Errorf("invalid scale: %s", err)
+		}
+		if scale < 0 || scale > precision {
+			return true, fmt.Errorf("invalid scale: %d. it should be between 0 and the precision %d", scale, precision)
 		}
 		c.params = []any{precision, scale}
 		var size int

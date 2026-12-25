@@ -1,6 +1,7 @@
 package column
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"io"
@@ -467,7 +468,7 @@ func (c *FixedString) SetColumnHeader(ch ColumnHeader) error {
 			goToChType: c.structType(),
 		}
 	}
-	size, err := strconv.Atoi(string(chType[helper.FixedStringStrLen : len(chType)-1]))
+	size, err := strconv.Atoi(string(bytes.TrimSpace(chType[helper.FixedStringStrLen : len(chType)-1])))
 	if err != nil {
 		return fmt.Errorf("invalid size: %w", err)
 	}
