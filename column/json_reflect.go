@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"database/sql"
 	"database/sql/driver"
+	"encoding"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -27,8 +29,6 @@ type structFieldInfo struct {
 	objects map[string][]int
 	// fieldList and objectList are fields and objects, sorted by path.
 	fieldList, objectList []structField
-	// jsonValue is set when a field is a JSONValue or a pointer to one.
-	jsonValue bool
 }
 
 // structField is a field of a struct, and what its type says of it.
@@ -86,7 +86,7 @@ func canHoldObject(t reflect.Type) bool {
 	for n := 0; t.Kind() == reflect.Pointer && n < maxJSONPathDepth; n++ { // a pointer can point to itself
 		t = t.Elem()
 	}
-	return t.Kind() == reflect.Interface || t == reflect.TypeFor[map[string]any]() || isObjectType(t)
+	return t.Kind() == reflect.Interface || t.Kind() == reflect.Map && t.Key().Kind() == reflect.String || isObjectType(t)
 }
 
 // inObject reports whether a field is in one of the structs objects.
@@ -97,11 +97,6 @@ func inObject(objects [][]int, field []int) bool {
 }
 
 var jsonValueType = reflect.TypeFor[JSONValue]()
-
-// isJSONValue reports whether t is JSONValue or a pointer to it.
-func isJSONValue(t reflect.Type) bool {
-	return t == jsonValueType || t.Kind() == reflect.Pointer && t.Elem() == jsonValueType
-}
 
 var structFieldCache sync.Map // map[reflect.Type]*structFieldInfo
 
@@ -175,7 +170,6 @@ func collectFieldsOf(t reflect.Type, index []int, prefix string, embedded bool, 
 			path = prefix + "." + name
 		}
 
-		out.jsonValue = out.jsonValue || isJSONValue(f.Type)
 		if !embedded && !out.takePath(path, len(fieldIndex)) {
 			continue
 		}
@@ -204,6 +198,38 @@ func collectFieldsOf(t reflect.Type, index []int, prefix string, embedded bool, 
 func isObjectType(t reflect.Type) bool {
 	return t.Kind() == reflect.Struct && t != reflect.TypeFor[time.Time]() &&
 		!reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
+}
+
+// hasOwnValue reports whether t says itself what its value is.
+func hasOwnValue(t reflect.Type) bool {
+	p := reflect.PointerTo(t)
+	return t != jsonValueType && (p.Implements(reflect.TypeFor[driver.Valuer]()) ||
+		p.Implements(reflect.TypeFor[json.Marshaler]()) || p.Implements(reflect.TypeFor[encoding.TextMarshaler]()))
+}
+
+// isOnlyObject reports whether t, for which isObjectType is true, is nothing but an
+// object, as are the structs in it. One such as big.Int shows no field.
+func isOnlyObject(t reflect.Type) bool {
+	switch {
+	case t == jsonValueType:
+		return true
+	case isOneValue(t):
+		return false
+	case t.NumField() == 0:
+		return true
+	}
+	info := getStructFieldInfo(t)
+	for _, index := range info.objects {
+		if isOneValue(t.FieldByIndex(index).Type) {
+			return false
+		}
+	}
+	return len(info.fields)+len(info.objects) > 0
+}
+
+// isOneValue reports whether the struct t is one value, whatever fields it has.
+func isOneValue(t reflect.Type) bool {
+	return hasOwnValue(t) || isWideNumber(t) || isTupleN(t) && isTypesTuple(t)
 }
 
 // isWideNumber reports whether t is a struct that is one number, which it is at a typed
@@ -405,7 +431,7 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 			if val, err = valuer.Value(); err != nil {
 				return fmt.Errorf("json: value of path %q: %w", path, err)
 			}
-		case f.object && (len(c.typedPaths) > 0 || info.jsonValue && fv.Type() == jsonValueType):
+		case f.object:
 			split, err := c.flattenObject(fv, out, path, depth)
 			if err != nil {
 				return err
@@ -436,18 +462,25 @@ func (c *JSON) addressed(fv reflect.Value, path string) any {
 	return fv.Interface()
 }
 
-// hasPathsBelow reports whether the paths below path are those of an object of
-// type t: when one is typed, and of a JSONValue also when path is not typed.
-func (c *JSON) hasPathsBelow(t reflect.Type, path string) bool {
-	if c.typedBelow(path) {
-		return true
+// hasOwnPaths reports whether an object of type t at path is flattened: when path has
+// no type of its own, or has typed paths below it.
+func (c *JSON) hasOwnPaths(t reflect.Type, path string) bool {
+	isMap := t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
+	if !isMap && !isObjectType(t) || isMap && hasOwnValue(t) {
+		return false
 	}
 	_, typed := c.typedPathIndex[path]
-	return !typed && isJSONValue(t)
+	switch {
+	case !c.typedBelow(path):
+		return !typed && (isMap || isOnlyObject(t))
+	case typed && isMap:
+		return t == reflect.TypeFor[map[string]any]() // another is the value of path
+	}
+	return true
 }
 
-// flattenObject adds the paths of v when it is an object that hasPathsBelow path.
-// It returns false for another value, which is that of path.
+// flattenObject adds the paths of v when it hasOwnPaths. It returns false for
+// another value, which is that of path.
 func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, depth int) (bool, error) {
 	for n := 0; v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface; n++ {
 		if v.IsNil() || n == maxJSONPathDepth { // a pointer can point to itself
@@ -455,7 +488,7 @@ func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, d
 		}
 		v = v.Elem()
 	}
-	if (v.Type() != reflect.TypeFor[map[string]any]() && !isObjectType(v.Type())) || !c.hasPathsBelow(v.Type(), path) {
+	if !c.hasOwnPaths(v.Type(), path) {
 		return false, nil
 	}
 	object := v.Interface()
@@ -472,6 +505,16 @@ func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, d
 		return true, c.flattenBelow(object, out, path, depth+1)
 	case JSONValue:
 		return true, c.flattenBelow(object.valuesByPath, out, path, depth+1)
+	}
+	if v.Kind() == reflect.Map {
+		object := make(map[string]any, v.Len())
+		for it := v.MapRange(); it.Next(); {
+			object[it.Key().String()] = it.Value().Interface()
+		}
+		return true, c.flattenBelow(object, out, path, depth+1)
+	}
+	if depth >= maxJSONPathDepth { // a pointer can lead back to its struct
+		return true, errJSONTooDeep(maxJSONPathDepth)
 	}
 	return true, c.flattenStruct(v, out, path+".", depth+1)
 }
@@ -987,7 +1030,7 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 		return nil
 	}
 	key, elem := dest.Type().Key(), dest.Type().Elem()
-	if !reflect.TypeFor[string]().AssignableTo(key) {
+	if key.Kind() != reflect.String && !reflect.TypeFor[string]().AssignableTo(key) {
 		return ErrScanType{destType: "*" + dest.Type().String(), columnType: "*map[string]any"}
 	}
 	vals := make(map[string]reflect.Value, len(obj))
@@ -1006,15 +1049,19 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 		dest.Set(reflect.MakeMapWithSize(dest.Type(), len(vals)))
 	}
 	for k, val := range vals {
+		mapKey := reflect.ValueOf(k)
+		if key.Kind() == reflect.String {
+			mapKey = mapKey.Convert(key)
+		}
 		if from, ok := obj[k].(map[string]any); ok && add {
-			if old := dest.MapIndex(reflect.ValueOf(k)); old.IsValid() {
+			if old := dest.MapIndex(mapKey); old.IsValid() {
 				if to, ok := reflect.TypeAssert[map[string]any](old); ok && to != nil {
 					mergeObject(to, from)
 					continue
 				}
 			}
 		}
-		dest.SetMapIndex(reflect.ValueOf(k), val)
+		dest.SetMapIndex(mapKey, val)
 	}
 	return nil
 }
