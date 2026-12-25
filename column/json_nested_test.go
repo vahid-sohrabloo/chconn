@@ -327,8 +327,8 @@ func TestJSONScanSharedDynamicObject(t *testing.T) {
 	number := read("\x02\x05") // a UInt16 needs another byte
 	require.ErrorContains(t, number.Scan(0, &got), `"j"`)
 	got.J.T = 1
-	require.NoError(t, read("\x01\x05").Scan(0, &got)) // a UInt8 is not an object
-	require.Equal(t, uint8(1), got.J.T)
+	require.NoError(t, read("\x01\x05").Scan(0, &got)) // a UInt8 is not an object, so there is no j.t
+	require.Zero(t, got.J.T)
 }
 
 // Whatever holds an object, its typed paths get their values.

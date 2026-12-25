@@ -179,7 +179,7 @@ func TestJSONWideIntInStruct(t *testing.T) {
 	require.Zero(t, got.A)
 }
 
-// A Scanner and a JSONValue are told of a path that a shared object does not have.
+// No field keeps its value when a shared object does not have its path.
 func TestSharedObjectWithoutPath(t *testing.T) {
 	col := NewSharedVariant()
 	require.NoError(t, col.AppendAny(string(sharedJSONValue)))
@@ -187,13 +187,13 @@ func TestSharedObjectWithoutPath(t *testing.T) {
 		T uint8         `json:"t"`
 		N sql.NullInt64 `json:"missing"`
 		V JSONValue     `json:"none"`
-		K int64         `json:"kept"`
+		K int64         `json:"other"`
 	}{N: sql.NullInt64{Int64: 1, Valid: true}, V: JSONValue{map[string]any{"a": 1}}, K: 3}
 	require.NoError(t, col.Scan(0, &got))
 	require.Equal(t, uint8(5), got.T)
 	require.Zero(t, got.N)
 	require.Empty(t, got.V.ValuesByPath())
-	require.Equal(t, int64(3), got.K)
+	require.Zero(t, got.K)
 	require.ErrorContains(t, col.Scan(0, &struct {
 		N noNullScanner `json:"missing"`
 	}{}), "no NULL")

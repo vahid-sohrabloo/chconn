@@ -77,6 +77,32 @@ func TestJSONObjectAtTypedPathOnServer(t *testing.T) {
 	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS "+table))
 }
 
+// Scan fills a pointer to a struct and a map from the paths the server made.
+func TestJSONScanObjectOfPathsOnServer(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	conn, o := jsonTestConn(t)
+	type nested struct {
+		A string `json:"a"`
+	}
+	type row struct {
+		J *nested        `json:"j"`
+		M map[string]any `json:"m"`
+		N *nested        `json:"n"`
+	}
+	for _, typ := range []string{"JSON", "JSON(max_dynamic_paths=0)", "JSON(max_dynamic_paths=1)", "JSON(j.a String)"} {
+		d := column.NewJSON()
+		stmt, err := conn.SelectWithOption(ctx, `SELECT '{"j":{"a":"z"},"m":{"b":"x","c":{"d":"y"}}}'::`+typ+" AS d", o, d)
+		require.NoError(t, err, typ)
+		require.True(t, stmt.Next(), "%s %v", typ, stmt.Err())
+		var got row
+		require.NoError(t, d.Scan(0, &got), typ)
+		assert.Equal(t, row{J: &nested{"z"}, M: map[string]any{"b": "x", "c": map[string]any{"d": "y"}}}, got, typ)
+		require.False(t, stmt.Next())
+		require.NoError(t, stmt.Err(), typ)
+	}
+}
+
 // ColumnByType makes the column of JSON in any number of arrays, which is read,
 // inserted again and appended to.
 func TestJSONInArrays(t *testing.T) {

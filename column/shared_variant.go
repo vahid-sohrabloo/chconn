@@ -65,9 +65,7 @@ func (c *SharedVariant) Scan(row int, dest any) error {
 		return d.Scan(v)
 	}
 	if rv := reflect.ValueOf(dest); rv.Kind() == reflect.Pointer && !rv.IsNil() {
-		if _, ok := v.(map[string]any); ok {
-			return scanShared(rv.Elem(), c.RowBytes(row), newJSONKeys(1), c.zone.loc)
-		}
+		return scanShared(rv.Elem(), c.RowBytes(row), newJSONKeys(1), c.zone.loc)
 	}
 
 	return ErrScanType{

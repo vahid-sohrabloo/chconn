@@ -818,10 +818,10 @@ func (c *JSON) Scan(row int, dest any) error {
 			// Try struct scan via reflection
 			rv := reflect.ValueOf(dest)
 			if rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Struct {
-				return c.scanIntoStruct(row, rv, "")
+				return c.scanIntoStruct(row, rv, "", false)
 			}
 			if rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Map {
-				return c.scanIntoMap(row, rv.Elem())
+				return c.scanIntoMap(row, rv.Elem(), "", false)
 			}
 			if isPointerCycle(rv.Type()) {
 				return fmt.Errorf("json: unsupported scan destination %T", dest)
