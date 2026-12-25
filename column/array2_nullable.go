@@ -157,13 +157,6 @@ func (c *Array2Nullable[T]) getColumnData() [][]*T {
 	return c.dataColumn.DataP()
 }
 
-func elemOfArray2Nullable[T any](c *Array2Nullable[T], arrayLevel int) ColumnCore {
-	if arrayLevel > 0 {
-		return elemOfArray3Nullable(c.Array(), arrayLevel-1)
-	}
-	return c
-}
-
 func (c *Array2Nullable[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 	b = append(b, '[')
 

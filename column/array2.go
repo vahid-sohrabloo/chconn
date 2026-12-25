@@ -157,13 +157,6 @@ func (c *Array2[T]) AppendMulti(v ...[][]T) {
 	}
 }
 
-func elemOfArray2[T any](c *Array2[T], arrayLevel int) ColumnCore {
-	if arrayLevel > 0 {
-		return elemOfArray3(c.Array(), arrayLevel-1)
-	}
-	return c
-}
-
 func (c *Array2[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 	b = append(b, '[')
 
