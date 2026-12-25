@@ -41,19 +41,26 @@ type structField struct {
 	object bool
 	// below is set when scanBelow fills the field.
 	below bool
+	// omitEmpty and omitZero are the options of its json tag.
+	omitEmpty, omitZero bool
 }
 
 // structFieldList returns fields, the fields of t, sorted by path.
 func structFieldList(t reflect.Type, fields map[string][]int) []structField {
 	list := make([]structField, 0, len(fields))
 	for _, path := range slices.Sorted(maps.Keys(fields)) {
-		field := t.FieldByIndex(fields[path]).Type
+		of := t.FieldByIndex(fields[path])
+		field := of.Type
+		_, options, _ := strings.Cut(of.Tag.Get("json"), ",")
+		options = "," + options + ","
 		list = append(list, structField{
-			path:   path,
-			index:  fields[path],
-			valuer: canBeValuer(field),
-			object: canHoldObject(field),
-			below:  holdsBelow(field),
+			path:      path,
+			index:     fields[path],
+			valuer:    canBeValuer(field),
+			object:    canHoldObject(field),
+			below:     holdsBelow(field),
+			omitEmpty: strings.Contains(options, ",omitempty,"),
+			omitZero:  strings.Contains(options, ",omitzero,"),
 		})
 	}
 	return list
@@ -79,6 +86,43 @@ func (f *structField) valuerOf(fv reflect.Value) driver.Valuer {
 		valuer, _ = reflect.TypeAssert[driver.Valuer](fv.Addr())
 	}
 	return valuer
+}
+
+// omits reports whether the tag of the field leaves out its value fv, as in
+// encoding/json.
+func (f *structField) omits(fv reflect.Value) bool {
+	if f.omitEmpty {
+		switch fv.Kind() {
+		case reflect.Array, reflect.Map, reflect.Slice, reflect.String:
+			if fv.Len() == 0 {
+				return true
+			}
+		case reflect.Struct:
+		default:
+			if fv.IsZero() {
+				return true
+			}
+		}
+	}
+	return f.omitZero && isZeroValue(fv)
+}
+
+// isZeroValue reports whether fv is a zero value, which its IsZero method tells if it
+// has one.
+func isZeroValue(fv reflect.Value) bool {
+	type isZeroer interface{ IsZero() bool }
+	if k := fv.Kind(); (k == reflect.Pointer || k == reflect.Interface) && fv.IsNil() {
+		return true
+	}
+	if own, ok := reflect.TypeAssert[isZeroer](fv); ok {
+		return own.IsZero()
+	}
+	if reflect.PointerTo(fv.Type()).Implements(reflect.TypeFor[isZeroer]()) {
+		p := reflect.New(fv.Type())
+		p.Elem().Set(fv)
+		return p.Interface().(isZeroer).IsZero()
+	}
+	return fv.IsZero()
 }
 
 // canHoldObject reports whether a value of type t can be or point to an object.
@@ -262,7 +306,7 @@ func (c *JSON) structToJSONValue(rv reflect.Value) (*JSONValue, error) {
 
 // isNoValue reports whether fv, the zero value of a field, is no value of path. A
 // nil slice or map is an empty one where the path takes no NULL, as the server
-// makes it of a null.
+// makes it of a null. A path without a type takes a bool, a number and a string.
 func (c *JSON) isNoValue(fv reflect.Value, path string) bool {
 	i, typed := c.typedPathIndex[path]
 	switch fv.Kind() {
@@ -271,13 +315,17 @@ func (c *JSON) isNoValue(fv reflect.Value, path string) bool {
 	case reflect.Slice, reflect.Map:
 		return !typed || c.typedColumns[i].canAppend(nil)
 	}
-	return !typed
+	return !typed && storedType(fv.Type()) == nil
 }
 
-// takesZero reports whether the typed path has val, the zero value of a field.
-// One that its column does not have is no value.
+// takesZero reports whether the path has val, the zero value of a field. One that
+// its column does not have is no value.
 func (c *JSON) takesZero(path string, val any) bool {
-	col := c.typedColumns[c.typedPathIndex[path]]
+	i, typed := c.typedPathIndex[path]
+	if !typed {
+		return hasDynamicColumn(storedValue(val))
+	}
+	col := c.typedColumns[i]
 	if val == nil { // that of a driver.Valuer
 		return true
 	}
@@ -408,6 +456,22 @@ func (c *JSON) flattenTypedObjects(
 	return whole, nil
 }
 
+// omittedObjects returns the index chains of the structs in rv that omitzero leaves out.
+func (info *structFieldInfo) omittedObjects(rv reflect.Value) (omitted [][]int) {
+	for i := range info.objectList {
+		if o := &info.objectList[i]; o.omitZero && isZeroValue(rv.FieldByIndex(o.index)) {
+			omitted = append(omitted, o.index)
+		}
+	}
+	return omitted
+}
+
+// takesNoValue reports whether a row can have no value for path.
+func (c *JSON) takesNoValue(path string) bool {
+	i, typed := c.typedPathIndex[path]
+	return !typed || c.typedColumns[i].canAppend(nil)
+}
+
 // flattenStruct is flattenBelow for a struct.
 func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string, depth int) error {
 	info := getStructFieldInfo(rv.Type())
@@ -415,6 +479,7 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 	if err != nil {
 		return err
 	}
+	omitted := info.omittedObjects(rv)
 	for i := range info.fieldList {
 		f := &info.fieldList[i]
 		if len(whole) > 0 && inObject(whole, f.index) {
@@ -422,6 +487,12 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 		}
 		fv := rv.FieldByIndex(f.index)
 		path := prefixed(prefix, f.path)
+		if f.omits(fv) || len(omitted) > 0 && inObject(omitted, f.index) {
+			if c.takesNoValue(path) {
+				continue
+			}
+			fv = reflect.New(fv.Type()).Elem() // the path always has a value
+		}
 		zero := fv.IsZero()
 		if zero && c.isNoValue(fv, path) {
 			continue

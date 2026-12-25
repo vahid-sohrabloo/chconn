@@ -74,7 +74,7 @@ func TestJSONNestedAppendLists(t *testing.T) {
 		D [][]appendNested `json:"d"`
 	}
 	list := []appendNested{{A: 1}, {A: 2, S: "s", L: []appendNested{{A: 3}}}}
-	const objects = `[{"a":"1"},{"a":"2","s":"s","l":[{"a":"3"}]}]`
+	const objects = `[{"a":"1","s":""},{"a":"2","s":"s","l":[{"a":"3","s":""}]}]`
 	value := row{L: list, P: []*appendNested{&list[0], &list[1]}, M: []map[string]any{{"a": int64(1)}, {}}, D: [][]appendNested{list, {}}}
 	for _, chType := range []string{"JSON", "JSON(max_dynamic_paths=0)"} {
 		src, dst := typedJSON(t, chType), typedJSON(t, chType)
@@ -92,7 +92,7 @@ func TestJSONNestedAppendLists(t *testing.T) {
 		require.Error(t, src.AppendAny(row{P: []*appendNested{&list[0], nil}}), chType)
 		require.NoError(t, src.AppendAny(row{L: list[:1]}), chType)
 		require.Equal(t, 3, src.NumRow(), chType)
-		require.JSONEq(t, `{"l":[{"a":"1"}]}`, string(src.ToJSON(2, false, nil)), chType)
+		require.JSONEq(t, `{"l":[{"a":"1","s":""}]}`, string(src.ToJSON(2, false, nil)), chType)
 	}
 }
 

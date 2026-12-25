@@ -42,7 +42,7 @@ func TestJSONNamedTypes(t *testing.T) {
 	in := row{M: map[string]name{"a": "b"}}
 	require.NoError(t, src.AppendAny(in))
 	roundTripDynamicJSON(t, src, dst)
-	require.JSONEq(t, `{"m":{"a":"b"}}`, string(dst.ToJSON(0, false, nil)))
+	require.JSONEq(t, `{"n":"","c":"0","s":"0","m":{"a":"b"}}`, string(dst.ToJSON(0, false, nil)))
 	var got row
 	require.NoError(t, dst.Scan(0, &got))
 	require.Equal(t, in, got)
