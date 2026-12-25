@@ -447,6 +447,7 @@ func (c *ArrayBase) SetColumnHeader(ch ColumnHeader) error {
 			return err
 		}
 		return &ErrInvalidType{
+			sameLayout: sameLayout(err),
 			chType:     string(c.columnHeader.ChType),
 			chconnType: c.chconnType(),
 			goToChType: c.structType(),

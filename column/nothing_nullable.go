@@ -257,6 +257,7 @@ func (c *NothingNullable) SetColumnHeader(ch ColumnHeader) error {
 			return err
 		}
 		return &ErrInvalidType{
+			sameLayout: sameLayout(err),
 			chType:     string(c.columnHeader.ChType),
 			goToChType: "Nullable(Nothing)",
 			chconnType: c.chconnType(),

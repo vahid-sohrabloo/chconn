@@ -794,7 +794,9 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 			if !isInvalidType(err) {
 				return err
 			}
-			otherType = cmp.Or(otherType, err)
+			if otherType == nil || sameLayout(otherType) && !sameLayout(err) {
+				otherType = err
+			}
 			c.refused = append(c.refused, i)
 		}
 	}

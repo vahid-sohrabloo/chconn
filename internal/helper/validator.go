@@ -579,10 +579,7 @@ func FilterSimpleAggregate(chType []byte) []byte {
 	chType = chType[SimpleAggregateStrLen:]
 	for i, v := range chType {
 		if v == ',' {
-			if i+2 > len(chType)-1 {
-				return nil
-			}
-			return chType[i+2 : len(chType)-1]
+			return bytes.TrimSpace(chType[i+1 : max(i+1, len(chType)-1)])
 		}
 	}
 	// No nested type: a malformed type, as from a corrupt block.

@@ -463,6 +463,7 @@ func (c *FixedString) SetColumnHeader(ch ColumnHeader) error {
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 	if !helper.IsFixedString(chType) {
 		return &ErrInvalidType{
+			sameLayout: hasSize(chType, c.size),
 			chType:     string(c.columnHeader.ChType),
 			chconnType: c.chconnType(),
 			goToChType: c.structType(),
