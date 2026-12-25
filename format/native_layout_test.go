@@ -61,6 +61,7 @@ func TestWriteBlockLayout(t *testing.T) {
 		{column.NewMap[uint32, uint32](column.New[uint32](), column.New[uint32]()), "Map(Date, DateTime)", false},
 		{column.New[uint32]().Nullable(), "Nullable(DateTime)", true},
 		{column.New[uint32]().Nullable(), "Nullable(Date)", false},
+		{column.New[uint8]().Nullable(), "Nullable(Nothing)", true},
 		{column.New[uint32]().Nullable(), "DateTime", false},
 		{column.New[uint32]().LowCardinality(), "LowCardinality(DateTime)", true},
 		{column.New[uint32]().LowCardinality(), "LowCardinality(Date)", false},
@@ -76,6 +77,8 @@ func TestWriteBlockLayout(t *testing.T) {
 			continue
 		}
 		require.Error(t, err, "%s for %T", tc.chType, tc.col)
+		require.Zero(t, buf.Len())
+		require.Error(t, NewFileWriter(&buf, WithLZ4()).WriteBlock(tc.col))
 		require.Zero(t, buf.Len())
 	}
 }

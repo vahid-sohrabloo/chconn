@@ -184,9 +184,15 @@ var goTypes = func() map[string]reflect.Type {
 // hasSize reports whether the values of a type have a fixed size, and this one.
 func hasSize(chType []byte, size int) bool {
 	name, params, _ := bytes.Cut(chType, []byte("("))
-	if string(name) == "FixedString" {
+	switch string(name) {
+	case "FixedString":
 		n, err := strconv.Atoi(string(bytes.Trim(params, " )")))
 		return err == nil && n == size
+	case "Nothing":
+		return size == 1
+	case "Decimal32", "Decimal64", "Decimal128", "Decimal256":
+		bits, _ := strconv.Atoi(string(name[len("Decimal"):]))
+		return bits/8 == size
 	}
 	if bytes.HasPrefix(name, []byte("Interval")) {
 		return size == Int64Size
@@ -198,17 +204,7 @@ func hasSize(chType []byte, size int) bool {
 // goTypeOf returns the Go type for the values of a type, or nil for one whose
 // values have no fixed size.
 func goTypeOf(name string, params []byte) reflect.Type {
-	switch name {
-	case "Decimal":
-	case "Decimal32":
-		return reflect.TypeFor[types.Decimal32]()
-	case "Decimal64":
-		return reflect.TypeFor[types.Decimal64]()
-	case "Decimal128":
-		return reflect.TypeFor[types.Decimal128]()
-	case "Decimal256":
-		return reflect.TypeFor[types.Decimal256]()
-	default:
+	if name != "Decimal" {
 		return goTypes[name]
 	}
 	digits, _, _ := bytes.Cut(params, []byte(","))
