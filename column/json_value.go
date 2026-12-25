@@ -56,9 +56,9 @@ func isOneKey(path string) bool {
 	return strings.Count(path, ".") >= maxJSONPathDepth
 }
 
-// maxJSONListDepth is how deep lists of objects can be in each other, as each level
-// has a column of its own.
-const maxJSONListDepth = 100
+// maxJSONListDepth is how deep lists of objects can be in each other. A value in the
+// shared data is written up to sharedMaxDepth deep.
+const maxJSONListDepth = sharedMaxDepth - 2
 
 func errJSONTooDeep(depth int) error {
 	//nolint:err113

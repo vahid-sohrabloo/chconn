@@ -600,7 +600,7 @@ func (c *JSON) appendToDynamic(path string, val any) error {
 // objectListLevels returns how many levels of lists t has around an object, or 0
 // for another type, or one with more levels than a list can be read with.
 func objectListLevels(t reflect.Type) (levels int) {
-	for ; t.Kind() == reflect.Slice && levels < 3; levels++ {
+	for ; t.Kind() == reflect.Slice && levels < 3 && !hasOwnValue(t); levels++ {
 		t = t.Elem()
 	}
 	if t.Kind() == reflect.Pointer {
@@ -623,11 +623,11 @@ func (c *JSON) objectListColumn(levels int) (ColumnCore, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.listDepth >= maxJSONListDepth { // a pointer in a list can lead back to its struct
+	if c.listDepth+levels > maxJSONListDepth { // a pointer in a list can lead back to its struct
 		return nil, errJSONTooDeep(maxJSONListDepth)
 	}
 	object := NewJSON()
-	object.listDepth = c.listDepth + 1
+	object.listDepth = c.listDepth + levels
 	chType := fmt.Sprintf("JSON(max_dynamic_types=%d, max_dynamic_paths=%d)", types/2, paths/4)
 	if err := object.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}); err != nil {
 		return nil, err

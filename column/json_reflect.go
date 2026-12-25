@@ -422,13 +422,13 @@ func (c *JSON) addressed(fv reflect.Value, path string) any {
 // no type of its own, or has typed paths below it.
 func (c *JSON) hasOwnPaths(t reflect.Type, path string) bool {
 	isMap := t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
-	if !isMap && !isObjectType(t) {
+	if !isMap && !isObjectType(t) || isMap && hasOwnValue(t) {
 		return false
 	}
 	_, typed := c.typedPathIndex[path]
 	switch {
 	case !c.typedBelow(path):
-		return !typed && (isMap && !hasOwnValue(t) || !isMap && isOnlyObject(t))
+		return !typed && (isMap || isOnlyObject(t))
 	case typed && isMap:
 		return t == reflect.TypeFor[map[string]any]() // another is the value of path
 	}
@@ -986,7 +986,7 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 		return nil
 	}
 	key, elem := dest.Type().Key(), dest.Type().Elem()
-	if !reflect.TypeFor[string]().AssignableTo(key) {
+	if key.Kind() != reflect.String && !reflect.TypeFor[string]().AssignableTo(key) {
 		return ErrScanType{destType: "*" + dest.Type().String(), columnType: "*map[string]any"}
 	}
 	vals := make(map[string]reflect.Value, len(obj))
@@ -1005,15 +1005,19 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 		dest.Set(reflect.MakeMapWithSize(dest.Type(), len(vals)))
 	}
 	for k, val := range vals {
+		mapKey := reflect.ValueOf(k)
+		if key.Kind() == reflect.String {
+			mapKey = mapKey.Convert(key)
+		}
 		if from, ok := obj[k].(map[string]any); ok && add {
-			if old := dest.MapIndex(reflect.ValueOf(k)); old.IsValid() {
+			if old := dest.MapIndex(mapKey); old.IsValid() {
 				if to, ok := reflect.TypeAssert[map[string]any](old); ok && to != nil {
 					mergeObject(to, from)
 					continue
 				}
 			}
 		}
-		dest.SetMapIndex(reflect.ValueOf(k), val)
+		dest.SetMapIndex(mapKey, val)
 	}
 	return nil
 }

@@ -123,11 +123,13 @@ type (
 	ownInner  struct{ ownHidden }
 	ownEmpty  struct{}
 	ownMap    map[string]int64
+	ownList   []struct{ N int64 }
 )
 
 func (ownJSON) MarshalJSON() ([]byte, error)      { return []byte(`"seven"`), nil }
 func (ownEmpty) MarshalText() ([]byte, error)     { return []byte("token"), nil }
 func (ownMap) MarshalJSON() ([]byte, error)       { return []byte(`"map"`), nil }
+func (ownList) MarshalJSON() ([]byte, error)      { return []byte(`"list"`), nil }
 func (*ownValue) Value() (sqldriver.Value, error) { return "seven", nil }
 
 // A list can lead back to the struct that it is in.
@@ -146,7 +148,7 @@ func TestJSONNestedAppendOwnValue(t *testing.T) {
 	c := typedJSON(t, "JSON")
 	for _, v := range []any{
 		ownJSON{7}, &ownJSON{7}, []ownJSON{{7}}, ownValue{7}, &ownValue{7}, []*ownValue{{7}}, []ownValue{{7}},
-		ownEmpty{}, []ownEmpty{{}}, ownMap{"n": 7}, &ownMap{"n": 7},
+		ownEmpty{}, []ownEmpty{{}}, ownMap{"n": 7}, &ownMap{"n": 7}, ownList{{7}},
 		ownInner{ownHidden{7}}, []ownInner{{ownHidden{7}}},
 	} {
 		require.Error(t, c.AppendAny(map[string]any{"x": v}), "%T", v)
@@ -160,4 +162,44 @@ func TestJSONNestedAppendNamedMapAtTypedPath(t *testing.T) {
 	c := typedJSON(t, "JSON(m Map(String, Int64), `m.x` Nullable(String))")
 	require.NoError(t, c.AppendAny(map[string]any{"m": counts{"x": 1007}}))
 	require.Equal(t, map[any]any{"x": int64(1007)}, c.typedColumns[0].RowAny(0))
+}
+
+// Lists of objects are refused when they are too deep to be written.
+func TestJSONNestedAppendListDepth(t *testing.T) {
+	type object = map[string]any
+	for _, chType := range []string{"JSON", "JSON(max_dynamic_paths=0)"} {
+		for _, wrap := range []func(object) any{
+			func(o object) any { return []object{o} },
+			func(o object) any { return [][][]object{{{o}}} },
+		} {
+			row, depth := object{"x": int64(1)}, 0
+			src, dst := typedJSON(t, chType), typedJSON(t, chType)
+			for ; depth < 100; depth++ {
+				next := object{"x": wrap(row)}
+				if src.AppendAny(next) != nil {
+					break
+				}
+				row = next
+			}
+			require.Less(t, 5, depth)
+			require.Less(t, depth, 100)
+			require.Equal(t, depth, src.NumRow())
+			roundTripDynamicJSON(t, src, dst)
+			require.JSONEq(t, string(src.ToJSON(depth-1, false, nil)), string(dst.ToJSON(depth-1, false, nil)))
+		}
+	}
+}
+
+// The keys of a map can have a type named after string.
+func TestJSONNestedAppendNamedKeys(t *testing.T) {
+	type key string
+	type row struct {
+		M map[key]string `json:"m"`
+	}
+	src, dst := typedJSON(t, "JSON"), typedJSON(t, "JSON")
+	require.NoError(t, src.AppendAny(row{M: map[key]string{"a": "b"}}))
+	roundTripDynamicJSON(t, src, dst)
+	var got row
+	require.NoError(t, dst.Scan(0, &got))
+	require.Equal(t, map[key]string{"a": "b"}, got.M)
 }
