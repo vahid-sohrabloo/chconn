@@ -766,20 +766,17 @@ func directiveName(doc *ast.CommentGroup, key string) (string, error) {
 }
 
 // checkRowType checks that name is a non-generic struct with every column field of s, with the same type.
-func (r *resolver) checkRowType(structName string, s *Struct, name string) error {
+func (r *resolver) checkRowType(s *Struct, name string) error {
 	tn, ok := r.pkg.Types.Scope().Lookup(name).(*types.TypeName)
 	if !ok {
-		return fmt.Errorf("%s: chgen:row %s is not a type in the package", structName, name)
+		return fmt.Errorf("%s: chgen:row %s is not a type in the package", s.Name, name)
 	}
 	if g, ok := tn.Type().(interface{ TypeParams() *types.TypeParamList }); ok && g.TypeParams().Len() > 0 {
-		return fmt.Errorf("%s: chgen:row %s is generic", structName, name)
+		return fmt.Errorf("%s: chgen:row %s is generic", s.Name, name)
 	}
 	other, ok := tn.Type().Underlying().(*types.Struct)
 	if !ok {
-		return fmt.Errorf("%s: chgen:row %s is not a struct", structName, name)
-	}
-	if s == nil {
-		return nil
+		return fmt.Errorf("%s: chgen:row %s is not a struct", s.Name, name)
 	}
 	row := r.pkg.Types.Scope().Lookup(s.Name).Type().Underlying().(*types.Struct)
 	for _, f := range s.Fields {
@@ -1015,15 +1012,16 @@ func collectStructs(r *resolver, file *ast.File) ([]*Struct, error) {
 			if err != nil {
 				return nil, err
 			}
-			if rowType != "" {
-				if err := r.checkRowType(ts.Name.Name, s, rowType); err != nil {
-					return nil, err
-				}
-			}
 			if s == nil {
+				if rowType != "" {
+					return nil, fmt.Errorf("%s: chgen:row needs a struct with columns", ts.Name.Name)
+				}
 				continue
 			}
 			if rowType != "" {
+				if err := r.checkRowType(s, rowType); err != nil {
+					return nil, err
+				}
 				s.RowType = rowType
 			}
 			if prev, ok := usedBy[s.ColsName]; ok {

@@ -130,7 +130,7 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		{"row_field_type.go", "RowFieldType.A: chgen:row RowFieldTypeOther.A is int16, not int8"},
 		{"row_generic.go", "RowGeneric: chgen:row RowGenericType is generic"},
 		{"row_foreign.go", "RowForeign.wall: chgen:row RowForeignType has no field wall"},
-		{"row_no_columns.go", "RowNoColumns: chgen:row NoSuchColumnlessRow is not a type in the package"},
+		{"row_no_columns.go", "RowNoColumns: chgen:row needs a struct with columns"},
 		{"map_tuple_size.go", `MapTupleSize.V: map value: incompatible: ThreeScore has 2 exported fields without db:"-", ` +
 			`"Tuple(String, Float32, Int8)" has 3 elements`},
 		{"map_tuple_scalar.go", `MapTupleScalar.V: map value: incompatible: string for "Tuple(String, Float32)" is not a struct`},
