@@ -111,6 +111,10 @@ func typeFit(col ColumnCore, chType []byte) int {
 		return fitsNot
 	}
 	has := fixed.goType()
+	if own, ok := reflect.TypeAssert[getCHType](reflect.Zero(has)); ok &&
+		bytes.Equal(helper.ServerType([]byte(own.GetCHType())), helper.ServerType(chType)) {
+		return fitsExact
+	}
 	if string(name) == "FixedString" {
 		size, err := strconv.Atoi(string(bytes.Trim(params, " )")))
 		switch {

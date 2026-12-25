@@ -8,6 +8,14 @@ import (
 	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
+type (
+	orderMoment int64
+	orderPrice  int64
+)
+
+func (orderMoment) GetCHType() string { return "DateTime64(3)" }
+func (orderPrice) GetCHType() string  { return "Decimal(18, 2)" }
+
 func TestVariantOrder(t *testing.T) {
 	type epoch uint32
 	type tally uint32
@@ -44,6 +52,7 @@ func TestVariantOrder(t *testing.T) {
 		{"Variant(LowCardinality(Date), LowCardinality(DateTime))", []ColumnCore{
 			NewDate[types.Date]().LC(), NewDate[types.DateTime]().LC(),
 		}, false},
+		{"Variant(DateTime64(3), Decimal(18, 2))", []ColumnCore{New[orderPrice](), New[orderMoment]()}, false},
 	} {
 		v := NewVariant(tc.columns...)
 		_ = v.SetColumnHeader(ColumnHeader{ChType: []byte(tc.chType)})
