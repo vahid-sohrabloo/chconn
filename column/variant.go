@@ -32,6 +32,11 @@ type Variant struct {
 	batchSubRow []int
 	// membersErr is for members the server does not allow.
 	membersErr error
+	// notVariant is the error for a header of another type.
+	notVariant error
+	// refused has the columns that do not take their type in the header. A Native
+	// writer goes on after it.
+	refused []int
 	// oneTime is reused for a value that is a time.Time.
 	oneTime [1]time.Time
 }
@@ -754,13 +759,15 @@ func (c *Variant) Columns() []ColumnCore {
 
 func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
+	c.notVariant, c.refused = nil, c.refused[:0]
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 	if !helper.IsVariant(chType) {
-		return &ErrInvalidType{
+		c.notVariant = &ErrInvalidType{
 			chType:     string(c.columnHeader.ChType),
 			chconnType: c.chconnType(),
 			goToChType: c.structType(),
 		}
+		return c.notVariant
 	}
 	columnsVariant, err := helper.TypesInParentheses(chType[helper.LenVariantStr : len(chType)-1])
 	if err != nil {
@@ -788,6 +795,7 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 				return err
 			}
 			otherType = cmp.Or(otherType, err)
+			c.refused = append(c.refused, i)
 		}
 	}
 	if otherType != nil {
@@ -876,6 +884,14 @@ func (c *Variant) ValidateInsert() error {
 	}
 	if c.membersErr != nil {
 		return c.membersErr
+	}
+	if c.notVariant != nil {
+		return c.notVariant
+	}
+	if len(c.names) == 0 && len(c.columnHeader.ChType) > 0 { // made by hand
+		if err := variantOrderErr(c.columns, c.refused); err != nil {
+			return err
+		}
 	}
 	var columnsRowNumber int
 	for _, col := range c.columns {
