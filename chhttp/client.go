@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -275,14 +276,20 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// isHeaderValue reports whether a header can have s: it loses the spaces around it, and has
+// no control characters.
+func isHeaderValue(s string) bool {
+	return strings.TrimSpace(s) == s && !strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f })
+}
+
 func (c *Client) authorize(req *http.Request) {
 	req.Header.Set("User-Agent", "chconn")
 	user := c.config.User
 	if user == "" {
 		user = "default"
 	}
-	if strings.TrimSpace(user) != user || strings.TrimSpace(c.config.Password) != c.config.Password {
-		req.SetBasicAuth(user, c.config.Password) // a header loses the spaces around its value
+	if !isHeaderValue(user) || !isHeaderValue(c.config.Password) {
+		req.SetBasicAuth(user, c.config.Password)
 		return
 	}
 	req.Header.Set("X-ClickHouse-User", user)
@@ -342,10 +349,19 @@ func unquote(s string) string {
 	s = s[1 : len(s)-1]
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+1 < len(s) {
-			i++
+		if s[i] != '\\' || i+1 == len(s) {
+			b.WriteByte(s[i])
+			continue
 		}
-		b.WriteByte(s[i])
+		i++
+		if s[i] == 'x' && i+2 < len(s) {
+			if char, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+				b.WriteByte(byte(char))
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(helper.Unescape(s[i]))
 	}
 	return b.String()
 }
