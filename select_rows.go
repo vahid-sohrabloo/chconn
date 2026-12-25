@@ -257,9 +257,12 @@ func (r *baseRows) Err() error {
 }
 
 func (r *baseRows) Close() {
-	for r.Next() {
-		// drain remaining rows
+	if r.conn != nil { // it can't be used before the rows are read
+		for r.Next() {
+			// drain remaining rows
+		}
 	}
+	r.failed = true
 	r.selectStmt.Close()
 }
 

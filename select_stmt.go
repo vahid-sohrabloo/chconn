@@ -5,6 +5,7 @@ import (
 	"iter"
 
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/blockio"
 )
 
 // Select executes a query and return select stmt.
@@ -270,31 +271,9 @@ func (s *selectStmt) Fail(err error) {
 }
 
 func (s *selectStmt) Iter() iter.Seq2[int, error] {
-	return func(yield func(int, error) bool) {
-		defer s.Close()
-		for s.Next() {
-			if !yield(s.RowsInBlock(), nil) {
-				return
-			}
-		}
-		if s.Err() != nil {
-			yield(0, s.Err())
-		}
-	}
+	return blockio.Iter(s)
 }
 
 func (s *selectStmt) RowIter() iter.Seq2[int, error] {
-	return func(yield func(int, error) bool) {
-		defer s.Close()
-		for s.Next() {
-			for i := range s.RowsInBlock() {
-				if !yield(i, nil) {
-					return
-				}
-			}
-		}
-		if s.Err() != nil {
-			yield(0, s.Err())
-		}
-	}
+	return blockio.RowIter(s)
 }
