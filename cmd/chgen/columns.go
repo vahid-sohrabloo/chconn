@@ -746,14 +746,7 @@ func columnsName(doc *ast.CommentGroup) (string, error) {
 	return directiveName(doc, "chgen:name")
 }
 
-// rowTypeName returns the type a //chgen:row directive in doc names, or ""
-// when doc has none.
-func rowTypeName(doc *ast.CommentGroup) (string, error) {
-	return directiveName(doc, "chgen:row")
-}
-
-// directiveName returns the type name after a //key line in doc, or "" when
-// doc has none.
+// directiveName returns the name after a //key line in doc, or "" when there is none.
 func directiveName(doc *ast.CommentGroup, key string) (string, error) {
 	if doc == nil {
 		return "", nil
@@ -772,22 +765,26 @@ func directiveName(doc *ast.CommentGroup, key string) (string, error) {
 	return "", nil
 }
 
-// checkRowType returns an error unless the struct named name has every
-// column field of s's row struct, with the same type, so the generated
-// Write and Read can use it in place of the row struct.
-func (r *resolver) checkRowType(s *Struct, name string) error {
+// checkRowType checks that name is a non-generic struct with every column field of s, with the same type.
+func (r *resolver) checkRowType(structName string, s *Struct, name string) error {
 	tn, ok := r.pkg.Types.Scope().Lookup(name).(*types.TypeName)
 	if !ok {
-		return fmt.Errorf("%s: chgen:row %s is not a type in the package", s.Name, name)
+		return fmt.Errorf("%s: chgen:row %s is not a type in the package", structName, name)
+	}
+	if g, ok := tn.Type().(interface{ TypeParams() *types.TypeParamList }); ok && g.TypeParams().Len() > 0 {
+		return fmt.Errorf("%s: chgen:row %s is generic", structName, name)
 	}
 	other, ok := tn.Type().Underlying().(*types.Struct)
 	if !ok {
-		return fmt.Errorf("%s: chgen:row %s is not a struct", s.Name, name)
+		return fmt.Errorf("%s: chgen:row %s is not a struct", structName, name)
+	}
+	if s == nil {
+		return nil
 	}
 	row := r.pkg.Types.Scope().Lookup(s.Name).Type().Underlying().(*types.Struct)
 	for _, f := range s.Fields {
 		got := structField(other, f.Name)
-		if got == nil {
+		if got == nil || !got.Exported() && got.Pkg() != r.pkg.Types {
 			return fmt.Errorf("%s.%s: chgen:row %s has no field %s", s.Name, f.Name, name, f.Name)
 		}
 		want := structField(row, f.Name)
@@ -799,7 +796,6 @@ func (r *resolver) checkRowType(s *Struct, name string) error {
 	return nil
 }
 
-// structField returns the field of st named name, or nil.
 func structField(st *types.Struct, name string) *types.Var {
 	for f := range st.Fields() {
 		if f.Name() == name {
@@ -1011,7 +1007,7 @@ func collectStructs(r *resolver, file *ast.File) ([]*Struct, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", ts.Name.Name, err)
 			}
-			rowType, err := rowTypeName(doc)
+			rowType, err := directiveName(doc, "chgen:row")
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", ts.Name.Name, err)
 			}
@@ -1019,13 +1015,15 @@ func collectStructs(r *resolver, file *ast.File) ([]*Struct, error) {
 			if err != nil {
 				return nil, err
 			}
+			if rowType != "" {
+				if err := r.checkRowType(ts.Name.Name, s, rowType); err != nil {
+					return nil, err
+				}
+			}
 			if s == nil {
 				continue
 			}
 			if rowType != "" {
-				if err := r.checkRowType(s, rowType); err != nil {
-					return nil, err
-				}
 				s.RowType = rowType
 			}
 			if prev, ok := usedBy[s.ColsName]; ok {

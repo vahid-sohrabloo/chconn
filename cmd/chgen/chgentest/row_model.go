@@ -1,7 +1,6 @@
 package chgentest
 
-// ShardEventRow has Event's fields with the tags of another table, so its
-// generated Write takes an *Event.
+// ShardEventRow is Event with the tags of another table.
 //
 //chgen:name ShardEventColumns
 //chgen:row Event

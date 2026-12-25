@@ -1,14 +1,12 @@
 package testdata
 
-// Order is the type the generated OrderShardColumns.Write takes.
 type Order struct {
 	ID    uint64
 	Score float32
 	Note  string
 }
 
-// OrderShardRow has Order's fields with the tags of another table, so its
-// generated Write takes an *Order.
+// OrderShardRow is Order with the tags of another table.
 //
 //chgen:name OrderShardColumns
 //chgen:row Order
