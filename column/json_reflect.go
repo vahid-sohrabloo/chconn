@@ -144,9 +144,17 @@ func (out *structFieldInfo) takePath(path string, depth int) bool {
 }
 
 func collectStructFields(t reflect.Type, index []int, prefix string, out *structFieldInfo) {
+	// The fields of t itself come first, as they count over those of an embedded struct.
+	collectFieldsOf(t, index, prefix, false, out)
+	collectFieldsOf(t, index, prefix, true, out)
+}
+
+// collectFieldsOf adds the fields of the structs embedded in t, or the other fields.
+func collectFieldsOf(t reflect.Type, index []int, prefix string, embedded bool, out *structFieldInfo) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if !f.IsExported() {
+		isEmbedded := f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType
+		if !f.IsExported() || isEmbedded != embedded {
 			continue
 		}
 
@@ -168,7 +176,6 @@ func collectStructFields(t reflect.Type, index []int, prefix string, out *struct
 		}
 
 		out.jsonValue = out.jsonValue || isJSONValue(f.Type)
-		embedded := f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType
 		if !embedded && !out.takePath(path, len(fieldIndex)) {
 			continue
 		}

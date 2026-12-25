@@ -78,11 +78,19 @@ func TestJSONEmbeddedObjectNextToOthers(t *testing.T) {
 	dotted.EmbeddedObject.A.X, dotted.A.Y = 1002, 1003
 	require.NoError(t, c.AppendAny(dotted))
 	require.JSONEq(t, `{"a":{"b":"1001","Y":"1003"}}`, string(c.ToJSON(0, false, nil)))
+	covered := struct {
+		EmbeddedObject
+		EmbeddedOther                   //nolint:govet // the same name as in EmbeddedObject is the case
+		A             struct{ Z int64 } `json:"a"`
+	}{}
+	covered.EmbeddedObject.A.X, covered.EmbeddedOther.A.Y, covered.A.Z = 1001, 1002, 1003
+	require.NoError(t, c.AppendAny(covered))
+	require.JSONEq(t, `{"a":{"Z":"1003"}}`, string(c.ToJSON(1, false, nil)))
 	same := struct {
 		EmbeddedObject
 		EmbeddedOther //nolint:govet // the same name as in EmbeddedObject is the case
 	}{}
 	same.EmbeddedObject.A.X, same.EmbeddedOther.A.Y = 1001, 1002
 	require.NoError(t, c.AppendAny(same))
-	require.JSONEq(t, `{"a":{"X":"1001","Y":"1002"}}`, string(c.ToJSON(1, false, nil)))
+	require.JSONEq(t, `{"a":{"X":"1001","Y":"1002"}}`, string(c.ToJSON(2, false, nil)))
 }
