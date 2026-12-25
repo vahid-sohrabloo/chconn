@@ -1,7 +1,9 @@
 package column
 
 import (
+	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -155,6 +157,11 @@ type omitParent struct {
 	P omitPanic  `json:"p,omitzero"`
 }
 
+// omitFails has no value for the database.
+type omitFails string
+
+func (omitFails) Value() (driver.Value, error) { return nil, errors.New("no value") }
+
 type omitPanic struct{ P *int64 }
 
 func (o omitPanic) IsZero() bool { return *o.P == 0 }
@@ -165,7 +172,7 @@ func (omitAlways) IsZero() bool { return true }
 
 func TestJSONOmitZeroMethods(t *testing.T) {
 	seven := int64(7)
-	always := omitAlways{P: &seven, N: 7}
+	always, odd := omitAlways{P: &seven, N: 7}, omitOdd(3)
 	for _, tc := range []struct {
 		chType string
 		value  any
@@ -207,6 +214,18 @@ func TestJSONOmitZeroMethods(t *testing.T) {
 		{"JSON(d Int64)", struct {
 			D interface{ IsZero() bool } `json:"d,omitzero"`
 		}{omitOdd(3)}, `{"d":"0"}`},
+		{"JSON(d Int64)", struct {
+			D interface{ IsZero() bool } `json:"d,omitzero"`
+		}{&odd}, `{"d":"0"}`},
+		{"JSON(o.k.n Int64)", struct {
+			O *omitParent `json:"o,omitzero"`
+		}{&omitParent{K: always}}, `{"o":{"k":{"n":"0"}}}`},
+		{"JSON(p Int64, l Array(Int64), m Map(String, Int64))", struct {
+			P *int64           `json:"p,omitempty"`
+			L []int64          `json:"l,omitempty"`
+			M map[string]int64 `json:"m,omitempty"`
+			S omitFails        `json:"s,omitzero"`
+		}{}, `{"p":"0","l":[],"m":{}}`},
 	} {
 		col := typedJSON(t, tc.chType)
 		require.NoError(t, col.AppendAny(tc.value), tc.chType)
