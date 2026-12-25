@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3"
 )
@@ -22,6 +23,10 @@ const (
 	maxErrorText = 1 << 20
 	// tailSize is how much is kept of a response from a server that doesn't mark its errors.
 	tailSize = 32 << 10
+	// maxForeignText is how much is kept of an answer that is not from ClickHouse.
+	maxForeignText = 1024
+	// explainTime is how long the end of a result that can't be read is waited for.
+	explainTime = time.Second
 )
 
 // StatusError is an answer that is not from ClickHouse, such as the page of a proxy.
@@ -72,8 +77,8 @@ func responseError(status int, body []byte) error {
 		return err
 	}
 	text := bytes.TrimSpace(body)
-	if len(text) > 1024 {
-		text = append(text[:1024:1024], "..."...)
+	if len(text) >= maxForeignText {
+		text = append(text[:maxForeignText:maxForeignText], "..."...)
 	}
 	return &StatusError{StatusCode: status, Body: strings.ToValidUTF8(string(text), "?")}
 }
@@ -95,16 +100,18 @@ func requestError(err error) error {
 // end of the body is kept, to find it there when the data can't be read.
 type bodyReader struct {
 	r      io.Reader
+	cancel context.CancelFunc // of the request
 	tag    string
 	marker []byte
 	held   []byte // read, and maybe the start of the marker
 	tail   []byte
-	err    error // of the server
-	status int   // of an answer that can be from a proxy
+	err    error  // of the server
+	status int    // of an answer that can be from a proxy
+	head   []byte // the start of such an answer
 }
 
-func newBodyReader(resp *http.Response) *bodyReader {
-	b := &bodyReader{r: resp.Body, tag: resp.Header.Get("X-ClickHouse-Exception-Tag")}
+func newBodyReader(resp *http.Response, cancel context.CancelFunc) *bodyReader {
+	b := &bodyReader{r: resp.Body, cancel: cancel, tag: resp.Header.Get("X-ClickHouse-Exception-Tag")}
 	if b.tag != "" {
 		b.marker = []byte("\r\n__exception__\r\n" + b.tag + "\r\n")
 	} else if resp.Header.Get("X-ClickHouse-Query-Id") == "" {
@@ -184,6 +191,9 @@ func (b *bodyReader) readError(start []byte) error {
 }
 
 func (b *bodyReader) keep(p []byte) {
+	if b.status != 0 && len(b.head) < maxForeignText {
+		b.head = append(b.head, p[:min(len(p), maxForeignText-len(b.head))]...)
+	}
 	if len(p) >= tailSize {
 		b.tail = append(b.tail[:0], p[len(p)-tailSize:]...)
 		return
@@ -220,7 +230,9 @@ func (b *bodyReader) explain(ctx context.Context, err error) error {
 		return fmt.Errorf("chhttp: %w (%w)", ctx.Err(), err)
 	}
 	if b.marker == nil {
+		timer := time.AfterFunc(explainTime, b.cancel)                                       // the query can still run
 		io.CopyBuffer(struct{ io.Writer }{io.Discard}, io.LimitReader(b, maxErrorText), nil) //nolint:errcheck // err says more
+		timer.Stop()
 		if appended := b.appended(); appended != nil {
 			return appended
 		}
@@ -232,7 +244,7 @@ func (b *bodyReader) explain(ctx context.Context, err error) error {
 		return err
 	}
 	if b.status != 0 {
-		return responseError(b.status, b.tail)
+		return responseError(b.status, b.head)
 	}
 	if errors.Is(err, io.EOF) {
 		err = io.ErrUnexpectedEOF

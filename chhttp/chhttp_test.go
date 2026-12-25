@@ -411,8 +411,28 @@ func TestCutResult(t *testing.T) {
 	require.ErrorContains(t, server(t, 200, csv, []byte(long), false).Exec(t.Context(), ""), "ends with an error")
 }
 
+// The columns of the caller are wrong, which doesn't need the end of a long result.
+func TestWrongColumnsOfLongResult(t *testing.T) {
+	block := native(t, "SELECT 1")
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Write(block)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(s.Close)
+	client, err := chhttp.New(s.URL)
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+	start := time.Now()
+	_, err = client.Select(t.Context(), "SELECT 1", column.New[uint8](), column.New[uint8]())
+	var number *chconn.ColumnNumberReadError
+	require.ErrorAs(t, err, &number)
+	require.Less(t, time.Since(start), 5*time.Second)
+}
+
 func TestForeignAnswers(t *testing.T) {
-	page := []byte("<html>" + strings.Repeat("Bad gateway ", 1000))
+	page := []byte("<html>" + strings.Repeat("Bad gateway ", 10000))
 	for _, client := range []*chhttp.Client{server(t, 502, nil, page, false), server(t, 502, nil, page, true)} {
 		var status *chhttp.StatusError
 		require.ErrorAs(t, client.Exec(t.Context(), "SELECT 1"), &status)
