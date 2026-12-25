@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 )
 
@@ -196,20 +197,34 @@ func Float64SliceParameter[T ~float64](name string, v []T) Parameter {
 	}
 }
 
+var slashes = strings.NewReplacer(`\`, `\\`, `'`, `\'`)
+
 func addSlashes(str string) string {
-	var tmpRune []rune
-	for _, ch := range str {
-		switch ch {
-		case '\\', '\'':
-			tmpRune = append(tmpRune, '\\', ch)
-		default:
-			tmpRune = append(tmpRune, ch)
-		}
-	}
-	return string(tmpRune)
+	return slashes.Replace(str)
 }
 
-// StringParameter get string query parameter.
+// unquote returns what is in the quotes of addSlashes.
+func unquote(s string) (text string, ok bool) {
+	if len(s) < 2 || s[0] != '\'' || s[len(s)-1] != '\'' {
+		return "", false
+	}
+	s = s[1 : len(s)-1]
+	if strings.IndexByte(s, '\\') < 0 {
+		return s, true
+	}
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+		}
+		b = append(b, s[i])
+	}
+	return string(b), true
+}
+
+// StringParameter get string query parameter. The server gets v as it is, with any
+// character, where the query has a type such as String for it. For an Array, a Tuple or a
+// Map, v is its text in SQL, and \N is the NULL of a Nullable type.
 func StringParameter(name, v string) Parameter {
 	return func() Setting {
 		return Setting{
@@ -272,11 +287,14 @@ func (p *Parameters) hasParam() bool {
 	return p != nil && len(p.params) > 0
 }
 
-func (p *Parameters) write(w *readerwriter.Writer) {
+func (p *Parameters) write(w *readerwriter.Writer, query string) {
 	if p == nil {
 		return
 	}
 	for _, st := range p.params {
+		if text, ok := unquote(st.Value); ok {
+			st.Value = "'" + addSlashes(helper.ParameterText(query, st.Name, text)) + "'"
+		}
 		st.write(w)
 	}
 }
