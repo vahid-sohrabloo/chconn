@@ -58,3 +58,31 @@ func TestJSONDottedNameNextToObject(t *testing.T) {
 	}{1001, struct{ C int64 }{1002}}))
 	require.JSONEq(t, `{"a":{"b":"1001","C":"1002"}}`, string(c.ToJSON(0, false, nil)))
 }
+
+type EmbeddedObject struct {
+	A struct{ X int64 } `json:"a"`
+}
+
+type EmbeddedOther struct {
+	A struct{ Y int64 } `json:"a"`
+}
+
+// Only the fields of the struct that does not count are left out.
+func TestJSONEmbeddedObjectNextToOthers(t *testing.T) {
+	c := typedJSON(t, "JSON")
+	dotted := struct {
+		B int64 `json:"a.b"`
+		EmbeddedObject
+		A struct{ Y int64 } `json:"a"`
+	}{B: 1001}
+	dotted.EmbeddedObject.A.X, dotted.A.Y = 1002, 1003
+	require.NoError(t, c.AppendAny(dotted))
+	require.JSONEq(t, `{"a":{"b":"1001","Y":"1003"}}`, string(c.ToJSON(0, false, nil)))
+	same := struct {
+		EmbeddedObject
+		EmbeddedOther //nolint:govet // the same name as in EmbeddedObject is the case
+	}{}
+	same.EmbeddedObject.A.X, same.EmbeddedOther.A.Y = 1001, 1002
+	require.NoError(t, c.AppendAny(same))
+	require.JSONEq(t, `{"a":{"X":"1001","Y":"1002"}}`, string(c.ToJSON(1, false, nil)))
+}

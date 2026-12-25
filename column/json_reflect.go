@@ -121,19 +121,24 @@ func getStructFieldInfo(t reflect.Type) *structFieldInfo {
 }
 
 // takePath reports whether a field at depth has the path: not when an outer struct has
-// a field of that name. It removes the one of a deeper struct, with the paths below it.
+// a field of that name. It removes the one of a deeper struct, with its own fields.
 func (out *structFieldInfo) takePath(path string, depth int) bool {
-	index, ok := out.fields[path]
-	if !ok {
-		if index, ok = out.objects[path]; !ok {
-			return true
+	both := [2]map[string][]int{out.fields, out.objects}
+	for _, taken := range both {
+		if index, ok := taken[path]; ok && len(index) < depth {
+			return false
 		}
 	}
-	if len(index) < depth {
-		return false
-	}
-	for _, taken := range []map[string][]int{out.fields, out.objects} {
-		maps.DeleteFunc(taken, func(p string, _ []int) bool { return p == path || isBelow(p, path) })
+	for _, taken := range both {
+		index, ok := taken[path]
+		if !ok || len(index) == depth {
+			continue
+		}
+		for _, of := range both {
+			maps.DeleteFunc(of, func(_ string, field []int) bool {
+				return len(field) >= len(index) && slices.Equal(field[:len(index)], index)
+			})
+		}
 	}
 	return true
 }
