@@ -13,6 +13,9 @@ type (
 	orderPrice  int64
 )
 
+type orderShort uint8 // is not the size of its type
+
+func (orderShort) GetCHType() string  { return "DateTime" }
 func (orderMoment) GetCHType() string { return "DateTime64(3)" }
 func (orderPrice) GetCHType() string  { return "Decimal(18, 2)" }
 
@@ -52,6 +55,7 @@ func TestVariantOrder(t *testing.T) {
 		{"Variant(LowCardinality(Date), LowCardinality(DateTime))", []ColumnCore{
 			NewDate[types.Date]().LC(), NewDate[types.DateTime]().LC(),
 		}, false},
+		{"Variant(DateTime, String)", []ColumnCore{New[orderShort](), NewString()}, true},
 		{"Variant(DateTime64(3), Decimal(18, 2))", []ColumnCore{New[orderPrice](), New[orderMoment]()}, false},
 	} {
 		v := NewVariant(tc.columns...)
