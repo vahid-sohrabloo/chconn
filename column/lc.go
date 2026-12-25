@@ -428,7 +428,7 @@ func (c *LowCardinality[T]) Reset() {
 // By setting this buffer, you will avoid allocating the memory several times.
 func (c *LowCardinality[T]) SetWriteBufferSize(row int) {
 	if cap(c.keys) < row {
-		c.keys = make([]uint32, 0, row)
+		c.keys = append(make([]uint32, 0, row), c.keys...)
 	}
 	c.dictColumn.SetWriteBufferSize(row)
 }

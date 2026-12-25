@@ -506,7 +506,7 @@ func (c *StringBase[T]) unalias() {
 // By setting this buffer, you will avoid allocating the memory several times.
 func (c *StringBase[T]) SetWriteBufferSize(b int) {
 	if cap(c.vals) < b {
-		c.vals = make([]byte, 0, b)
+		c.vals = append(make([]byte, 0, b), c.vals...)
 	}
 }
 

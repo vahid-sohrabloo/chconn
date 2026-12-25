@@ -152,7 +152,9 @@ func (c *Dynamic) Reset() {
 // this buffer only used for writing.
 // By setting this buffer, you will avoid allocating the memory several times.
 func (c *Dynamic) SetWriteBufferSize(row int) {
-	c.variant.SetWriteBufferSize(row)
+	if c.variant != nil {
+		c.variant.SetWriteBufferSize(row)
+	}
 }
 
 // gather replaces the rows by the rows idx names, in order; -1 is NULL.
