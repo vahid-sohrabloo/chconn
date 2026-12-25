@@ -51,7 +51,7 @@ func requireNoHeaderAllocs(t *testing.T, headers, data []byte, rows int, check f
 	read := func(block []byte, rows int) {
 		input.Reset(block)
 		b.NumRows = uint64(rows)
-		if err := b.readColumnsData(false, columns...); err != nil {
+		if err := b.readColumnsData(columns...); err != nil {
 			t.Fatal(err)
 		}
 		if input.Len() != 0 {
@@ -147,8 +147,8 @@ func TestBlockHeaderTypeChange(t *testing.T) {
 		columnHeader(nil, "y", "Tuple(a UInt64, b String)", 0, 1, 1),
 	} {
 		input.Reset(h)
-		require.NoError(t, b.readColumnsData(false, got))
-		name, chType := b.dataHeaders[0].Name, b.dataHeaders[0].ChType
+		require.NoError(t, b.readColumnsData(got))
+		name, chType := b.DataHeaders[0].Name, b.DataHeaders[0].ChType
 		require.Equal(t, string(name), string(got.Name()))
 		require.Equal(t, string(chType), string(got.Type()))
 	}
@@ -158,7 +158,7 @@ func TestBlockHeaderTypeChange(t *testing.T) {
 	// What the column holds is not the memory the block reads into.
 	name, chType := got.Name(), got.Type()
 	input.Reset(columnHeader(nil, "z", "Tuple(c UInt64, d String)"))
-	require.NoError(t, b.readColumnsData(false, got))
+	require.NoError(t, b.readColumnsData(got))
 	require.Equal(t, "y", string(name))
 	require.Equal(t, "Tuple(a UInt64, b String)", string(chType))
 	require.Equal(t, "z", string(got.Name()))

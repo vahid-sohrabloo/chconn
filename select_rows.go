@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/rowshook"
 )
 
 // Query sends a select query to the server and returns a Rows to read the results. Only errors encountered sending the query
@@ -31,19 +32,16 @@ func (ch *conn) Query(ctx context.Context, sql string, args ...Parameter) (Rows,
 
 // QueryWithOption is the same as Query but with QueryOptions
 func (ch *conn) QueryWithOption(ctx context.Context, sql string, queryOption *QueryOptions, args ...Parameter) (Rows, error) {
-	rows := &baseRows{}
 	if queryOption == nil {
 		queryOption = &QueryOptions{}
 	}
 	queryOption.Parameters = NewParameters(args...)
 	stmt, err := ch.SelectWithOption(ctx, sql, queryOption)
-	if s, ok := stmt.(*selectStmt); ok {
-		rows.selectStmt = s
-	} else {
-		rows.selectStmt = &selectStmt{conn: ch, ctx: ctx, queryOptions: queryOption, closed: true, finishSelect: true}
+	s, ok := stmt.(*selectStmt)
+	if !ok {
+		s = &selectStmt{conn: ch, ctx: ctx, queryOptions: queryOption, closed: true, finishSelect: true}
 	}
-
-	return rows, err
+	return newRows(s, ch), err
 }
 
 // QueryRow is a convenience wrapper over Query. Any error that occurs while
@@ -131,21 +129,41 @@ type Row interface {
 	Columns() []column.ColumnCore
 }
 
+// rowsStmt is a SelectStmt that Rows can end with an error.
+type rowsStmt interface {
+	SelectStmt
+	Fail(err error)
+}
+
 type baseRows struct {
-	selectStmt *selectStmt
+	selectStmt rowsStmt
+	conn       Conn // nil for a client without one
+	failed     bool
+	columns    []column.ColumnCore // of the current block, not to ask selectStmt for each row
 	totalRow   int
 	currentRow int
 }
 
+func newRows(stmt rowsStmt, conn Conn) *baseRows {
+	return &baseRows{selectStmt: stmt, conn: conn, failed: stmt.Err() != nil}
+}
+
+func init() { //nolint:gochecknoinits // only this package can make the types
+	rowshook.New = func(stmt any) any { return newRows(stmt.(rowsStmt), nil) }
+	rowshook.NewRow = func(stmt any) any { return (*connRow)(newRows(stmt.(rowsStmt), nil)) }
+}
+
 func (r *baseRows) Next() bool {
-	if r.selectStmt.lastErr != nil {
+	if r.failed {
 		return false
 	}
 	r.currentRow++
 	if r.totalRow <= r.currentRow {
+		r.columns = nil
 		if !r.selectStmt.Next() {
 			return false
 		}
+		r.columns = r.selectStmt.Columns()
 		r.totalRow = r.selectStmt.RowsInBlock()
 		r.currentRow = 0
 		return true
@@ -168,7 +186,10 @@ func (e ScanArgError) Unwrap() error {
 }
 
 func (r *baseRows) Scan(dest ...any) error {
-	columns := r.selectStmt.Columns()
+	columns := r.columns
+	if columns == nil {
+		columns = r.selectStmt.Columns()
+	}
 
 	if len(dest) == 1 {
 		if rc, ok := dest[0].(RowScanner); ok {
@@ -206,11 +227,14 @@ func (r *baseRows) Scan(dest ...any) error {
 }
 
 func (r *baseRows) Columns() []column.ColumnCore {
+	if r.columns != nil {
+		return r.columns
+	}
 	return r.selectStmt.Columns()
 }
 
 func (r *baseRows) Values() []any {
-	columns := r.selectStmt.Columns()
+	columns := r.Columns()
 	values := make([]any, len(columns))
 	for i, c := range columns {
 		values[i] = c.RowAny(r.currentRow)
@@ -223,7 +247,8 @@ func (r *baseRows) CurrentRow() int {
 }
 
 func (r *baseRows) fatal(err error) {
-	r.selectStmt.lastErr = err
+	r.failed = true
+	r.selectStmt.Fail(err)
 	r.Close()
 }
 
@@ -239,7 +264,7 @@ func (r *baseRows) Close() {
 }
 
 func (r *baseRows) Conn() Conn {
-	return r.selectStmt.conn
+	return r.conn
 }
 
 // RowScanner scans an entire row at a time into the RowScanner.

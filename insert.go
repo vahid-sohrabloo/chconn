@@ -186,7 +186,7 @@ func (s *insertStmt) Write(ctx context.Context, columns ...column.ColumnCore) er
 
 func (s *insertStmt) Append(values ...any) error {
 	if s.columns == nil {
-		columns, err := s.block.getColumnsByChType()
+		columns, err := s.block.NewColumns()
 		if err != nil {
 			return fmt.Errorf("could not get columns for insert statement: %w", err)
 		}
