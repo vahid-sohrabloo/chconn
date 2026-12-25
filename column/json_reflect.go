@@ -327,7 +327,8 @@ func (c *JSON) isNoValue(fv reflect.Value, path string) bool {
 func (c *JSON) takesZero(out map[string]any, path string, val any) bool {
 	i, typed := c.typedPathIndex[path]
 	if !typed {
-		return out[path] == nil && hasDynamicColumn(storedValue(val))
+		_, has := out[path]
+		return !has && hasDynamicColumn(storedValue(val))
 	}
 	col := c.typedColumns[i]
 	if val == nil { // that of a driver.Valuer
@@ -443,7 +444,7 @@ func (c *JSON) flattenTypedObjects(
 			continue
 		}
 		path := prefixed(prefix, o.path)
-		if c.takesNoValue(path) && slices.ContainsFunc(omitted, func(index []int) bool { return slices.Equal(index, o.index) }) {
+		if inOrIs(omitted, o.index) {
 			continue
 		}
 		object := rv.FieldByIndex(o.index)
@@ -463,87 +464,137 @@ func (c *JSON) flattenTypedObjects(
 	return whole, nil
 }
 
-// omittedObjects returns the index chains of the structs in rv that omitzero leaves out.
+// omittedObjects returns the index chains of the structs in rv that omitzero leaves out,
+// without those in another one.
 func (info *structFieldInfo) omittedObjects(rv reflect.Value) (omitted [][]int) {
-	for i := range info.objectList {
-		if o := &info.objectList[i]; o.omitZero && isZeroValue(rv.FieldByIndex(o.index)) {
+	for i := range info.objectList { // a struct is before those in it
+		o := &info.objectList[i]
+		if o.omitZero && !inObject(omitted, o.index) && isZeroValue(rv.FieldByIndex(o.index)) {
 			omitted = append(omitted, o.index)
 		}
 	}
 	return omitted
 }
 
-// zeroOf returns the zero of the type of fv, or a pointer to one for a pointer that is
-// not nil.
-func zeroOf(fv reflect.Value) reflect.Value {
-	zero := reflect.New(fv.Type()).Elem()
-	if fv.Kind() == reflect.Pointer && !fv.IsNil() {
-		zero.Set(reflect.New(fv.Type().Elem()))
-	}
-	return zero
+// inOrIs reports whether index is one of the structs objects, or in one.
+func inOrIs(objects [][]int, index []int) bool {
+	return slices.ContainsFunc(objects, func(object []int) bool {
+		return len(index) >= len(object) && slices.Equal(index[:len(object)], object)
+	})
 }
 
-// takesNoValue reports whether a row can have no value for path.
-func (c *JSON) takesNoValue(path string) bool {
+// needsValue reports whether path has a type without NULL.
+func (c *JSON) needsValue(path string) bool {
 	i, typed := c.typedPathIndex[path]
-	return !typed || c.typedColumns[i].canAppend(nil)
+	return typed && !c.typedColumns[i].canAppend(nil)
+}
+
+// addOmitted gives the typed paths that need a value, and that the tags of rv leave out,
+// the zero of the value that they leave out.
+func (c *JSON) addOmitted(rv reflect.Value, out map[string]any, prefix string, depth int) error {
+	start, end := c.typedWith(prefix)
+	missing := slices.DeleteFunc(slices.Clone(c.typedPaths[start:end]), func(path string) bool {
+		_, has := out[path]
+		return has || !c.needsValue(path)
+	})
+	if len(missing) == 0 {
+		return nil
+	}
+	all := make(map[string]any)
+	if err := c.flattenFields(rv, all, prefix, depth, false); err != nil {
+		return err
+	}
+	for _, path := range missing {
+		v := reflect.ValueOf(all[path])
+		switch v.Kind() {
+		case reflect.Invalid:
+			continue
+		case reflect.Pointer:
+			v = reflect.New(v.Type().Elem())
+		case reflect.Map:
+			v = reflect.MakeMap(v.Type())
+		case reflect.Slice:
+			v = reflect.MakeSlice(v.Type(), 0, 0)
+		default:
+			v = reflect.Zero(v.Type())
+		}
+		out[path] = v.Interface()
+	}
+	return nil
 }
 
 // flattenStruct is flattenBelow for a struct.
 func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string, depth int) error {
+	return c.flattenFields(rv, out, prefix, depth, true)
+}
+
+// flattenFields is flattenStruct, which without omit also has the fields that their tags
+// leave out.
+func (c *JSON) flattenFields(rv reflect.Value, out map[string]any, prefix string, depth int, omit bool) error {
 	info := getStructFieldInfo(rv.Type())
-	omitted := info.omittedObjects(rv)
+	var omitted [][]int
+	if omit {
+		omitted = info.omittedObjects(rv)
+	}
+	anyOmitted := len(omitted) > 0
 	whole, err := c.flattenTypedObjects(rv, info, omitted, out, prefix)
 	if err != nil {
 		return err
 	}
 	for i := range info.fieldList {
 		f := &info.fieldList[i]
-		if len(whole) > 0 && inObject(whole, f.index) {
+		if inObject(whole, f.index) || inObject(omitted, f.index) {
 			continue
 		}
 		fv := rv.FieldByIndex(f.index)
 		path := prefixed(prefix, f.path)
-		if f.omits(fv) || len(omitted) > 0 && inObject(omitted, f.index) {
-			if c.takesNoValue(path) {
-				continue
-			}
-			fv = zeroOf(fv) // the path always has a value
-		}
 		zero := fv.IsZero()
+		// A zero that is left out where a value is needed is that value.
+		if omit && f.omits(fv) && (!zero || !c.needsValue(path)) {
+			anyOmitted = true
+			continue
+		}
 		if zero && c.isNoValue(fv, path) {
 			continue
 		}
-		if fv.Kind() == reflect.Pointer {
-			fv = fv.Elem()
+		val, split, err := c.fieldValue(f, fv, out, path, depth)
+		if err != nil {
+			return err
 		}
-		var val any
-		valuer := f.valuerOf(fv)
-		switch {
-		case valuer != nil: // such as a sql.NullString
-			if val, err = valuer.Value(); err != nil {
-				return fmt.Errorf("json: value of path %q: %w", path, err)
-			}
-		case f.object:
-			split, err := c.flattenObject(fv, out, path, depth)
-			if err != nil {
-				return err
-			}
-			if split {
-				continue
-			}
-			val = c.addressed(fv, path)
-		default:
-			val = fv.Interface()
-		}
-		if zero && !c.takesZero(out, path, val) {
+		if split || zero && !c.takesZero(out, path, val) {
 			continue
 		}
 		if err := setJSONPath(out, path, val); err != nil {
 			return err
 		}
 	}
+	if anyOmitted && len(c.typedPaths) > 0 {
+		return c.addOmitted(rv, out, prefix, depth)
+	}
 	return nil
+}
+
+// fieldValue returns the value of a field for path. With split it is an object whose
+// paths were added to out.
+func (c *JSON) fieldValue(
+	f *structField, fv reflect.Value, out map[string]any, path string, depth int,
+) (val any, split bool, err error) {
+	if fv.Kind() == reflect.Pointer {
+		fv = fv.Elem()
+	}
+	if valuer := f.valuerOf(fv); valuer != nil { // such as a sql.NullString
+		if val, err = valuer.Value(); err != nil {
+			return nil, false, fmt.Errorf("json: value of path %q: %w", path, err)
+		}
+		return val, false, nil
+	}
+	if !f.object {
+		return fv.Interface(), false, nil
+	}
+	if split, err = c.flattenObject(fv, out, path, depth); split || err != nil {
+		return nil, split, err
+	}
+	return c.addressed(fv, path), false, nil
 }
 
 // addressed returns the value of fv for path. A struct at a typed path is a pointer

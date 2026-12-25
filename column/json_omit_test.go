@@ -149,6 +149,17 @@ type (
 	}
 )
 
+// omitParent is always left out, with a struct whose IsZero cannot be called.
+type omitParent struct {
+	K omitAlways `json:"k"`
+	P omitPanic  `json:"p,omitzero"`
+}
+
+type omitPanic struct{ P *int64 }
+
+func (o omitPanic) IsZero() bool { return *o.P == 0 }
+func (omitParent) IsZero() bool  { return true }
+
 func (omitNever) IsZero() bool  { return false }
 func (omitAlways) IsZero() bool { return true }
 
@@ -177,6 +188,25 @@ func TestJSONOmitZeroMethods(t *testing.T) {
 			A map[string]any `json:"a"`
 			B int64          `json:"a.b"` // a zero does not take a path that has a value
 		}{A: map[string]any{"b": int64(7)}}, `{"a":{"b":"7"}}`},
+		{"JSON", struct {
+			A map[string]any `json:"a"`
+			B int64          `json:"a.b"`
+		}{A: map[string]any{"b": nil}}, `{}`},
+		{"JSON(o.k Variant(Int64, JSON))", struct {
+			O omitParent `json:"o,omitzero"`
+		}{omitParent{K: always}}, `{"o":{"k":null}}`},
+		{"JSON(o.k JSON)", struct {
+			O omitParent `json:"o,omitzero"`
+		}{omitParent{K: always}}, `{"o":{"k":{"n":"0"}}}`},
+		{"JSON(o JSON)", struct {
+			O omitAlways `json:"o,omitzero"`
+		}{always}, `{"o":{"n":"0"}}`},
+		{"JSON(o.n Int64)", struct {
+			O *omitAlways `json:"o,omitzero"`
+		}{&always}, `{"o":{"n":"0"}}`},
+		{"JSON(d Int64)", struct {
+			D interface{ IsZero() bool } `json:"d,omitzero"`
+		}{omitOdd(3)}, `{"d":"0"}`},
 	} {
 		col := typedJSON(t, tc.chType)
 		require.NoError(t, col.AppendAny(tc.value), tc.chType)
