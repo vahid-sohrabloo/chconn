@@ -39,7 +39,7 @@ func TestInsertUnknownEnumNumber(t *testing.T) {
 		require.NoError(t, col.AppendAny(tc.good), tc.chType)
 		require.NoError(t, col.ValidateInsert(), tc.chType)
 		if err := col.AppendAny(tc.bad); err == nil {
-			require.ErrorContains(t, col.ValidateInsert(), "is not in ", tc.chType)
+			require.ErrorContains(t, col.ValidateInsert(), "which is not in ", tc.chType)
 		}
 		col.Reset()
 		require.NoError(t, col.AppendAny(tc.good), tc.chType)
@@ -53,7 +53,7 @@ func TestAppendUnknownEnumNumber(t *testing.T) {
 	col.AppendMulti(1, 9)
 	require.NoError(t, col.ValidateInsert())
 	for chType, want := range map[string]string{
-		"Enum8('a' = 1, 'b' = 9)": "", "Enum8('a' = 1)": "9 of row 1", "Enum8('b' = 9)": "1 of row 0", "Int8": "",
+		"Enum8('a' = 1, 'b' = 9)": "", "Enum8('a' = 1)": "value 1 is the number 9", "Enum8('b' = 9)": "value 0 is the number 1", "Int8": "",
 	} {
 		require.NoError(t, col.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}))
 		if want == "" {
