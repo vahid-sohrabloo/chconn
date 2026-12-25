@@ -104,3 +104,23 @@ func TestJSONNamedZeroWithOwnValue(t *testing.T) {
 	}{}))
 	require.JSONEq(t, `{"x":null}`, string(c.ToJSON(0, false, nil)))
 }
+
+// A zero of a named type is stored at a Nullable path, as that of a plain type is.
+func TestJSONNamedZeroAtNullablePath(t *testing.T) {
+	type name string
+	type count int
+	type size uint
+	type row struct {
+		N name  `json:"n"`
+		C count `json:"c"`
+		S size  `json:"s"`
+	}
+	const chType = "JSON(n Nullable(String), c Nullable(Int64), s Nullable(UInt64))"
+	src, dst := typedJSON(t, chType), typedJSON(t, chType)
+	require.NoError(t, src.AppendAny(row{}))
+	roundTripDynamicJSON(t, src, dst)
+	require.JSONEq(t, `{"n":"","c":"0","s":"0"}`, string(dst.ToJSON(0, false, nil)))
+	got := row{"x", 1, 1}
+	require.NoError(t, dst.Scan(0, &got))
+	require.Equal(t, row{}, got)
+}
