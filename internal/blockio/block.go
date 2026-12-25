@@ -190,22 +190,53 @@ func (b *Block) ReadColumns(columns ...column.ColumnCore) (err error) {
 		if err != nil {
 			return fmt.Errorf("read column header %q: %w", string(colHeader.Name), err)
 		}
-		err = col.SetColumnHeader(*colHeader)
-		if err != nil {
-			return fmt.Errorf("read column header %q: %w", string(colHeader.Name), err)
+		if err := b.readColumn(col, colHeader); err != nil {
+			return err
 		}
-		err = col.ReadHeader(b.reader, b.server)
-		if err != nil {
-			return fmt.Errorf("read column header \"%s\": %w", string(col.Name()), err)
-		}
+	}
+	return nil
+}
 
-		if b.NumRows == 0 {
-			continue
-		}
-		err = col.ReadRaw(readerwriter.Len(b.NumRows))
+// ReadColumnsFunc is ReadColumns for the first block of a client that gets no header
+// before it: pick returns the column to read for each header.
+func (b *Block) ReadColumnsFunc(
+	pick func(i int, header *column.ColumnHeader) (column.ColumnCore, error),
+) (columns []column.ColumnCore, err error) {
+	defer func() {
 		if err != nil {
-			return fmt.Errorf("read data %q: %w", col.Name(), err)
+			resetColumns(columns)
 		}
+	}()
+	for i := range int(b.NumColumns) {
+		header, err := readColumnHeader(b.reader, b.server)
+		if err != nil {
+			return columns, err
+		}
+		col, err := pick(i, &header)
+		if err != nil {
+			return columns, err
+		}
+		columns = append(columns, col)
+		if err := b.readColumn(col, &header); err != nil {
+			return columns, err
+		}
+	}
+	return columns, nil
+}
+
+// readColumn reads the data of col, whose header was read.
+func (b *Block) readColumn(col column.ColumnCore, header *column.ColumnHeader) error {
+	if err := col.SetColumnHeader(*header); err != nil {
+		return fmt.Errorf("read column header %q: %w", string(header.Name), err)
+	}
+	if err := col.ReadHeader(b.reader, b.server); err != nil {
+		return fmt.Errorf("read column header \"%s\": %w", string(col.Name()), err)
+	}
+	if b.NumRows == 0 {
+		return nil
+	}
+	if err := col.ReadRaw(readerwriter.Len(b.NumRows)); err != nil {
+		return fmt.Errorf("read data %q: %w", col.Name(), err)
 	}
 	return nil
 }
