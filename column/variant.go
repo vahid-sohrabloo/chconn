@@ -777,13 +777,21 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 	}
 
 	c.followHeader(columnsVariant)
+	var otherType error // returned after all columns know their type
 	for i, col := range c.columns {
 		if err := col.SetColumnHeader(ColumnHeader{
 			ChType: columnsVariant[i].ChType,
 			Name:   columnsVariant[i].Name,
 		}); err != nil {
-			return fmt.Errorf("Variant: set column header index %d: %w", i, err)
+			err = fmt.Errorf("Variant: set column header index %d: %w", i, err)
+			if !isInvalidType(err) {
+				return err
+			}
+			otherType = cmp.Or(otherType, err)
 		}
+	}
+	if otherType != nil {
+		return otherType
 	}
 	if len(c.names) == 0 { // made by hand
 		return nil

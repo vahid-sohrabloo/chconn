@@ -179,7 +179,6 @@ func (c *Base[T]) enumIndex(row int) int {
 
 func (c *Base[T]) checkEnum8(chType []byte) (bool, error) {
 	if helper.IsEnum8(chType) {
-		c.isEnum8 = true
 		if c.strict {
 			if c.kind.String() != "int8" {
 				return true, &ErrInvalidType{
@@ -188,6 +187,7 @@ func (c *Base[T]) checkEnum8(chType []byte) (bool, error) {
 					chconnType: c.chconnType(),
 				}
 			}
+			c.isEnum8 = true
 			return true, c.setEnumNames(chType[helper.Enum8StrLen : len(chType)-1])
 		}
 		if c.size != Int8Size {
@@ -197,6 +197,7 @@ func (c *Base[T]) checkEnum8(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
+		c.isEnum8 = true
 		return true, c.setEnumNames(chType[helper.Enum8StrLen : len(chType)-1])
 	}
 	return false, nil
@@ -214,7 +215,6 @@ func (c *Base[T]) setEnumNames(values []byte) (err error) {
 
 func (c *Base[T]) checkEnum16(chType []byte) (bool, error) {
 	if helper.IsEnum16(chType) {
-		c.isEnum16 = true
 		if c.strict {
 			if c.kind.String() != "int16" {
 				return true, &ErrInvalidType{
@@ -223,6 +223,7 @@ func (c *Base[T]) checkEnum16(chType []byte) (bool, error) {
 					chconnType: c.chconnType(),
 				}
 			}
+			c.isEnum16 = true
 			return true, c.setEnumNames(chType[helper.Enum16StrLen : len(chType)-1])
 		}
 		if c.size != Int16Size {
@@ -232,6 +233,7 @@ func (c *Base[T]) checkEnum16(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
+		c.isEnum16 = true
 		return true, c.setEnumNames(chType[helper.Enum16StrLen : len(chType)-1])
 	}
 	return false, nil
