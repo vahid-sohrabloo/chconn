@@ -127,12 +127,15 @@ func collectStructFields(t reflect.Type, index []int, prefix string, out *struct
 			continue
 		}
 
-		name := f.Name
-		if tag := f.Tag.Get("json"); tag != "" && tag != "-" {
-			name = strings.Split(tag, ",")[0]
+		jsonTag, dbTag := f.Tag.Get("json"), f.Tag.Get("db")
+		if jsonTag == "-" || dbTag == "-" {
+			continue
 		}
-		if tag := f.Tag.Get("db"); tag != "" && tag != "-" {
-			name = strings.Split(tag, ",")[0]
+		name := f.Name
+		for _, tag := range []string{jsonTag, dbTag} {
+			if tagName, _, _ := strings.Cut(tag, ","); tagName != "" {
+				name = tagName
+			}
 		}
 
 		fieldIndex := append(append([]int(nil), index...), i)
