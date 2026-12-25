@@ -22,6 +22,8 @@ type nestedArray struct {
 	valueItems, rowItems fieldAccess
 	// nulls is nil when the items of a value have none below a NULL.
 	nulls clearNull
+	// alike is set when the column takes all items of a value, or none.
+	alike bool
 }
 
 // newNestedArray returns an array of the array inner in so many more levels. The rows
@@ -34,6 +36,7 @@ func newNestedArray(inner ColumnCore, value, row, item reflect.Type, levels int)
 	for level := range levels {
 		items := [2]fieldAccess{inner.fieldAccessFor(inner, value), inner.fieldAccessFor(inner, row)}
 		nulls := newClearNull(inner, row)
+		alike := !holdsSizes(inner) && !holdsInterface(value)
 		value, row = reflect.SliceOf(value), reflect.SliceOf(row)
 		inner = &nestedArray{
 			value:      value,
@@ -41,6 +44,7 @@ func newNestedArray(inner ColumnCore, value, row, item reflect.Type, levels int)
 			valueItems: items[0],
 			rowItems:   items[1],
 			nulls:      nulls,
+			alike:      alike,
 			ArrayBase: ArrayBase{
 				dataColumn:      inner,
 				offsetColumn:    New[uint64](),
@@ -116,6 +120,15 @@ func (c *nestedArray) Scan(row int, dest any) error {
 		return ErrScanType{destType: target.Type().String(), columnType: "*" + c.row.String()}
 	}
 	return nil
+}
+
+func (c *nestedArray) canAppend(value any) bool {
+	if t := reflect.TypeOf(value); c.alike && (t == c.value || t == c.row) {
+		if v := reflect.ValueOf(value); v.Len() > 0 {
+			return c.dataColumn.canAppend(v.Index(0).Interface())
+		}
+	}
+	return c.ArrayBase.canAppend(value)
 }
 
 // appendsExactly reports a slice of the column's own element type that its
