@@ -111,22 +111,22 @@ func typeFit(col ColumnCore, chType []byte) int {
 		return fitsNot
 	}
 	has := fixed.goType()
+	named := namesType(has, chType)
 	if string(name) == "FixedString" {
 		size, err := strconv.Atoi(string(bytes.Trim(params, " )")))
 		switch {
 		case err != nil || int(has.Size()) != size:
 			return fitsNot
-		case has.Kind() == reflect.Array && has.PkgPath() == "":
+		case named || has.Kind() == reflect.Array && has.PkgPath() == "":
 			return fitsExact
 		}
 		return fitsSize
 	}
 	wants := goTypeOf(string(name), params)
-	own, named := reflect.TypeAssert[getCHType](reflect.Zero(has))
 	switch {
 	case wants == nil || has.Size() != wants.Size():
 		return fitsNot
-	case named && bytes.Equal(helper.ServerType([]byte(own.GetCHType())), helper.ServerType(chType)):
+	case named:
 		return fitsExact
 	case has == wants && !bytes.HasPrefix(name, []byte("Enum")): // an Enum has no Go type of its own
 		return fitsExact
@@ -134,6 +134,12 @@ func typeFit(col ColumnCore, chType []byte) int {
 		return fitsKind
 	}
 	return fitsSize
+}
+
+// namesType reports whether chType is the type that t says it is of.
+func namesType(t reflect.Type, chType []byte) bool {
+	own, ok := reflect.TypeAssert[getCHType](reflect.Zero(t))
+	return ok && bytes.Equal(helper.ServerType([]byte(own.GetCHType())), helper.ServerType(chType))
 }
 
 // goTypes has the Go type for the values of each type of a fixed size, but for
