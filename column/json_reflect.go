@@ -1102,18 +1102,7 @@ func assignSharedObject(dest reflect.Value, obj map[string]any) error {
 		return new(JSON).flattenMap(plainShared(obj).(map[string]any), paths)
 	}
 	for path, idx := range getStructFieldInfo(dest.Type()).fields {
-		var v any = obj
-		found := true
-		for key := range strings.SplitSeq(path, ".") {
-			m, ok := v.(map[string]any)
-			if ok {
-				v, ok = m[key]
-			}
-			if !ok {
-				found = false
-				break
-			}
-		}
+		v, found := sharedObjectValue(obj, path)
 		if !found {
 			if err := scanNoValue(dest.FieldByIndex(idx)); err != nil {
 				return fmt.Errorf("field %q: %w", path, err)
@@ -1125,4 +1114,20 @@ func assignSharedObject(dest reflect.Value, obj map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// sharedObjectValue returns the value of path in obj. A key can be more than one
+// name of the path, see jsonRow: the longest one that has the value counts.
+func sharedObjectValue(obj map[string]any, path string) (any, bool) {
+	if v, ok := obj[path]; ok {
+		return v, true
+	}
+	for end := strings.LastIndexByte(path, '.'); end >= 0; end = strings.LastIndexByte(path[:end], '.') {
+		if below, ok := obj[path[:end]].(map[string]any); ok {
+			if v, ok := sharedObjectValue(below, path[end+1:]); ok {
+				return v, true
+			}
+		}
+	}
+	return nil, false
 }
