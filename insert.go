@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/blockio"
 )
 
 // InsertStmt is a interface for insert stream statement
@@ -203,13 +204,9 @@ func (s *insertStmt) Append(values ...any) error {
 		}
 	}
 
-	for i, value := range values {
-		err := s.columns[i].AppendAny(value)
-		if err != nil {
-			return fmt.Errorf("could not append value at index %d: %w", i, err)
-		}
+	if i, err := blockio.AppendRow(s.columns, values); err != nil {
+		return fmt.Errorf("could not append value at index %d: %w", i, err)
 	}
-
 	return nil
 }
 
