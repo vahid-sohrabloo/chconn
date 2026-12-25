@@ -86,21 +86,23 @@ func TestJSONZeroFieldNotInColumn(t *testing.T) {
 		{"Enum16('a' = 1)", struct{ A int16 }{}},
 		{"Int64", struct{ A string }{}},
 		{"UInt8", struct{ A bool }{}},
-		{"Int64", struct{ A status }{}},
+		{"UInt8", struct{ A status }{}},
 	} {
 		col := typedJSON(t, "JSON(A Nullable("+tc.chType+"))")
 		require.NoError(t, col.AppendAny(tc.value), tc.chType)
 		require.JSONEq(t, `{"A":null}`, string(col.ToJSON(0, false, nil)), tc.chType)
 	}
 	for _, chType := range []string{"Dynamic", "Variant(Int64, String)"} {
-		for _, value := range []any{struct{ A time.Time }{}, struct{ A status }{}, struct{ A types.UUID }{}} {
+		for _, value := range []any{struct{ A time.Time }{}, struct{ A types.UUID }{}} {
 			col := typedJSON(t, "JSON(A "+chType+")")
 			require.NoError(t, col.AppendAny(value), chType)
 			require.JSONEq(t, `{"A":null}`, string(col.ToJSON(0, false, nil)), chType)
 		}
 		col := typedJSON(t, "JSON(A "+chType+")")
 		require.NoError(t, col.AppendAny(struct{ A int }{}), chType)
+		require.NoError(t, col.AppendAny(struct{ A status }{}), chType)
 		require.JSONEq(t, `{"A":"0"}`, string(col.ToJSON(0, false, nil)), chType)
+		require.JSONEq(t, `{"A":"0"}`, string(col.ToJSON(1, false, nil)), chType)
 	}
 
 	col := typedJSON(t, "JSON(A Variant(FixedString(1), Int64))")
