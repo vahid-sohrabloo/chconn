@@ -97,6 +97,9 @@ func (c *nestedArray) RowAny(row int) any {
 }
 
 func (c *nestedArray) Scan(row int, dest any) error {
+	if dest == nil || isNilPointer(dest) {
+		return ErrScanType{destType: fmt.Sprintf("nil %T", dest), columnType: "*" + c.row.String()}
+	}
 	target := reflect.ValueOf(dest)
 	if target.Type() == reflect.PointerTo(c.row) {
 		c.readRow(target.UnsafePointer(), c.row, row, true)

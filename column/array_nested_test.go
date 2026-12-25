@@ -179,3 +179,14 @@ func TestNestedArrayRowBelowNull(t *testing.T) {
 		assert.Equal(t, row{[][]string{{"ab", ""}}}, got, "%T", col)
 	}
 }
+
+func TestNestedArrayScanNil(t *testing.T) {
+	col, err := ColumnByType([]byte("Array(Array(Int64))"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	require.NoError(t, col.AppendAny([][]int64{{1}}))
+	for _, dest := range []any{nil, (*[][]int64)(nil), (*any)(nil), (*[]any)(nil), (*int)(nil)} {
+		var scanErr error
+		assert.NotPanics(t, func() { scanErr = col.Scan(0, dest) }, "%T", dest)
+		assert.ErrorAs(t, scanErr, &ErrScanType{}, "%T", dest)
+	}
+}
