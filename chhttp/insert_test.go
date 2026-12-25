@@ -334,7 +334,9 @@ func TestInsertDynamicOrder(t *testing.T) {
 
 // The page of a proxy is not an insert that succeeded.
 func TestInsertForeignAnswer(t *testing.T) {
-	target, err := url.Parse(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
+	config, err := chhttp.ParseConfig(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
+	require.NoError(t, err)
+	target, err := url.Parse(config.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	for _, all := range []bool{true, false} { // the requests, or only the one with the data
@@ -346,8 +348,10 @@ func TestInsertForeignAnswer(t *testing.T) {
 			io.Copy(io.Discard, r.Body)
 			io.WriteString(w, "<html>login")
 		}))
-		for _, method := range []string{"none", "lz4"} {
-			client, err := chhttp.New(s.URL + "/?compress=" + method)
+		config.URL = s.URL
+		for _, method := range []chconn.CompressMethod{chconn.CompressNone, chconn.CompressLZ4} {
+			config.Compress = method
+			client, err := chhttp.NewWithConfig(config)
 			require.NoError(t, err)
 			var status *chhttp.StatusError
 			err = client.Insert(t.Context(), "INSERT INTO FUNCTION null('n UInt64') VALUES", numbers(1))
