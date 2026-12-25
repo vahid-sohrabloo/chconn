@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -45,10 +46,11 @@ var ErrClosed = errors.New("chhttp: the client is closed")
 //
 // The queries don't share a session, so a temporary table or a SET is gone after its query.
 type Client struct {
-	config Config
-	url    *url.URL
-	http   *http.Client
-	closed atomic.Bool
+	config  Config
+	url     *url.URL
+	http    *http.Client
+	closed  atomic.Bool
+	writers sync.Pool // the bodyWriters of inserts, as their buffers are large
 }
 
 var _ chconn.Querier = (*Client)(nil)

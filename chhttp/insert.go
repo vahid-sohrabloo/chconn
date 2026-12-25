@@ -132,16 +132,18 @@ type insertStmt struct {
 	columns []column.ColumnCore // of Append
 
 	body   *io.PipeWriter // nil before the first block
-	out    writeFlusher
+	out    bodyWriter
 	writer *readerwriter.Writer
 	done   chan struct{} // closed when there is a result
 	result insertResult
 	closed bool
 }
 
-type writeFlusher interface {
+// bodyWriter collects what is written to a body, and maybe compresses it.
+type bodyWriter interface {
 	io.Writer
 	Flush() error
+	Reset(w io.Writer)
 }
 
 // wholeReader knows whether r was read to its end.
@@ -171,8 +173,11 @@ func (s *insertStmt) begin() error {
 		return err
 	}
 	s.body, s.writer, s.done = w, readerwriter.NewWriter(), make(chan struct{})
-	if method := s.client.config.Compress; method != chconn.CompressNone {
-		s.out = readerwriter.NewCompressWriter(w, byte(method)).(writeFlusher)
+	if out, ok := s.client.writers.Get().(bodyWriter); ok {
+		out.Reset(w)
+		s.out = out
+	} else if method := s.client.config.Compress; method != chconn.CompressNone {
+		s.out = readerwriter.NewCompressWriter(w, byte(method)).(bodyWriter)
 	} else {
 		s.out = bufio.NewWriterSize(w, bufferSize)
 	}
@@ -326,6 +331,7 @@ func (s *insertStmt) Flush(ctx context.Context) error {
 	if err := s.out.Flush(); err != nil {
 		return s.failed(ctx, err)
 	}
+	s.client.writers.Put(s.out)
 	s.body.Close()
 	<-s.done
 	if s.result.err != nil {

@@ -56,6 +56,11 @@ func (cw *compressWriter) Write(buf []byte) (int, error) {
 	return n, nil
 }
 
+// Reset makes the writer write to w, and drops what was not flushed.
+func (cw *compressWriter) Reset(w io.Writer) {
+	cw.writer, cw.pos = w, 0
+}
+
 // Compress buf into Data.
 func (cw *compressWriter) Flush() error {
 	if cw.pos == 0 {
