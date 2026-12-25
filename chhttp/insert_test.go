@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -332,18 +334,64 @@ func TestInsertDynamicOrder(t *testing.T) {
 
 // The page of a proxy is not an insert that succeeded.
 func TestInsertForeignAnswer(t *testing.T) {
-	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.Copy(io.Discard, r.Body)
-		io.WriteString(w, "<html>login")
-	})
-	s := httptest.NewServer(page)
-	defer s.Close()
-	for _, method := range []string{"none", "lz4"} {
-		client, err := chhttp.New(s.URL + "/?compress=" + method)
-		require.NoError(t, err)
-		var status *chhttp.StatusError
-		require.ErrorAs(t, client.Insert(t.Context(), "INSERT INTO t VALUES", numbers(1)), &status)
-		require.Equal(t, "<html>login", status.Body)
-		client.Close()
+	target, err := url.Parse(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	for _, all := range []bool{true, false} { // the requests, or only the one with the data
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !all && !r.URL.Query().Has("query") {
+				proxy.ServeHTTP(w, r)
+				return
+			}
+			io.Copy(io.Discard, r.Body)
+			io.WriteString(w, "<html>login")
+		}))
+		for _, method := range []string{"none", "lz4"} {
+			client, err := chhttp.New(s.URL + "/?compress=" + method)
+			require.NoError(t, err)
+			var status *chhttp.StatusError
+			err = client.Insert(t.Context(), "INSERT INTO FUNCTION null('n UInt64') VALUES", numbers(1))
+			require.ErrorAs(t, err, &status)
+			require.Equal(t, "<html>login", status.Body)
+			client.Close()
+		}
+		s.Close()
+	}
+}
+
+// An insert without rows is not a success when its context has ended.
+func TestInsertCanceledWithoutRows(t *testing.T) {
+	client := compressed(t)["none"]
+	canceled, cancel := context.WithCancel(t.Context())
+	stmt, err := client.InsertStream(canceled, "INSERT INTO FUNCTION null('n UInt64') VALUES")
+	require.NoError(t, err)
+	other, err := client.InsertStream(t.Context(), "INSERT INTO FUNCTION null('n UInt64') VALUES")
+	require.NoError(t, err)
+	cancel()
+	require.ErrorIs(t, stmt.Flush(t.Context()), context.Canceled)
+	require.ErrorIs(t, other.Flush(canceled), context.Canceled)
+}
+
+// The words of a parameter are not those of the query.
+func TestInsertParameterNames(t *testing.T) {
+	options := &chconn.QueryOptions{Parameters: chconn.NewParameters(
+		chconn.StringParameter("values", "a"), chconn.StringParameter("from", "b"))}
+	client := compressed(t)["none"]
+	if client.ExecWithOption(t.Context(), "SELECT 1 SETTINGS log_comment = {from:String}", options) != nil {
+		t.Skip("the server has no parameters in SETTINGS")
+	}
+	for _, name := range []string{"values", "from"} {
+		require.NoError(t, client.InsertWithOption(t.Context(),
+			"INSERT INTO FUNCTION null('n UInt64') SETTINGS log_comment = {"+name+":String} VALUES", options, numbers(1)))
+	}
+}
+
+// The error of the server is the first one in its text, with compression too.
+func TestCompressedErrorInError(t *testing.T) {
+	for name, client := range compressed(t) {
+		var chErr *chconn.ChError
+		err := client.Exec(t.Context(), "SELECT throwIf(1, 'Code: 60. DB::Exception: nested')")
+		require.ErrorAs(t, err, &chErr, name)
+		require.Equal(t, chconn.ChErrorType(395), chErr.Code, name)
 	}
 }

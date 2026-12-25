@@ -270,7 +270,9 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 		if c.config.Compress != chconn.CompressNone {
 			// An error that comes while the query runs is compressed, after what there was of the result.
 			text, _ := io.ReadAll(io.LimitReader(readerwriter.NewCompressReader(bytes.NewReader(body)), 8*maxErrorText))
-			if at := errorStart.FindAllIndex(text, -1); at != nil {
+			if serverError(text) != nil {
+				body = text
+			} else if at := errorStart.FindAllIndex(text, -1); at != nil {
 				body = text[at[len(at)-1][0]:]
 			}
 		}

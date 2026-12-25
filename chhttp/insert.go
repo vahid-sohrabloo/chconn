@@ -54,7 +54,8 @@ func (c *Client) InsertStream(ctx context.Context, query string) (chconn.InsertS
 	return c.InsertStreamWithOption(ctx, query, nil)
 }
 
-// InsertStreamWithOption is InsertStream with options. OnProgress is called once, at the end.
+// InsertStreamWithOption is InsertStream with options. OnProgress is called once, at the end,
+// when there were rows.
 func (c *Client) InsertStreamWithOption(
 	ctx context.Context, query string, options *chconn.QueryOptions,
 ) (chconn.InsertStmt, error) {
@@ -279,12 +280,16 @@ func (s *insertStmt) write(ctx context.Context, columns []column.ColumnCore) err
 
 // failed returns why the body could not be written: mostly as the server has answered.
 func (s *insertStmt) failed(ctx context.Context, err error) error {
+	ofColumn := !errors.Is(err, errAborted) && !errors.Is(err, io.ErrClosedPipe)
 	s.body.CloseWithError(errAborted)
+	if ofColumn {
+		s.cancel() // there is no answer to wait for
+	}
 	<-s.done
 	if ctx.Err() != nil {
 		return fmt.Errorf("chhttp: %w", ctx.Err())
 	}
-	if !errors.Is(err, errAborted) && !errors.Is(err, io.ErrClosedPipe) { // it is of the column
+	if ofColumn {
 		return fmt.Errorf("chhttp: %w", err)
 	}
 	if s.result.err != nil {
@@ -324,11 +329,13 @@ func (s *insertStmt) Flush(ctx context.Context) error {
 	if s.closed {
 		return errAborted
 	}
+	for _, c := range []context.Context{ctx, s.ctx} {
+		if err := c.Err(); err != nil {
+			return fmt.Errorf("chhttp: %w", err)
+		}
+	}
 	if s.body == nil { // no rows
 		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("chhttp: %w", err)
 	}
 	defer context.AfterFunc(ctx, s.cancel)()
 	if err := s.out.Flush(); err != nil {

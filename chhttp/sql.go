@@ -50,6 +50,10 @@ func parseInsert(query string) (*insertQuery, error) {
 		case s.token == "(":
 			end = s.parentheses()
 			continue
+		case s.token == "{": // a parameter, whose name can be any word
+			for s.token != "" && s.token != "}" {
+				s.next()
+			}
 		case s.word("VALUES"), s.word("FORMAT") && s.word("NATIVE"):
 			s.word(";")
 			if s.token != "" {
