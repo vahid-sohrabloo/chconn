@@ -582,7 +582,7 @@ func (ch *conn) sendData(block *block, numRows int) error {
 }
 
 func (ch *conn) sendEmptyBlock() error {
-	ch.block.reset()
+	ch.block.Reset()
 	return ch.sendData(ch.block, 0)
 }
 
@@ -617,7 +617,7 @@ func (ch *conn) processProfileEvents(queryOption *QueryOptions) error {
 	// We must keep compression disabled for both block.read() and readColumnsData()
 	// on older servers, so we manage the compress flag here rather than in
 	// readCompressibleBlock.
-	ch.block.reset()
+	ch.block.Reset()
 	oldCompress := ch.compress
 	if ch.negotiatedVersion() < helper.DbmsMinRevisionWithCompressedLogsProfileEvents {
 		ch.compress = false
@@ -652,7 +652,7 @@ func (ch *conn) processProgress(queryOption *QueryOptions) error {
 // After returning, compression is reset to off regardless of the block type,
 // because log blocks have no column data to follow.
 func (ch *conn) readCompressibleBlock() error {
-	ch.block.reset()
+	ch.block.Reset()
 	oldCompress := ch.compress
 	if ch.negotiatedVersion() < helper.DbmsMinRevisionWithCompressedLogsProfileEvents {
 		ch.compress = false
@@ -684,7 +684,7 @@ func (ch *conn) receiveAndProcessData(queryOption *QueryOptions) (any, error) {
 	}
 	switch packet {
 	case serverData, serverTotals, serverExtremes:
-		ch.block.reset()
+		ch.block.Reset()
 		err = ch.block.read()
 		return ch.block, err
 	case serverHello:

@@ -151,7 +151,7 @@ func (s *selectStmt) skipBlock(b *block) error {
 	}
 	// TODO check for dynamic columns
 	if len(s.columnsForRead) == 0 {
-		s.columnsForRead, err = b.getColumnsByChType()
+		s.columnsForRead, err = b.NewColumns()
 		if err != nil {
 			s.lastErr = err
 			s.Close()
@@ -198,7 +198,7 @@ func (s *selectStmt) Next() bool {
 				return false
 			}
 		}
-		err = block.readColumnsData(needValidateData, s.columnsForRead...)
+		err = block.readColumnsData(s.columnsForRead...)
 		if err != nil {
 			s.lastErr = preferContextOverNetTimeoutError(s.ctx, err)
 			s.Close()
@@ -261,9 +261,12 @@ func (s *selectStmt) Columns() []column.ColumnCore {
 }
 
 func (s *selectStmt) Rows() Rows {
-	return &baseRows{
-		selectStmt: s,
-	}
+	return newRows(s, s.conn)
+}
+
+// Fail ends the statement with an error.
+func (s *selectStmt) Fail(err error) {
+	s.lastErr = err
 }
 
 func (s *selectStmt) Iter() iter.Seq2[int, error] {
