@@ -188,6 +188,14 @@ func (r *baseRows) Scan(dest ...any) error {
 		if dst == nil {
 			continue
 		}
+		if v := reflect.ValueOf(dst); v.Kind() == reflect.Pointer && v.IsNil() {
+			// A sql.Scanner is called, as it can be one that takes a nil.
+			if _, ok := dst.(interface{ Scan(value any) error }); !ok {
+				err := ScanArgError{ColumnIndex: i, Err: fmt.Errorf("destination is a nil pointer of type %T", dst)}
+				r.fatal(err)
+				return err
+			}
+		}
 		if err := columns[i].Scan(r.currentRow, dst); err != nil {
 			err := ScanArgError{ColumnIndex: i, Err: err}
 			r.fatal(err)
