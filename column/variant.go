@@ -32,6 +32,9 @@ type Variant struct {
 	batchSubRow []int
 	// membersErr is for members the server does not allow.
 	membersErr error
+	// typeErr is for a header with other types than those of the columns. A Native
+	// writer goes on after it, but the values would get another type.
+	typeErr error
 	// oneTime is reused for a value that is a time.Time.
 	oneTime [1]time.Time
 }
@@ -754,13 +757,15 @@ func (c *Variant) Columns() []ColumnCore {
 
 func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
+	c.typeErr = nil
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 	if !helper.IsVariant(chType) {
-		return &ErrInvalidType{
+		c.typeErr = &ErrInvalidType{
 			chType:     string(c.columnHeader.ChType),
 			chconnType: c.chconnType(),
 			goToChType: c.structType(),
 		}
+		return c.typeErr
 	}
 	columnsVariant, err := helper.TypesInParentheses(chType[helper.LenVariantStr : len(chType)-1])
 	if err != nil {
@@ -777,7 +782,6 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 	}
 
 	c.followHeader(columnsVariant)
-	var otherType error // returned after all columns know their type
 	for i, col := range c.columns {
 		if err := col.SetColumnHeader(ColumnHeader{
 			ChType: columnsVariant[i].ChType,
@@ -787,11 +791,11 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 			if !isInvalidType(err) {
 				return err
 			}
-			otherType = cmp.Or(otherType, err)
+			c.typeErr = cmp.Or(c.typeErr, err) // returned after all columns know their type
 		}
 	}
-	if otherType != nil {
-		return otherType
+	if c.typeErr != nil {
+		return c.typeErr
 	}
 	if len(c.names) == 0 { // made by hand
 		return nil
@@ -876,6 +880,9 @@ func (c *Variant) ValidateInsert() error {
 	}
 	if c.membersErr != nil {
 		return c.membersErr
+	}
+	if c.typeErr != nil {
+		return c.typeErr
 	}
 	var columnsRowNumber int
 	for _, col := range c.columns {
