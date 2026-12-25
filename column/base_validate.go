@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"unsafe"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/types"
@@ -139,7 +140,37 @@ func (c *Base[T]) SetColumnHeader(ch ColumnHeader) error {
 
 // ValidateInsert validates the column data before inserting into ClickHouse.
 func (c *Base[T]) ValidateInsert() error {
+	return c.checkEnum(nil)
+}
+
+// checkEnum returns an error for a number that the Enum does not have: the server
+// stores it, and then cannot read the row. nulls has 1 for a row that is NULL.
+func (c *Base[T]) checkEnum(nulls []uint8) error {
+	if !c.isEnum8 && !c.isEnum16 {
+		return nil
+	}
+	if c.enumHas == nil {
+		c.enumHas = make([]bool, 1<<(8*c.size))
+		for number := range c.enumStringMap {
+			c.enumHas[int(number)&(len(c.enumHas)-1)] = true
+		}
+	}
+	for row := range c.values {
+		number := c.enumIndex(row)
+		if c.enumHas[number] || row < len(nulls) && nulls[row] == 1 {
+			continue
+		}
+		return fmt.Errorf("the number %v of row %d is not in %s", c.values[row], row, c.columnHeader.ChType)
+	}
 	return nil
+}
+
+// enumIndex returns the number of an Enum8 or Enum16 row without its sign.
+func (c *Base[T]) enumIndex(row int) int {
+	if c.size == Int8Size {
+		return int(*(*uint8)(unsafe.Pointer(&c.values[row])))
+	}
+	return int(*(*uint16)(unsafe.Pointer(&c.values[row])))
 }
 
 func (c *Base[T]) checkEnum8(chType []byte) (bool, error) {
@@ -172,7 +203,7 @@ func (c *Base[T]) setEnumNames(values []byte) (err error) {
 	if c.enumStringMap != nil && bytes.Equal(c.enumOf, values) {
 		return nil
 	}
-	c.enumOf = bytes.Clone(values)
+	c.enumOf, c.enumHas = bytes.Clone(values), nil
 	c.enumStringMap, err = helper.ExtractEnum(values)
 	return err
 }
