@@ -8,6 +8,7 @@ import (
 
 	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/blockio"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
@@ -116,10 +117,8 @@ func (n *NativeWriter) Append(values ...any) error {
 	if len(values) != len(n.columns) {
 		return fmt.Errorf("native: expected %d values, got %d", len(n.columns), len(values))
 	}
-	for i, value := range values {
-		if err := n.columns[i].AppendAny(value); err != nil {
-			return fmt.Errorf("native: append to column %q: %w", string(n.columns[i].Name()), err)
-		}
+	if i, err := blockio.AppendRow(n.columns, values); err != nil {
+		return fmt.Errorf("native: append to column %q: %w", string(n.columns[i].Name()), err)
 	}
 	return nil
 }
