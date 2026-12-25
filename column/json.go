@@ -598,9 +598,9 @@ func (c *JSON) appendToDynamic(path string, val any) error {
 }
 
 // objectListLevels returns how many levels of lists t has around an object, or 0
-// for another type.
+// for another type, or one with more levels than a list can be read with.
 func objectListLevels(t reflect.Type) (levels int) {
-	for ; t.Kind() == reflect.Slice && levels < 100; levels++ {
+	for ; t.Kind() == reflect.Slice && levels < 3; levels++ {
 		t = t.Elem()
 	}
 	if t.Kind() == reflect.Pointer {

@@ -106,6 +106,7 @@ func TestJSONNestedAppendNoObject(t *testing.T) {
 	}
 	require.Error(t, c.AppendAny(object{"x": []types.Int128{{Lo: 5}}}))
 	require.Error(t, c.AppendAny(object{"x": []*big.Int{big.NewInt(5)}}))
+	require.Error(t, c.AppendAny(object{"x": [][][][]appendNested{{{{{A: 1}}}}}})) // such a type cannot be read
 	require.Zero(t, c.NumRow())
 	require.NoError(t, c.AppendAny(object{"x": struct{}{}, "y": int64(1)}))
 	require.JSONEq(t, `{"y":"1"}`, string(c.ToJSON(0, false, nil)))
