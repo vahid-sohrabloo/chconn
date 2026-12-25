@@ -852,8 +852,7 @@ func (c *Dynamic) Remove(n int) {
 	if c.NumRow() == 0 || c.NumRow() <= n {
 		return
 	}
-	afterHeader := c.headerSet && n >= c.headerRows
-	c.headerSet = afterHeader
+	c.headerSet = false // WriteTo compares the rows
 	if c.withDynamicColumn && !c.readMode {
 		// Count how many rows to keep per sub-column (entries before index n)
 		keepCount := make(map[ColumnCore]int, len(c.columnsAppend))
@@ -871,7 +870,7 @@ func (c *Dynamic) Remove(n int) {
 				delete(c.columnsAppend, rtype) // the header names the types
 			}
 		}
-		if afterHeader {
+		if c.variant != nil && n >= c.headerRows {
 			// The members of the header have added the rows after it.
 			c.variant.discriminators.Remove(c.headerRows)
 		}
