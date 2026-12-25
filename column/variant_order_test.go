@@ -38,6 +38,12 @@ func TestVariantOrder(t *testing.T) {
 		{"Variant(FixedString(3), String)", []ColumnCore{NewFixedString(2), NewString()}, true},
 		{"Variant(Array(Date32), Array(DateTime))", []ColumnCore{New[int32]().Array(), New[uint32]().Array()}, false},
 		{"Variant(Array(DateTime), String)", []ColumnCore{New[uint64]().Array(), NewString()}, true},
+		{"Variant(Array(Array(DateTime)), Array(Array(Int32)))", []ColumnCore{
+			NewArrayBase(New[uint32]().Array()), NewArrayBase(New[int32]().Array()),
+		}, true},
+		{"Variant(LowCardinality(Date), LowCardinality(DateTime))", []ColumnCore{
+			NewDate[types.Date]().LC(), NewDate[types.DateTime]().LC(),
+		}, false},
 	} {
 		v := NewVariant(tc.columns...)
 		_ = v.SetColumnHeader(ColumnHeader{ChType: []byte(tc.chType)})

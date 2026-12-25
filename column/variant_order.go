@@ -71,7 +71,12 @@ func (c *ArrayBase) listOf() ColumnCore { return c.dataColumn }
 
 // sameOwnType reports whether NewVariant leaves a and b in the order they were given.
 func sameOwnType(a, b ColumnCore) bool {
-	if a.chconnType() == b.chconnType() {
+	listA, okA := a.(interface{ listOf() ColumnCore })
+	listB, okB := b.(interface{ listOf() ColumnCore })
+	if okA && okB {
+		return sameOwnType(listA.listOf(), listB.listOf())
+	}
+	if a.chconnType() == b.chconnType() && a.structType() == b.structType() { // the names of some leave out what is in them
 		return true
 	}
 	fixedA, okA := a.(fixedSize)
