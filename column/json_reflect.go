@@ -457,8 +457,9 @@ func errPathTwice(path string) error {
 }
 
 // scanIntoStruct fills the struct dest from the paths of the row that start with
-// prefix.
-func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error {
+// prefix. With add, dest has values of this row, which stay when the row has no
+// path for them.
+func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string, add bool) error {
 	if dest.Kind() == reflect.Pointer {
 		if dest.IsNil() {
 			dest.Set(reflect.New(dest.Type().Elem()))
@@ -483,7 +484,7 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string) error 
 		path := prefixed(prefix, f.path)
 		col, colRow, found := c.findColumnForPath(row, path)
 		fv := dest.FieldByIndex(f.index)
-		hasValue := found || scanned[path] || inObject(objects, f.index)
+		hasValue := found || add || scanned[path] || inObject(objects, f.index)
 		switch {
 		case found && f.below && c.isNullParent(col, colRow, fv, path):
 			fv.SetZero() // only the paths below can have values
@@ -531,23 +532,13 @@ func (c *JSON) scanSharedPaths(
 	return scanned, nil
 }
 
-// scanNoValue is for a field whose path the row does not have. A Scanner is told,
-// as it is of a NULL. A JSONValue is empty, as scanBelow adds to it, and another
-// field keeps what it had, as with encoding/json.
+// scanNoValue is for a field whose path has no value in the row. A Scanner is told,
+// as it is of a NULL; another field gets its zero value and not that of another row.
 func scanNoValue(field reflect.Value) error {
 	if scanner, ok := reflect.TypeAssert[sql.Scanner](field.Addr()); ok {
 		return scanner.Scan(nil)
 	}
-	switch field.Kind() {
-	case reflect.Struct:
-		if field.Type() == jsonValueType {
-			field.SetZero()
-		}
-	case reflect.Pointer:
-		if isJSONValue(field.Type()) || field.Type().Implements(reflect.TypeFor[sql.Scanner]()) {
-			field.SetZero()
-		}
-	}
+	field.SetZero()
 	return nil
 }
 
@@ -683,7 +674,7 @@ func (c *JSON) scanBelow(row int, field reflect.Value, path string, hasValue boo
 	case field.Type() == jsonValueType:
 		return c.scanIntoJSONValue(row, field.Addr().Interface().(*JSONValue), prefix)
 	}
-	return c.scanIntoStruct(row, field, prefix)
+	return c.scanIntoStruct(row, field, prefix, hasValue)
 }
 
 // isWhole reports whether path is typed and no path below it is. A dotted path
@@ -898,7 +889,9 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 		}
 	}
 	for path, idx := range info.fields {
-		if slices.ContainsFunc(filled, func(key string) bool { return path == key || strings.HasPrefix(path, key+".") }) {
+		if slices.ContainsFunc(filled, func(key string) bool {
+			return path == key || info.fields[key] == nil && isBelow(path, key)
+		}) {
 			continue
 		}
 		if err := scanNoValue(dest.FieldByIndex(idx)); err != nil {
@@ -1101,7 +1094,7 @@ func assignShared(dest reflect.Value, v any) error {
 	return ErrScanType{destType: "*" + dest.Type().String(), columnType: "*" + src.Type().String()}
 }
 
-// assignSharedObject sets the fields of the struct dest that obj has.
+// assignSharedObject sets the fields of the struct dest to the values in obj.
 func assignSharedObject(dest reflect.Value, obj map[string]any) error {
 	if dest.Type() == jsonValueType {
 		paths := make(map[string]any, len(obj))

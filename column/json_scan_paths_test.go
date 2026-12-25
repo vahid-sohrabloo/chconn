@@ -1,6 +1,7 @@
 package column
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -58,7 +59,7 @@ func TestJSONScanObjectOfPaths(t *testing.T) {
 			require.NoError(t, col.Scan(0, &got), chType)
 			require.Equal(t, want, got, chType)
 			if col.NumRow() > 1 {
-				got = row{} // a row without the objects leaves the fields as they are
+				got = row{}
 				require.NoError(t, col.Scan(1, &got), chType)
 				require.Equal(t, row{X: 4}, got, chType)
 			}
@@ -158,6 +159,117 @@ func TestJSONScanAddsToObjectAbove(t *testing.T) {
 	require.Equal(t, object{"x": int64(2), "y": int64(1)}, got.J.M)
 	require.Equal(t, &nested{X: 3, Y: 1}, got.J.P)
 	require.Equal(t, &nested{X: 9, Y: 9}, old)
+
+	type above struct {
+		X int64          `json:"x"`
+		N sql.NullString `json:"n"`
+		M object         `json:"m"`
+		P *nested        `json:"p"`
+	}
+	col = typedJSON(t, "JSON(j JSON, j.p.x Int64)")
+	require.NoError(t, col.AppendAny(object{"j": object{"p": object{"x": int64(3)}}}))
+	col.typedColumns[0].Remove(0)
+	require.NoError(t, col.typedColumns[0].AppendAny(object{
+		"x": int64(5), "n": "n", "m": object{"k": "v"}, "p": object{"y": int64(1)},
+	}))
+	var pointer struct {
+		J *above `json:"j"`
+	}
+	require.NoError(t, col.Scan(0, &pointer))
+	require.Equal(t, &above{
+		5, sql.NullString{String: "n", Valid: true}, object{"k": "v"}, &nested{X: 3, Y: 1},
+	}, pointer.J)
+}
+
+// A field whose path has no value in the row does not keep that of another row.
+func TestJSONScanNoStaleField(t *testing.T) {
+	type object = map[string]any
+	type inner struct {
+		B int64   `json:"b"`
+		C *string `json:"c"`
+	}
+	type outer struct {
+		I inner  `json:"i"`
+		P *inner `json:"p"`
+		S string `json:"s"`
+	}
+	type row struct {
+		N       int64          `json:"n"`
+		D       *int64         `json:"d"`
+		V       string         `json:"v"`
+		L       []int64        `json:"l"`
+		M       object         `json:"m"`
+		A       any            `json:"a"`
+		O       outer          `json:"o"`
+		P       *outer         `json:"p"`
+		Null    sql.NullString `json:"null"`
+		X       int64          `json:"x"`
+		Skipped int64          `json:"skipped"` // no row has it
+		private int64
+	}
+	inners := object{"b": int64(2), "c": "c"}
+	outers := object{"i": inners, "p": inners, "s": "s"}
+	full := object{
+		"n": int64(1), "d": int64(4), "v": "v", "l": []int64{1}, "m": object{"k": "v"}, "a": int64(1),
+		"o": outers, "p": outers, "null": "x", "x": int64(1),
+	}
+	for _, chType := range []string{
+		"JSON", "JSON(max_dynamic_paths=0)", "JSON(max_dynamic_paths=3)",
+		"JSON(d Dynamic, v Variant(Int64, String), n Nullable(Int64), a Dynamic)",
+		"JSON(d Dynamic(max_types=0), n Dynamic, p Dynamic, o Dynamic, l Dynamic)",
+		"JSON(o.i.b Nullable(Int64), o.p.b Nullable(Int64), p.i.b Nullable(Int64), p.s Nullable(String))",
+	} {
+		for _, null := range []bool{false, true} {
+			src, dst := typedJSON(t, chType), typedJSON(t, chType)
+			require.NoError(t, src.AppendAny(full), chType)
+			last := object{"x": int64(2)}
+			if null {
+				for key := range full {
+					last[key] = nil
+				}
+				last["x"] = int64(2)
+			}
+			require.NoError(t, src.AppendAny(last), chType)
+			roundTripDynamicJSON(t, src, dst)
+			for _, col := range []*JSON{src, dst} {
+				got := row{private: 5, Skipped: 5}
+				require.NoError(t, col.Scan(0, &got), chType)
+				require.Equal(t, int64(2), got.O.P.B, chType)
+				first := got.P
+				require.NoError(t, col.Scan(1, &got), chType)
+				require.Equal(t, row{X: 2, private: 5}, got, "%s null %v", chType, null)
+				require.Equal(t, "s", first.S, chType) // the caller may have kept it
+			}
+		}
+	}
+
+	// The fields of an object at a typed path, and of one in shared data.
+	for _, chType := range []string{"JSON(o JSON)", "JSON(o Dynamic(max_types=0))"} {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		require.NoError(t, src.AppendAny(object{"o": object{"s": "s"}}), chType)
+		roundTripDynamicJSON(t, src, dst)
+		got := row{O: outer{I: inner{B: 3}, P: &inner{}, S: "old"}}
+		require.NoError(t, dst.Scan(0, &got), chType)
+		require.Equal(t, row{O: outer{S: "s"}}, got, chType)
+	}
+}
+
+// A Map at a typed path fills the fields of its keys, and no others.
+func TestJSONScanMapNoStaleField(t *testing.T) {
+	const chType = "JSON(j Map(String, Int64))"
+	src, dst := typedJSON(t, chType), typedJSON(t, chType)
+	require.NoError(t, src.AppendAny(map[string]any{"j": map[string]int64{"a": 1}}))
+	roundTripDynamicJSON(t, src, dst)
+	type nested struct {
+		A  int64 `json:"a"`
+		AB int64 `json:"a.b"`
+		C  int64 `json:"c"`
+	}
+	got := struct {
+		J nested `json:"j"`
+	}{nested{A: 5, AB: 5, C: 5}}
+	require.NoError(t, dst.Scan(0, &got))
+	require.Equal(t, nested{A: 1}, got.J)
 }
 
 // A dotted path next to a whole object is not in the map of that object.
