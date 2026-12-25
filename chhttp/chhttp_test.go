@@ -109,6 +109,10 @@ func TestQuery(t *testing.T) {
 		require.Equal(t, text, s)
 	}
 
+	byHand := func() chconn.Setting { return chconn.Setting{Name: "s", Value: `'\x41\t\'\\\\'`, Custom: true} }
+	require.NoError(t, client.QueryRow(t.Context(), "SELECT {s:String}", byHand).Scan(&s))
+	require.Equal(t, "A\t'\\\\", s)
+
 	var list []string
 	want := []string{"it's", `a\b`, ""}
 	require.NoError(t, client.QueryRow(t.Context(), "SELECT {l:Array(String)}", chconn.StringSliceParameter("l", want)).Scan(&list))
@@ -382,20 +386,22 @@ func TestCutResult(t *testing.T) {
 		if at > 200 && at%7 != 0 && at < len(body)-50 {
 			continue
 		}
-		_, err := count(server(t, 200, tagged, body[:at], true))
-		require.Error(t, err, at)
+		t.Run(fmt.Sprint(at), func(t *testing.T) { // which closes the servers
+			_, err := count(server(t, 200, tagged, body[:at], true))
+			require.Error(t, err, at)
 
-		var chErr *chconn.ChError
-		for _, text := range []struct {
-			header map[string]string
-			text   string
-		}{{tagged, marked}, {nil, message}} {
-			_, err = count(server(t, 200, text.header, append(body[:at:at], text.text...), at%2 == 0))
-			require.ErrorAs(t, err, &chErr, at)
-			require.Equal(t, chconn.ChErrorType(395), chErr.Code)
-			require.Equal(t, "Value: 'ü'", chErr.Message)
-			require.ErrorAs(t, server(t, 200, text.header, append(body[:at:at], text.text...), false).Exec(t.Context(), ""), &chErr, at)
-		}
+			var chErr *chconn.ChError
+			for _, text := range []struct {
+				header map[string]string
+				text   string
+			}{{tagged, marked}, {nil, message}} {
+				_, err = count(server(t, 200, text.header, append(body[:at:at], text.text...), at%2 == 0))
+				require.ErrorAs(t, err, &chErr, at)
+				require.Equal(t, chconn.ChErrorType(395), chErr.Code)
+				require.Equal(t, "Value: 'ü'", chErr.Message)
+				require.ErrorAs(t, server(t, 200, text.header, append(body[:at:at], text.text...), false).Exec(t.Context(), ""), &chErr, at)
+			}
+		})
 	}
 
 	// The text of an error in the data is not one, and neither is a marker with another tag.
@@ -514,8 +520,10 @@ func TestConfig(t *testing.T) {
 	require.NoError(t, client.Exec(t.Context(), "SELECT 1"))
 	require.Equal(t, []string{"/click/house/", "me", "pass"}, []string{path, user, key})
 	basic = true
-	client, err = chhttp.NewWithConfig(&chhttp.Config{URL: s.URL, Password: " pass "})
-	require.NoError(t, err)
-	require.NoError(t, client.Exec(t.Context(), "SELECT 1"))
-	require.Equal(t, []string{"/", "default", " pass "}, []string{path, user, key})
+	for _, password := range []string{" pass ", "pa\nss", "\x7f"} {
+		client, err = chhttp.NewWithConfig(&chhttp.Config{URL: s.URL, Password: password})
+		require.NoError(t, err)
+		require.NoError(t, client.Exec(t.Context(), "SELECT 1"))
+		require.Equal(t, []string{"/", "default", password}, []string{path, user, key})
+	}
 }
