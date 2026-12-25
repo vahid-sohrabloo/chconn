@@ -223,3 +223,15 @@ func TestFixedStringTypeWithSpaces(t *testing.T) {
 		setType(t, col, chType)
 	}
 }
+
+// Digits that no server has would index past the powers of ten later.
+func TestDigitsOutOfRange(t *testing.T) {
+	for _, chType := range []string{"DateTime64(10, 'UTC')", "DateTime64(-1)"} {
+		_, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+		require.ErrorContains(t, err, "between 0 and 9", chType)
+		require.ErrorContains(t, NewDate[types.DateTime64]().SetColumnHeader(ColumnHeader{ChType: []byte(chType)}), "between 0 and 9", chType)
+	}
+	for _, chType := range []string{"Decimal(9, -1)", "Decimal(9, 10)"} {
+		require.ErrorContains(t, New[types.Decimal32]().SetColumnHeader(ColumnHeader{ChType: []byte(chType)}), "invalid scale", chType)
+	}
+}

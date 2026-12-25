@@ -331,6 +331,9 @@ func (c *Base[T]) checkDecimal(chType []byte) (bool, error) {
 		if err != nil {
 			return true, fmt.Errorf("invalid scale: %s", err)
 		}
+		if scale < 0 || scale > precision {
+			return true, fmt.Errorf("invalid scale: %d. it should be between 0 and the precision %d", scale, precision)
+		}
 		c.params = []any{precision, scale}
 		var size int
 		switch {

@@ -864,6 +864,9 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		if err != nil {
 			return nil, fmt.Errorf("DateTime64 invalid precision (%s): %w", string(chType), err)
 		}
+		if precision < 0 || precision > 9 {
+			return nil, fmt.Errorf("DateTime64 invalid precision (%s): it should be between 0 and 9", string(chType))
+		}
 		col := NewDate[types.DateTime64]()
 		col.typeZone = strings.Trim(string(zone), "'")
 		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
