@@ -3,6 +3,8 @@ package chhttp_test
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -151,8 +153,16 @@ func TestInsertErrors(t *testing.T) {
 		s.Append("x")
 		require.Error(t, client.Insert(t.Context(), "INSERT INTO "+name+" VALUES", s))
 
+		canceled, stop := context.WithCancel(t.Context())
+		stop()
+		stmt, err := client.InsertStream(t.Context(), "INSERT INTO "+name+" VALUES")
+		require.NoError(t, err)
+		require.NoError(t, stmt.Write(t.Context(), numbers(10)))
+		require.ErrorIs(t, stmt.Flush(canceled), context.Canceled)
+		require.Zero(t, rowsOf(t, client, name))
+
 		// The server refuses a block while more of them are sent.
-		stmt, err := client.InsertStreamWithOption(t.Context(), "INSERT INTO "+name+" VALUES", settings("min_insert_block_size_rows=1000"))
+		stmt, err = client.InsertStreamWithOption(t.Context(), "INSERT INTO "+name+" VALUES", settings("min_insert_block_size_rows=1000"))
 		require.NoError(t, err)
 		for i := range 2000 {
 			a.Reset()
@@ -227,6 +237,51 @@ func TestInsertQueries(t *testing.T) {
 		require.NoError(t, stmt.Flush(t.Context()), column)
 	}
 	require.Equal(t, uint64(6), rowsOf(t, client, name))
+}
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (t transport) RoundTrip(req *http.Request) (*http.Response, error) { return t(req) }
+
+// An answer that comes before the end of the data is not one to all of it.
+func TestInsertAnsweredEarly(t *testing.T) {
+	config, err := chhttp.ParseConfig(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
+	require.NoError(t, err)
+	config.HTTPClient = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Query().Get("query") == "" { // the DESCRIBE
+			return http.DefaultTransport.RoundTrip(req)
+		}
+		io.ReadFull(req.Body, make([]byte, 10))
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody}, nil
+	})}
+	client, err := chhttp.NewWithConfig(config)
+	require.NoError(t, err)
+	defer client.Close()
+	n := numbers(100000)
+	require.Error(t, client.Insert(t.Context(), "INSERT INTO "+table(t, compressed(t)["none"], "early", "a UInt64")+" VALUES", n))
+	require.Equal(t, 100000, n.NumRow())
+}
+
+// The context of a Write ends one that waits for the server.
+func TestInsertWriteTimeout(t *testing.T) {
+	config, err := chhttp.ParseConfig(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
+	require.NoError(t, err)
+	config.HTTPClient = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Query().Get("query") == "" {
+			return http.DefaultTransport.RoundTrip(req)
+		}
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})}
+	client, err := chhttp.NewWithConfig(config)
+	require.NoError(t, err)
+	defer client.Close()
+	stmt, err := client.InsertStream(t.Context(), "INSERT INTO "+table(t, compressed(t)["none"], "close", "a UInt64")+" VALUES")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, stmt.Write(ctx, numbers(100000)), context.DeadlineExceeded)
+	stmt.Close()
 }
 
 // The page of a proxy is not an insert that succeeded.

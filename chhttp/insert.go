@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"sync/atomic"
 
 	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
@@ -67,6 +68,9 @@ func (c *Client) InsertStreamWithOption(
 	header, timezone, err := c.describe(ctx, insert, options)
 	if err != nil {
 		return nil, err
+	}
+	if len(header) == 0 {
+		return nil, errors.New("chhttp: the table has no column that an insert can have")
 	}
 	// Data is read as that of a file, whatever client_protocol_version says.
 	block := blockio.New(nil, &shared.ServerInfo{Timezone: timezone})
@@ -130,13 +134,28 @@ type insertStmt struct {
 	body   *io.PipeWriter // nil before the first block
 	out    writeFlusher
 	writer *readerwriter.Writer
-	done   chan insertResult
+	done   chan struct{} // closed when there is a result
+	result insertResult
 	closed bool
 }
 
 type writeFlusher interface {
 	io.Writer
 	Flush() error
+}
+
+// wholeReader knows whether r was read to its end.
+type wholeReader struct {
+	r     io.Reader
+	ended atomic.Bool
+}
+
+func (w *wholeReader) Read(p []byte) (int, error) {
+	n, err := w.r.Read(p)
+	if err == io.EOF {
+		w.ended.Store(true)
+	}
+	return n, err
 }
 
 type insertResult struct {
@@ -146,21 +165,25 @@ type insertResult struct {
 
 func (s *insertStmt) begin() error {
 	body, w := io.Pipe()
-	req, err := s.client.request(s.ctx, s.sql, body, &s.options)
+	data := &wholeReader{r: body}
+	req, err := s.client.request(s.ctx, s.sql, data, &s.options)
 	if err != nil {
 		return err
 	}
-	s.body, s.writer, s.done = w, readerwriter.NewWriter(), make(chan insertResult, 1)
+	s.body, s.writer, s.done = w, readerwriter.NewWriter(), make(chan struct{})
 	if method := s.client.config.Compress; method != chconn.CompressNone {
 		s.out = readerwriter.NewCompressWriter(w, byte(method)).(writeFlusher)
 	} else {
 		s.out = bufio.NewWriterSize(w, bufferSize)
 	}
 	go func() {
-		result := s.client.insert(s.ctx, s.cancel, req)
+		s.result = s.client.insert(s.ctx, s.cancel, req)
+		if s.result.err == nil && !data.ended.Load() {
+			s.result.err = errors.New("chhttp: the insert was answered before all of its data was read")
+		}
 		// Whatever is still written, the server doesn't read.
-		body.CloseWithError(errors.Join(errAborted, result.err))
-		s.done <- result
+		body.CloseWithError(errors.Join(errAborted, s.result.err))
+		close(s.done)
 	}()
 	return nil
 }
@@ -252,13 +275,12 @@ func (s *insertStmt) write(ctx context.Context, columns []column.ColumnCore) err
 // failed returns why the body could not be written: mostly as the server has answered.
 func (s *insertStmt) failed(ctx context.Context, err error) error {
 	s.body.CloseWithError(errAborted)
-	result := <-s.done
-	s.done <- result
+	<-s.done
 	if ctx.Err() != nil {
 		return fmt.Errorf("chhttp: %w", ctx.Err())
 	}
-	if result.err != nil {
-		return result.err
+	if s.result.err != nil {
+		return s.result.err
 	}
 	return fmt.Errorf("chhttp: write the data: %w", err)
 }
@@ -299,21 +321,23 @@ func (s *insertStmt) Flush(ctx context.Context) error {
 	if s.body == nil { // no rows
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("chhttp: %w", err)
+	}
 	defer context.AfterFunc(ctx, s.cancel)()
 	if err := s.out.Flush(); err != nil {
 		return s.failed(ctx, err)
 	}
 	s.body.Close()
-	result := <-s.done
-	s.done <- result
-	if result.err != nil {
+	<-s.done
+	if s.result.err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("chhttp: %w", ctx.Err())
 		}
-		return result.err
+		return s.result.err
 	}
 	if s.options.OnProgress != nil {
-		s.options.OnProgress(result.progress)
+		s.options.OnProgress(s.result.progress)
 	}
 	return nil
 }
