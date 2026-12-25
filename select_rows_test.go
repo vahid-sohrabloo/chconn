@@ -1073,7 +1073,7 @@ func TestScanNullRows(t *testing.T) {
 // calledOnNil is a sql.Scanner that can be nil.
 type calledOnNil struct{}
 
-func (*calledOnNil) Scan(any) error { return nil }
+func (*calledOnNil) Scan(any) error { return errors.New("called on nil") }
 
 func TestScanNilPointer(t *testing.T) {
 	t.Parallel()
@@ -1093,5 +1093,5 @@ func TestScanNilPointer(t *testing.T) {
 	conn := getConnection(t)
 	defer conn.Close()
 	require.NoError(t, conn.QueryRow(context.Background(), query).Scan(nil, nil, nil, nil), "nil skips the value")
-	require.NoError(t, conn.QueryRow(context.Background(), query).Scan((*calledOnNil)(nil), nil, nil, nil))
+	require.ErrorContains(t, conn.QueryRow(context.Background(), query).Scan((*calledOnNil)(nil), nil, nil, nil), "called on nil")
 }
