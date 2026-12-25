@@ -160,7 +160,11 @@ func (c *Base[T]) checkEnum(nulls []uint8) error {
 		if c.enumHas[number] || row < len(nulls) && nulls[row] == 1 {
 			continue
 		}
-		return fmt.Errorf("value %d is the number %v, which is not in %s", row, c.values[row], c.columnHeader.ChType)
+		signed := int(int16(number))
+		if c.size == Int8Size {
+			signed = int(int8(number))
+		}
+		return fmt.Errorf("value %d is the number %d, which is not in %s", row, signed, c.columnHeader.ChType)
 	}
 	return nil
 }

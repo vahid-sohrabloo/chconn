@@ -472,7 +472,7 @@ func (c *DateNullable[T]) SetColumnHeader(ch ColumnHeader) error {
 }
 
 func (c *DateNullable[T]) ValidateInsert() error {
-	return c.dataColumn.ValidateInsert()
+	return c.dataColumn.validate(c.values)
 }
 
 func (c *DateNullable[T]) chconnType() string {

@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // An insert refuses a number that the Enum does not have. The server stores it and
@@ -74,4 +76,22 @@ func TestEnumNumberBelowNull(t *testing.T) {
 	require.NoError(t, col.ValidateInsert())
 	col.values[1] = 0
 	require.Error(t, col.ValidateInsert())
+}
+
+func TestNotStrictEnumNumber(t *testing.T) {
+	small := New[uint8]()
+	small.SetStrict(false)
+	small.Append(255)
+	require.NoError(t, small.SetColumnHeader(ColumnHeader{ChType: []byte("Enum8('a' = 1)")}))
+	require.ErrorContains(t, small.ValidateInsert(), "the number -1,")
+
+	date := NewDate[types.Date]()
+	date.SetStrict(false)
+	nullable := date.Nullable()
+	nullable.AppendNil()
+	require.NoError(t, nullable.SetColumnHeader(ColumnHeader{ChType: []byte("Nullable(Enum16('a' = 1))")}))
+	require.NoError(t, nullable.ValidateInsert())
+	date.values[0], nullable.values[0] = 5, 0
+	require.ErrorContains(t, nullable.ValidateInsert(), "the number 5,")
+	require.ErrorContains(t, date.ValidateInsert(), "the number 5,")
 }
