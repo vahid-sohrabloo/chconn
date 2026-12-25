@@ -862,12 +862,26 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 		start = c.offsetColumn.Row(row - 1)
 	}
 	info := getStructFieldInfo(dest.Type())
-	var filled []string // the keys that have a field or an object
+	type entry struct {
+		key string
+		row int
+	}
+	entries := make([]entry, 0, c.offsetColumn.Row(row)-start)
+	dotted := false
 	for i := int(start); i < int(c.offsetColumn.Row(row)); i++ {
 		var key string
 		if err := c.keyColumn.Scan(i, &key); err != nil {
 			return fmt.Errorf("scan key: %w", err)
 		}
+		entries = append(entries, entry{key, i})
+		dotted = dotted || strings.Contains(key, ".")
+	}
+	if dotted { // an object clears the fields below it, so those of longer keys come later
+		slices.SortStableFunc(entries, func(a, b entry) int { return len(a.key) - len(b.key) })
+	}
+	var filled []string // the keys that have a field or an object
+	for _, e := range entries {
+		key, i := e.key, e.row
 		var err error
 		if idx, ok := info.fields[key]; ok {
 			filled = append(filled, key)
@@ -932,7 +946,7 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 	}
 	if m, ok := reflect.TypeAssert[map[string]any](dest); ok {
 		if add {
-			maps.Copy(m, obj)
+			mergeObject(m, obj)
 		} else {
 			dest.Set(reflect.ValueOf(obj))
 		}
@@ -961,6 +975,20 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 		dest.SetMapIndex(reflect.ValueOf(k), val)
 	}
 	return nil
+}
+
+// mergeObject adds the values of src to dst, and those of an object that both have
+// to the object in dst.
+func mergeObject(dst, src map[string]any) {
+	for k, v := range src {
+		if from, ok := v.(map[string]any); ok {
+			if to, ok := dst[k].(map[string]any); ok && to != nil {
+				mergeObject(to, from)
+				continue
+			}
+		}
+		dst[k] = v
+	}
 }
 
 // findColumnForPath looks up a path in typed then dynamic columns,
