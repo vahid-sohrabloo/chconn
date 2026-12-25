@@ -20,4 +20,10 @@ func TestAppendRefusedRow(t *testing.T) {
 	require.ErrorContains(t, w.Append(uint64(2), "x"), `"b"`)
 	require.NoError(t, w.Append(uint64(3), uint64(3)))
 	require.NoError(t, w.Flush())
+
+	// What was appended to one of the columns stays.
+	a := w.Columns()[0].(*column.Base[uint64])
+	a.AppendMulti(7, 8)
+	require.Error(t, w.Append(uint64(9), "x"))
+	require.Equal(t, []uint64{7, 8}, a.Data())
 }
