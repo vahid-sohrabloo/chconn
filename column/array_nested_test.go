@@ -244,7 +244,7 @@ func allocsLikeTyped(t *testing.T, chType string, typed ColumnCore, value any) {
 	t.Helper()
 	byName, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
 	require.NoError(t, err)
-	var allocs [2][3]float64
+	var allocs [2][4]float64
 	for i, col := range []ColumnCore{typed, byName} {
 		require.NoError(t, col.AppendAny(value))
 		dest := reflect.New(reflect.TypeOf(col.RowAny(0))).Interface()
@@ -252,11 +252,12 @@ func allocsLikeTyped(t *testing.T, chType string, typed ColumnCore, value any) {
 			func() { _ = col.AppendAny(value) },
 			func() { _ = col.RowAny(0) },
 			func() { _ = col.Scan(0, dest) },
+			func() { _ = col.canAppend(value) },
 		} {
 			allocs[i][j] = testing.AllocsPerRun(100, do)
 		}
 	}
-	for j, op := range []string{"AppendAny", "RowAny", "Scan"} {
+	for j, op := range []string{"AppendAny", "RowAny", "Scan", "canAppend"} {
 		assert.LessOrEqual(t, allocs[1][j], allocs[0][j], "%s of %s", op, chType)
 	}
 }
