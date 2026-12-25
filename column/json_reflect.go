@@ -120,10 +120,41 @@ func getStructFieldInfo(t reflect.Type) *structFieldInfo {
 	return info
 }
 
+// takePath reports whether a field at depth has the path: not when an outer struct has
+// a field of that name. It removes the one of a deeper struct, with its own fields.
+func (out *structFieldInfo) takePath(path string, depth int) bool {
+	both := [2]map[string][]int{out.fields, out.objects}
+	for _, taken := range both {
+		if index, ok := taken[path]; ok && len(index) < depth {
+			return false
+		}
+	}
+	for _, taken := range both {
+		index, ok := taken[path]
+		if !ok || len(index) == depth {
+			continue
+		}
+		for _, of := range both {
+			maps.DeleteFunc(of, func(_ string, field []int) bool {
+				return len(field) >= len(index) && slices.Equal(field[:len(index)], index)
+			})
+		}
+	}
+	return true
+}
+
 func collectStructFields(t reflect.Type, index []int, prefix string, out *structFieldInfo) {
+	// The fields of t itself come first, as they count over those of an embedded struct.
+	collectFieldsOf(t, index, prefix, false, out)
+	collectFieldsOf(t, index, prefix, true, out)
+}
+
+// collectFieldsOf adds the fields of the structs embedded in t, or the other fields.
+func collectFieldsOf(t reflect.Type, index []int, prefix string, embedded bool, out *structFieldInfo) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if !f.IsExported() {
+		isEmbedded := f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType
+		if !f.IsExported() || isEmbedded != embedded {
 			continue
 		}
 
@@ -145,12 +176,16 @@ func collectStructFields(t reflect.Type, index []int, prefix string, out *struct
 		}
 
 		out.jsonValue = out.jsonValue || isJSONValue(f.Type)
+		if !embedded && !out.takePath(path, len(fieldIndex)) {
+			continue
+		}
+
 		if f.Type == jsonValueType { // its paths are not fields
 			out.fields[path] = fieldIndex
 			continue
 		}
 
-		if f.Anonymous && f.Type.Kind() == reflect.Struct {
+		if embedded {
 			collectStructFields(f.Type, fieldIndex, prefix, out)
 			continue
 		}
