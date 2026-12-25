@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,6 +34,9 @@ func sameAsTyped(t *testing.T, chType string, typed ColumnCore, field reflect.Ty
 			t.Fatalf("made a %T", byName)
 		}
 		typed.SetType([]byte(chType))
+		for _, col := range []ColumnCore{typed, byName} {
+			require.NoError(t, col.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}))
+		}
 		assert.Equal(t, typed.chconnType(), byName.chconnType())
 
 		other := []any{nil, 5, "a", []string{"a"}, [][]bool{{true}}, [][][]bool{{{true}}}}
@@ -60,7 +64,8 @@ func sameAsTyped(t *testing.T, chType string, typed ColumnCore, field reflect.Ty
 			assert.Equal(t, wantScan, gotScan)
 
 			for _, dest := range []reflect.Type{
-				reflect.TypeOf(want), field, reflect.TypeFor[[]any](), reflect.TypeFor[[][]any](), reflect.TypeFor[int](),
+				reflect.TypeOf(want), field, reflect.PointerTo(field), reflect.TypeFor[*any](),
+				reflect.TypeFor[[]any](), reflect.TypeFor[[][]any](), reflect.TypeFor[int](),
 			} {
 				wantDest, gotDest := reflect.New(dest), reflect.New(dest)
 				wantErr, gotErr := typed.Scan(row, wantDest.Interface()), byName.Scan(row, gotDest.Interface())
@@ -170,6 +175,54 @@ func TestLowCardinalityByTypeIsLikeTyped(t *testing.T) {
 		[]*int64{&one, nil}, []int64{1, 0}, []*int64{})
 	sameAsTyped(t, "Array(Array(LowCardinality(Int64)))", New[int64]().LC().Array().Array(), reflect.TypeFor[[][]int64](),
 		[][]int64{{1, 2}, {}}, [][]int64{})
+}
+
+func TestByTypeDecimalIsLikeTyped(t *testing.T) {
+	type dec = types.Decimal32
+	one := dec(123)
+	column := func() *Base[dec] { return New[dec]() }
+	sameAsTyped(t, "Array(Array(Decimal(9, 2)))", column().Array().Array(), reflect.TypeFor[[][]dec](),
+		[][]dec{{1, 2}, {}}, [][]dec{})
+	sameAsTyped(t, "Array(Array(Nullable(Decimal(9, 2))))", column().Nullable().Array().Array(), reflect.TypeFor[[][]*dec](),
+		[][]*dec{{&one, nil}, {}})
+	sameAsTyped(t, "LowCardinality(Decimal(9, 2))", column().LC(), reflect.TypeFor[dec](), one, dec(5), 1.5)
+	sameAsTyped(t, "LowCardinality(Nullable(Decimal(9, 2)))", column().LC().Nullable(), reflect.TypeFor[dec](), one, nil)
+	sameAsTyped(t, "Array(LowCardinality(Decimal(9, 2)))", column().LC().Array(), reflect.TypeFor[[]dec](),
+		[]dec{1, 2, 1}, []dec{})
+	sameAsTyped(t, "Array(LowCardinality(Nullable(Decimal(9, 2))))", column().LC().Nullable().Array(), reflect.TypeFor[[]*dec](),
+		[]*dec{&one, nil}, []*dec{})
+	sameAsTyped(t, "Array(Array(LowCardinality(Decimal(9, 2))))", column().LC().Array().Array(), reflect.TypeFor[[][]dec](),
+		[][]dec{{1, 2}, {}})
+}
+
+func TestVariantTimeInLowCardinalityByType(t *testing.T) {
+	at := time.Date(2020, 1, 2, 12, 34, 56, 0, time.UTC)
+	for _, member := range []string{"DateTime('UTC')", "Nullable(DateTime('UTC'))"} {
+		date, err := ColumnByType([]byte("Date"), 0, false, false, "UTC")
+		require.NoError(t, err)
+		lc, err := ColumnByType([]byte("LowCardinality("+member+")"), 0, false, false, "UTC")
+		require.NoError(t, err)
+		col := NewVariant(date, lc)
+		require.NoError(t, col.AppendAny(at))
+		assert.Equal(t, 0, date.NumRow(), member)
+		assert.Equal(t, 1, lc.NumRow(), member)
+	}
+}
+
+func TestLowCardinalityByTypeRowBelowNull(t *testing.T) {
+	typed := NewDate[types.DateTime]()
+	typed.SetLocation(time.UTC)
+	chType := "LowCardinality(Nullable(DateTime('UTC')))"
+	byName, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+	require.NoError(t, err)
+	var got [2]time.Time
+	for i, col := range []ColumnCore{typed.LC().Nullable(), byName} {
+		col.SetType([]byte(chType))
+		require.NoError(t, col.AppendAny(nil))
+		col.fieldAccessFor(col, reflect.TypeFor[time.Time]()).read(unsafe.Pointer(&got[i]), 0)
+		require.Error(t, col.Scan(0, (*any)(nil)))
+	}
+	assert.Equal(t, got[0], got[1])
 }
 
 func TestLowCardinalityByTypeNaN(t *testing.T) {

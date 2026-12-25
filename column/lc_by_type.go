@@ -1,6 +1,7 @@
 package column
 
 import (
+	"database/sql"
 	"fmt"
 	"reflect"
 	"time"
@@ -65,6 +66,11 @@ func newAnyColumn[T any](c Column[T]) *anyColumn {
 			return values
 		},
 	}
+}
+
+// timeScore is that of the Column[T], for a [Variant].
+func (c *anyColumn) timeScore(times []time.Time) timeScore {
+	return timeScoreOf(c.ColumnCore, times)
 }
 
 func (c *anyColumn) Data() []any     { return c.Read(nil) }
@@ -159,12 +165,64 @@ func (c *lowCardinalityNullableAny) RowAny(row int) any {
 	return p.Interface()
 }
 
+// Scan is that of a [LowCardinalityNullable], with rtype for T.
+func (c *lowCardinalityNullableAny) Scan(row int, dest any) error {
+	isNil := c.RowIsNil(row)
+	target := reflect.ValueOf(dest)
+	if dest != nil && !isNilPointer(dest) {
+		switch target.Type() {
+		case reflect.PointerTo(c.rtype):
+			if isNil {
+				target.Elem().SetZero()
+			} else {
+				target.Elem().Set(reflect.ValueOf(c.Row(row)))
+			}
+			return nil
+		case reflect.PointerTo(reflect.PointerTo(c.rtype)):
+			target.Elem().Set(reflect.ValueOf(c.RowAny(row)))
+			return nil
+		}
+	}
+	switch d := dest.(type) {
+	case *any:
+		if isNil {
+			return scanNull(dest)
+		}
+		*d = c.Row(row)
+		return nil
+	case sql.Scanner:
+		if isNil {
+			return scanNull(dest)
+		}
+		return d.Scan(c.Row(row))
+	}
+	scan := func(d any) error { return c.dictColumn.Scan(int(c.keys[row]), d) }
+	if ok, err := scanIntoPointer(dest, isNil, scan); ok {
+		return err
+	}
+	if isNil {
+		return scanNullAs(dest, scan)
+	}
+	return scan(dest)
+}
+
 func (c *lowCardinalityAny) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
 	return byTypeField(self, &c.column, t, c.rtype, c.rtype)
 }
 
 func (c *lowCardinalityNullableAny) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
-	return byTypeField(self, &c.column, t, c.rtype, reflect.PointerTo(c.rtype))
+	access := byTypeField(self, &c.column, t, c.rtype, reflect.PointerTo(c.rtype))
+	if t == c.rtype { // a NULL reads as the value below it
+		access.read = func(p unsafe.Pointer, row int) {
+			value, field := c.Row(row), reflect.NewAt(t, p).Elem()
+			if value == nil { // of a dictionary that was not read
+				field.SetZero()
+				return
+			}
+			field.Set(reflect.ValueOf(value))
+		}
+	}
+	return access
 }
 
 // byTypeField is valueField for a column with the types value and row, see nestedArray.
