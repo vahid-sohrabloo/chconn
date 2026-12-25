@@ -299,10 +299,8 @@ func (s *insertStmt) Append(values ...any) error {
 	if len(values) != len(s.columns) {
 		return &chconn.ColumnNumberWriteError{WriteColumn: len(values), NeedColumn: s.block.NumColumns}
 	}
-	for i, value := range values {
-		if err := s.columns[i].AppendAny(value); err != nil {
-			return fmt.Errorf("could not append value at index %d: %w", i, err)
-		}
+	if i, err := blockio.AppendRow(s.columns, values); err != nil {
+		return fmt.Errorf("could not append value at index %d: %w", i, err)
 	}
 	return nil
 }

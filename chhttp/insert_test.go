@@ -79,6 +79,7 @@ func TestInsert(t *testing.T) {
 		for i := range 5 {
 			require.NoError(t, stmt.Append(uint64(i), "appended"))
 		}
+		require.Error(t, stmt.Append(uint64(5), struct{}{})) // and the row is in none of the columns
 		require.NoError(t, stmt.Flush(t.Context()))
 		require.Error(t, stmt.Append(uint64(1), "late"))
 		require.Equal(t, uint64(5), rowsOf(t, client, name+" WHERE `b c` = 'appended'"))
