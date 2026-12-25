@@ -481,34 +481,38 @@ func inOrIs(objects [][]int, index []int) bool {
 	})
 }
 
-// addOmitted gives the typed paths that need a value, and that the tags of rv leave out,
-// the zero of the type that rv has for them.
-func (c *JSON) addOmitted(rv reflect.Value, out map[string]any, prefix string) {
+// addOmitted gives the typed paths that need a value, and that are in what is left out of
+// rv, the zero of the type that rv has for them.
+func (c *JSON) addOmitted(rv reflect.Value, left [][]int, out map[string]any, prefix string) {
 	start, end := c.typedWith(prefix)
 	for i, path := range c.typedPaths[start:end] {
 		if _, has := out[path]; has || c.typedColumns[start+i].canAppend(nil) {
 			continue
 		}
-		if zero := zeroAt(rv, path[len(prefix):]); zero != nil {
+		if zero := zeroAt(rv, left, path[len(prefix):]); zero != nil {
 			out[path] = zero
 		}
 	}
 }
 
-// zeroAt returns the zero of the type that the struct rv has at path, or nil. It calls no
+// zeroAt returns the zero of the type that the struct rv has at path, or nil when that is
+// not left out. It calls no
 // method of the values in rv.
-func zeroAt(rv reflect.Value, path string) any {
+func zeroAt(rv reflect.Value, left [][]int, path string) any {
 	t := rv.Type()
-	for {
+	for below := false; ; below = true {
 		info := getStructFieldInfo(t)
 		index, ok := info.fields[path]
 		if !ok {
 			index, ok = info.objects[path]
 		}
 		if ok {
+			if !below && !inOrIs(left, index) {
+				return nil
+			}
 			field := t.FieldByIndex(index).Type
 			if field.Kind() == reflect.Interface {
-				if t != rv.Type() || rv.FieldByIndex(index).IsNil() {
+				if below || rv.FieldByIndex(index).IsNil() {
 					return nil
 				}
 				field = rv.FieldByIndex(index).Elem().Type()
@@ -520,7 +524,7 @@ func zeroAt(rv reflect.Value, path string) any {
 			return len(path) > len(f.path) && path[len(f.path)] == '.' && path[:len(f.path)] == f.path &&
 				isObjectType(pointedType(t.FieldByIndex(f.index).Type))
 		})
-		if at < 0 {
+		if at < 0 || !below && !inOrIs(left, info.fieldList[at].index) {
 			return nil
 		}
 		f := &info.fieldList[at]
@@ -553,11 +557,11 @@ func pointedType(t reflect.Type) reflect.Type {
 func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string, depth int) error {
 	info := getStructFieldInfo(rv.Type())
 	omitted := info.omittedObjects(rv)
-	anyOmitted := len(omitted) > 0
 	whole, err := c.flattenTypedObjects(rv, info, omitted, out, prefix)
 	if err != nil {
 		return err
 	}
+	left := omitted // and the fields that are left out
 	for i := range info.fieldList {
 		f := &info.fieldList[i]
 		if inObject(whole, f.index) || inObject(omitted, f.index) {
@@ -567,7 +571,9 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 		path := prefixed(prefix, f.path)
 		zero := fv.IsZero()
 		if f.omits(fv) {
-			anyOmitted = true
+			if len(c.typedPaths) > 0 {
+				left = append(left, f.index)
+			}
 			continue
 		}
 		if zero && c.isNoValue(fv, path) {
@@ -584,8 +590,8 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 			return err
 		}
 	}
-	if anyOmitted && len(c.typedPaths) > 0 {
-		c.addOmitted(rv, out, prefix)
+	if len(left) > 0 && len(c.typedPaths) > 0 {
+		c.addOmitted(rv, left, out, prefix)
 	}
 	return nil
 }

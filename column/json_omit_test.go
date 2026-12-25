@@ -232,3 +232,29 @@ func TestJSONOmitZeroMethods(t *testing.T) {
 		require.JSONEq(t, tc.want, string(col.ToJSON(0, false, nil)), tc.chType)
 	}
 }
+
+// Only what a tag leaves out is a zero: another path without a value is still an error.
+func TestJSONOmitOtherPath(t *testing.T) {
+	type inner struct {
+		N int64 `json:"n"`
+	}
+	for chType, row := range map[string]any{
+		"JSON(p Int64)": struct {
+			A int64  `json:"a,omitempty"`
+			P *int64 `json:"p"`
+		}{},
+		"JSON(o.n Int64)": struct {
+			A int64  `json:"a,omitempty"`
+			O *inner `json:"o"`
+		}{},
+	} {
+		col := typedJSON(t, chType)
+		require.ErrorContains(t, col.AppendAny(row), "append nil to typed path", chType)
+		require.Zero(t, col.NumRow())
+	}
+	col := typedJSON(t, "JSON(o.n Int64)")
+	require.NoError(t, col.AppendAny(struct {
+		O *inner `json:"o,omitempty"`
+	}{}))
+	require.JSONEq(t, `{"o":{"n":"0"}}`, string(col.ToJSON(0, false, nil)))
+}
