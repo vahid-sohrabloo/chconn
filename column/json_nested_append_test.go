@@ -120,9 +120,13 @@ type (
 	ownValue  struct{ N int64 }
 	ownHidden struct{ X int64 }
 	ownInner  struct{ ownHidden }
+	ownEmpty  struct{}
+	ownMap    map[string]int64
 )
 
 func (ownJSON) MarshalJSON() ([]byte, error)      { return []byte(`"seven"`), nil }
+func (ownEmpty) MarshalText() ([]byte, error)     { return []byte("token"), nil }
+func (ownMap) MarshalJSON() ([]byte, error)       { return []byte(`"map"`), nil }
 func (*ownValue) Value() (sqldriver.Value, error) { return "seven", nil }
 
 // A list can lead back to the struct that it is in.
@@ -141,6 +145,7 @@ func TestJSONNestedAppendOwnValue(t *testing.T) {
 	c := typedJSON(t, "JSON")
 	for _, v := range []any{
 		ownJSON{7}, &ownJSON{7}, []ownJSON{{7}}, ownValue{7}, &ownValue{7}, []*ownValue{{7}}, []ownValue{{7}},
+		ownEmpty{}, []ownEmpty{{}}, ownMap{"n": 7}, &ownMap{"n": 7},
 		ownInner{ownHidden{7}}, []ownInner{{ownHidden{7}}},
 	} {
 		require.Error(t, c.AppendAny(map[string]any{"x": v}), "%T", v)

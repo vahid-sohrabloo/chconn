@@ -165,20 +165,24 @@ func isObjectType(t reflect.Type) bool {
 		!reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
 }
 
-// isOnlyObject reports whether t, for which isObjectType is true, is nothing but an
-// object. A number or tuple of the package types is one value, a type can say itself
-// what its value is, and a struct such as big.Int shows no field.
-func isOnlyObject(t reflect.Type) bool {
-	if t == jsonValueType || t.NumField() == 0 {
-		return true
-	}
-	if isWideNumber(t) || isTupleN(t) && isTypesTuple(t) {
-		return false
-	}
+// hasOwnValue reports whether t says itself what its value is.
+func hasOwnValue(t reflect.Type) bool {
 	p := reflect.PointerTo(t)
-	if p.Implements(reflect.TypeFor[driver.Valuer]()) || p.Implements(reflect.TypeFor[json.Marshaler]()) ||
-		p.Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
+	return t != jsonValueType && (p.Implements(reflect.TypeFor[driver.Valuer]()) ||
+		p.Implements(reflect.TypeFor[json.Marshaler]()) || p.Implements(reflect.TypeFor[encoding.TextMarshaler]()))
+}
+
+// isOnlyObject reports whether t, for which isObjectType is true, is nothing but an
+// object. A number or tuple of the package types is one value, and a struct such as
+// big.Int shows no field.
+func isOnlyObject(t reflect.Type) bool {
+	switch {
+	case t == jsonValueType:
+		return true
+	case hasOwnValue(t), isWideNumber(t), isTupleN(t) && isTypesTuple(t):
 		return false
+	case t.NumField() == 0:
+		return true
 	}
 	info := getStructFieldInfo(t)
 	return len(info.fields)+len(info.objects) > 0
@@ -424,7 +428,7 @@ func (c *JSON) hasOwnPaths(t reflect.Type, path string) bool {
 	_, typed := c.typedPathIndex[path]
 	switch {
 	case !c.typedBelow(path):
-		return !typed && (isMap || isOnlyObject(t))
+		return !typed && (isMap && !hasOwnValue(t) || !isMap && isOnlyObject(t))
 	case typed && isMap:
 		return t == reflect.TypeFor[map[string]any]() // another is the value of path
 	}
