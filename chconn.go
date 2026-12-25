@@ -557,7 +557,7 @@ func (ch *conn) sendQueryWithOption(
 	ch.writer.String(query)
 
 	if ch.serverInfo.Revision >= helper.DbmsMinProtocolWithParameters {
-		parameters.write(ch.writer)
+		parameters.write(ch.writer, query)
 		ch.writer.String("")
 	} else if parameters.hasParam() {
 		return errors.New("parameters are not supported by the server")

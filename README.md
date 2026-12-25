@@ -342,6 +342,28 @@ type of its column, `NewTupleOf` does not panic: the insert or select returns th
 
 `NewTuple1` to `NewTuple5` and `NewNested1` to `NewNested5` are deprecated, and will be removed in v4.
 
+### JSON Rows
+
+A struct or a map can be a row of a `JSON` column. The `json` tag of a field names its path:
+
+```go
+type Event struct {
+	Name  string `json:"name"`
+	Count int64  `json:"count"`          // stored, also when it is 0
+	Note  string `json:"note,omitempty"` // no path when it is empty
+	Key   string `json:"-"`              // never stored
+}
+
+data := column.NewJSON()
+err := data.AppendAny(Event{Name: "click"})
+```
+
+A field that is `0`, `false` or `""` is stored, as ClickHouse does with the same JSON text.
+`omitempty` and `omitzero` leave it out, as in `encoding/json`. A nil pointer, interface, slice or
+map has no path, nor has a `time.Time` that is not set. A path with a type, as in
+`JSON(count Int64)`, always has a value: a field left out is `NULL` there, or the zero value if the
+type has no `NULL`.
+
 ### Compression
 
 ```go
