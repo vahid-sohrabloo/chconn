@@ -373,7 +373,7 @@ func VariantOrderIs(b []byte, from, to int) bool {
 // nil server.
 func NameVersions(server *shared.ServerInfo) (from, to int) {
 	last := len(versionStyles) - 1
-	if server == nil {
+	if server == nil || server.MajorVersion == 0 { // not known
 		return 0, last
 	}
 	version := server.MajorVersion*100 + server.MinorVersion

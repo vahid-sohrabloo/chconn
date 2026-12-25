@@ -113,17 +113,27 @@ type bodyReader struct {
 }
 
 func (c *Client) newBodyReader(resp *http.Response, cancel context.CancelFunc) *bodyReader {
-	var r io.Reader = resp.Body
-	if c.config.Compress != chconn.CompressNone {
-		r = uncompressed{readerwriter.NewCompressReader(bufio.NewReader(r))}
-	}
-	b := &bodyReader{r: r, cancel: cancel, tag: resp.Header.Get("X-ClickHouse-Exception-Tag")}
+	b := &bodyReader{r: resp.Body, cancel: cancel, tag: resp.Header.Get("X-ClickHouse-Exception-Tag")}
 	if b.tag != "" {
 		b.marker = []byte("\r\n__exception__\r\n" + b.tag + "\r\n")
 	} else if resp.Header.Get("X-ClickHouse-Query-Id") == "" {
 		b.status = resp.StatusCode
+		b.r = io.TeeReader(b.r, (*headWriter)(b))
+	}
+	if c.config.Compress != chconn.CompressNone {
+		b.r = uncompressed{readerwriter.NewCompressReader(bufio.NewReader(b.r))}
 	}
 	return b
+}
+
+// headWriter keeps the start of an answer as it came.
+type headWriter bodyReader
+
+func (h *headWriter) Write(p []byte) (int, error) {
+	if len(h.head) < maxForeignText {
+		h.head = append(h.head, p[:min(len(p), maxForeignText-len(h.head))]...)
+	}
+	return len(p), nil
 }
 
 // uncompressed gives the plain io.EOF of a reader.
@@ -208,9 +218,6 @@ func (b *bodyReader) readError(start []byte) error {
 }
 
 func (b *bodyReader) keep(p []byte) {
-	if b.status != 0 && len(b.head) < maxForeignText {
-		b.head = append(b.head, p[:min(len(p), maxForeignText-len(b.head))]...)
-	}
 	if len(p) >= tailSize {
 		b.tail = append(b.tail[:0], p[len(p)-tailSize:]...)
 		return

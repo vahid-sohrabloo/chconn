@@ -313,8 +313,8 @@ choice. What differs over HTTP:
 - Each query is on its own: there are no temporary tables, and `SET` has no effect on the
   next query. Settings go in `Config.Settings` or in the options of a query.
 - `OnProgress` is called once, and there is no `OnProfile` and `OnProfileEvent`.
-- Parameters and settings are in the address of the request, so they can get into the logs
-  of a proxy.
+- Parameters, settings and the query of an `Insert` are in the address of the request, so
+  they can get into the logs of a proxy.
 
 ### Supported Types
 

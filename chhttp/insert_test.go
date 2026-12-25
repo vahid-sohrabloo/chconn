@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -214,7 +215,8 @@ func TestInsertQueries(t *testing.T) {
 		"INSERT INTO t FORMAT CSV",
 		"INSERT INTO t (a + 1) VALUES", "INSERT INTO t (* EXCEPT(a)) VALUES", "INSERT INTO t (a", "INSERT INTO t VALUES; SELECT 1",
 		"INSERT INTO t FROM INFILE 'a' FORMAT Native",
-		"WITH 1 AS a INSERT INTO t VALUES", "INSERT INTO t (`a\\n`) VALUES", "INSERT INTO t FORMAT", "",
+		"WITH 1 AS a INSERT INTO t VALUES", "INSERT INTO t (`a\\n`) VALUES", "INSERT INTO t FORMAT",
+		"INSERT INTO t ({c:Identifier}) VALUES", "",
 	} {
 		_, err := client.InsertStream(t.Context(), query)
 		require.ErrorContains(t, err, "chhttp: ", query)
@@ -290,7 +292,38 @@ func TestInsertWriteTimeout(t *testing.T) {
 	stmt.Close()
 }
 
+// The order of the types of a Variant is that of the server, which HTTP doesn't name.
+func TestInsertDynamicOrder(t *testing.T) {
+	client := compressed(t)["none"]
+	name := table(t, client, "order", "d Dynamic")
+	value := "[CAST(CAST(tuple(1), 'Tuple(a UInt8)'), 'Variant(Tuple(`select` UInt8), Tuple(a UInt8))')]"
+	set := settings("allow_experimental_dynamic_type=1", "allow_experimental_variant_type=1", "allow_suspicious_variant_types=1")
+	require.NoError(t, client.ExecWithOption(t.Context(), "INSERT INTO "+name+" SELECT "+value+"::Dynamic", set))
+	col := column.NewDynamic()
+	stmt, err := client.Select(t.Context(), "SELECT d FROM "+name, col)
+	require.NoError(t, err)
+	require.True(t, stmt.Next())
+	require.NoError(t, client.InsertWithOption(t.Context(), "INSERT INTO "+name+" VALUES", set, col))
+	stmt.Close()
+	var n uint64
+	require.NoError(t, client.QueryRow(t.Context(), "SELECT uniqExact(toString(d), dynamicType(d)) * 10 + count() FROM "+name).Scan(&n))
+	require.Equal(t, uint64(12), n)
+}
+
 // The page of a proxy is not an insert that succeeded.
 func TestInsertForeignAnswer(t *testing.T) {
-	require.Error(t, server(t, 200, nil, []byte("<html>login"), false).Insert(t.Context(), "INSERT INTO t VALUES", numbers(1)))
+	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		io.WriteString(w, "<html>login")
+	})
+	s := httptest.NewServer(page)
+	defer s.Close()
+	for _, method := range []string{"none", "lz4"} {
+		client, err := chhttp.New(s.URL + "/?compress=" + method)
+		require.NoError(t, err)
+		var status *chhttp.StatusError
+		require.ErrorAs(t, client.Insert(t.Context(), "INSERT INTO t VALUES", numbers(1)), &status)
+		require.Equal(t, "<html>login", status.Body)
+		client.Close()
+	}
 }

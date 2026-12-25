@@ -42,7 +42,8 @@ var ErrClosed = errors.New("chhttp: the client is closed")
 // open for the next queries.
 //
 // The parameters and the settings of a query are in its address, which servers and proxies
-// may write to their logs. The query and the password are not.
+// may write to their logs, and so is the query of an Insert, but not its data. Other queries
+// and the password of the Client are not.
 //
 // The queries don't share a session, so a temporary table or a SET is gone after its query.
 type Client struct {
@@ -268,7 +269,7 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorText)) // what came of it says enough
 		if c.config.Compress != chconn.CompressNone {
 			// An error that comes while the query runs is compressed, after what there was of the result.
-			text, _ := io.ReadAll(readerwriter.NewCompressReader(bytes.NewReader(body)))
+			text, _ := io.ReadAll(io.LimitReader(readerwriter.NewCompressReader(bytes.NewReader(body)), 8*maxErrorText))
 			if at := errorStart.FindAllIndex(text, -1); at != nil {
 				body = text[at[len(at)-1][0]:]
 			}

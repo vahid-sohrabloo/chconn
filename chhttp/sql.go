@@ -187,6 +187,9 @@ func (s *scanner) columns() ([]string, error) {
 				return nil, nil
 			}
 		}
+		if s.token == "{" {
+			return nil, errors.New("chhttp: a parameter can't be in the columns of an INSERT")
+		}
 		if s.name() == start {
 			return nil, fmt.Errorf("chhttp: the columns of the INSERT have to be names: %q is not", s.token)
 		}
