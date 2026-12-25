@@ -277,6 +277,45 @@ pool, err := chpool.NewWithConfig(ctx, config)
 
 The pool implements the same `Select`, `Insert`, `Query`, `Exec` methods as a single connection.
 
+### HTTP
+
+The package `chhttp` is for servers that can be reached only over HTTP or HTTPS, such as
+behind a proxy. It takes the same columns, rows and options:
+
+```go
+client, err := chhttp.New("https://user:password@host:8443/mydb?compress=lz4")
+if err != nil {
+    return err
+}
+defer client.Close()
+
+ids, names := column.New[uint64](), column.NewString()
+stmt, err := client.Select(ctx, "SELECT id, name FROM users", ids, names)
+if err != nil {
+    return err
+}
+defer stmt.Close()
+for stmt.Next() {
+    // ids and names have the rows of one block
+}
+if err := stmt.Err(); err != nil {
+    return err
+}
+
+err = client.Insert(ctx, "INSERT INTO users (id, name) VALUES", ids, names)
+```
+
+It has `Select`, `Query`, `QueryRow`, `Exec`, `Insert`, `InsertStream` and `Ping`, and is safe
+for concurrent use. Where the TCP port can be reached, `chconn` and `chpool` are the better
+choice. What differs over HTTP:
+
+- An insert first asks the server for the columns of the table, so it is two requests.
+- Each query is on its own: there are no temporary tables, and `SET` has no effect on the
+  next query. Settings go in `Config.Settings` or in the options of a query.
+- `OnProgress` is called once, and there is no `OnProfile` and `OnProfileEvent`.
+- Parameters and settings are in the address of the request, so they can get into the logs
+  of a proxy.
+
 ### Supported Types
 
 | ClickHouse Type | Go Column |
