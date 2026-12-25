@@ -180,6 +180,11 @@ func TestNestedArrayRowBelowNull(t *testing.T) {
 	}
 }
 
+// nilScanner can scan into nil.
+type nilScanner struct{}
+
+func (*nilScanner) Scan(any) error { return nil }
+
 func TestNestedArrayScanNil(t *testing.T) {
 	col, err := ColumnByType([]byte("Array(Array(Int64))"), 0, false, false, "UTC")
 	require.NoError(t, err)
@@ -189,4 +194,5 @@ func TestNestedArrayScanNil(t *testing.T) {
 		assert.NotPanics(t, func() { scanErr = col.Scan(0, dest) }, "%T", dest)
 		assert.ErrorAs(t, scanErr, &ErrScanType{}, "%T", dest)
 	}
+	assert.NoError(t, col.Scan(0, (*nilScanner)(nil)))
 }
