@@ -104,6 +104,11 @@ func TestQuery(t *testing.T) {
 	require.Equal(t, uint8(7), n)
 	require.Equal(t, "it's & 100% ü", s)
 
+	for _, text := range []string{`a\b`, `C:\new\\x`, "tab\there", "line\nline\r", `\N`, "\xff\x00", "'", ""} {
+		require.NoError(t, client.QueryRow(t.Context(), "SELECT {s:String}", chconn.StringParameter("s", text)).Scan(&s))
+		require.Equal(t, text, s)
+	}
+
 	var list []string
 	want := []string{"it's", `a\b`, ""}
 	require.NoError(t, client.QueryRow(t.Context(), "SELECT {l:Array(String)}", chconn.StringSliceParameter("l", want)).Scan(&list))

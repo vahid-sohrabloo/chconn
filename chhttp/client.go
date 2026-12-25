@@ -203,7 +203,7 @@ func (c *Client) send(ctx context.Context, query string, options *chconn.QueryOp
 		return nil, errors.New("chhttp: the server sends no profile over HTTP: OnProfile and OnProfileEvent can't be set")
 	}
 	u := *c.url
-	params, err := c.params(options)
+	params, err := c.params(query, options)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +245,7 @@ func (c *Client) authorize(req *http.Request) {
 }
 
 // params returns the parameters of the address of a query.
-func (c *Client) params(options *chconn.QueryOptions) (url.Values, error) {
+func (c *Client) params(query string, options *chconn.QueryOptions) (url.Values, error) {
 	if err := checkSettings(options.Settings); err != nil {
 		return nil, err
 	}
@@ -266,7 +266,7 @@ func (c *Client) params(options *chconn.QueryOptions) (url.Values, error) {
 	}
 	if options.Parameters != nil {
 		for _, p := range options.Parameters.Params() {
-			params.Set("param_"+p.Name, unquote(p.Value))
+			params.Set("param_"+p.Name, helper.ParameterText(query, p.Name, unquote(p.Value)))
 		}
 	}
 	return params, nil
