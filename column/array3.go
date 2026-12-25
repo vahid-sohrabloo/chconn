@@ -183,13 +183,6 @@ func (c *Array2[T]) Array[R interface{ *Array3[T] }]() R {
 	return R(NewArray3(c))
 }
 
-func elemOfArray3[T any](c *Array3[T], arrayLevel int) ColumnCore {
-	if arrayLevel > 0 {
-		panic("array level is too deep")
-	}
-	return c
-}
-
 func (c *Array3[T]) ToJSON(row int, ignoreDoubleQuotes bool, b []byte) []byte {
 	b = append(b, '[')
 

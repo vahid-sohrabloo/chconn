@@ -241,7 +241,8 @@ func (c *Array[T]) Array[R interface{ *Array2[T] }]() R {
 
 func elemOfArray[T any](c *Array[T], arrayLevel int) ColumnCore {
 	if arrayLevel > 0 {
-		return elemOfArray2(c.Array(), arrayLevel-1)
+		value := reflect.TypeFor[[]T]()
+		return newNestedArray(c, value, value, c.rtype, arrayLevel)
 	}
 	return c
 }

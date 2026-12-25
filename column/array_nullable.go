@@ -179,7 +179,7 @@ func (c *ArrayNullable[T]) getColumnData() []*T {
 
 func elemOfArrayNullable[T any](c *ArrayNullable[T], arrayLevel int) ColumnCore {
 	if arrayLevel > 0 {
-		return elemOfArray2Nullable(c.Array(), arrayLevel-1)
+		return newNestedArray(c, reflect.TypeFor[[]T](), reflect.TypeFor[[]*T](), c.rtype, arrayLevel)
 	}
 	return c
 }
