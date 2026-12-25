@@ -123,6 +123,7 @@ func (c *MapBase) canAppend(value any) bool {
 // canAppendZero reports whether c takes values of type t, judged by the zero value of t.
 // Tuples and interface types cannot be judged that way, so they are accepted.
 func canAppendZero(c ColumnCore, t reflect.Type) bool {
+	c = unwrapTuple1(c)
 	inner := t
 	for depth := 0; inner.Kind() == reflect.Slice; depth++ {
 		if depth == 100 {
@@ -137,6 +138,9 @@ func canAppendZero(c ColumnCore, t reflect.Type) bool {
 	if t.Kind() == reflect.Pointer {
 		// A nil pointer reads as NULL, which non-nullable columns reject; probe with a value.
 		value = reflect.New(t.Elem()).Interface()
+	}
+	if _, ok := c.(*JSON); ok && isJSONObject(value) {
+		return true // rows of text refuse an object, but there is none
 	}
 	if c, ok := c.(rowSizer); ok {
 		if _, _, isRow := c.fixedStringSize(value); isRow {

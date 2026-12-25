@@ -1381,18 +1381,22 @@ func (c *JSON) tryAppend(v any) error {
 	return c.AppendAny(v)
 }
 
-func (c *JSON) canAppend(value any) bool {
+// isJSONObject reports whether value is one that a JSON takes as an object.
+func isJSONObject(value any) bool {
 	switch value.(type) {
 	case *JSONValue, JSONValue, map[string]any:
 		return true
 	}
-
 	rv := reflect.ValueOf(value)
 	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
 	}
-	if rv.Kind() == reflect.Struct {
-		return true
+	return rv.Kind() == reflect.Struct
+}
+
+func (c *JSON) canAppend(value any) bool {
+	if isJSONObject(value) {
+		return !c.isStringSerialization() || c.jsonStrings.NumRow() == 0 // see ensureObjectMode
 	}
 
 	if c.serializationVersion == jsonUnsetSerializationVersion || c.rows == 0 ||

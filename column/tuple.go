@@ -327,9 +327,9 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 		})
 	}
 	columnsTuple := c.elementTypes
-	if len(columnsTuple) == 0 {
+	isEmpty := len(columnsTuple) == 0
+	if isEmpty {
 		columnsTuple = emptyTypeColumns
-		c.isEmpty = true
 	}
 	if len(columnsTuple) != len(c.columns) {
 		//nolint:err113
@@ -341,6 +341,7 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 		)
 	}
 
+	c.isEmpty = isEmpty
 	c.isNamed = false
 	otherType := false // returned after all columns know their type
 	for i, col := range c.columns {
