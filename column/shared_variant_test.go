@@ -162,8 +162,11 @@ func TestSharedVariantRowAndScanErrors(t *testing.T) {
 	assert.Equal(t, int8(-5), v)
 	var i8 int8
 	require.ErrorIs(t, c.Scan(0, &i8), io.ErrUnexpectedEOF)
+	require.NoError(t, c.Scan(1, &i8))
+	assert.Equal(t, int8(-5), i8)
+	var i16 int16
 	var scanType ErrScanType
-	require.ErrorAs(t, c.Scan(1, &i8), &scanType)
+	require.ErrorAs(t, c.Scan(1, &i16), &scanType)
 	require.ErrorIs(t, c.ScanValue(0, reflect.ValueOf(&v)), io.ErrUnexpectedEOF)
 	require.NotPanics(t, func() { assert.Equal(t, "null", string(c.ToJSON(0, false, nil))) })
 	assert.Equal(t, "-5", string(c.ToJSON(1, false, nil)))
