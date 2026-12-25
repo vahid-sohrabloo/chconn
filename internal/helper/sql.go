@@ -40,14 +40,11 @@ func SQLQuoted(query string) int {
 	switch quote {
 	case '\'', '"', '`':
 	case '$': // $tag$text$tag$
-		end := 1
-		for end < len(query) && isWordByte(query[end]) {
-			end++
-		}
-		if end == len(query) || query[end] != '$' {
+		end := strings.IndexByte(query[1:], '$')
+		if end < 0 {
 			return 0
 		}
-		tag := query[:end+1]
+		tag := query[:end+2]
 		if n := strings.Index(query[len(tag):], tag); n >= 0 {
 			return n + 2*len(tag)
 		}
@@ -67,6 +64,15 @@ func SQLQuoted(query string) int {
 		}
 	}
 	return len(query)
+}
+
+// wordLen returns the length of the word that query starts with, or 0. A $ can be in it.
+func wordLen(query string) int {
+	n := 0
+	for n < len(query) && (isWordByte(query[n]) || n > 0 && query[n] == '$') {
+		n++
+	}
+	return n
 }
 
 func isWordByte(b byte) bool {

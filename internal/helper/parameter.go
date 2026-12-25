@@ -53,7 +53,7 @@ func afterArgument(args string) string {
 // spaces and comments.
 func parameterType(query, name string) string {
 	for query != "" {
-		if n := SQLComment(query) + SQLQuoted(query); n > 0 {
+		if n := SQLComment(query) + SQLQuoted(query) + wordLen(query); n > 0 {
 			query = query[n:]
 			continue
 		}

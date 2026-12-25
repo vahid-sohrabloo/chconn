@@ -21,6 +21,8 @@ func TestParameterType(t *testing.T) {
 		"SELECT {s:Enum8('} a' = 1)}":                                  "Enum8('} a'=1)",
 		"SELECT map('a', 1), {s:String":                                "String",
 		"SELECT $ {s:String}":                                          "String",
+		"SELECT 1 AS x$$, {s:String}, $${s:A}$$":                       "String",
+		"SELECT $a-b${s:A}$a-b$, {s:String}":                           "String",
 		"SELECT {t:String}":                                            "",
 		"SELECT '{s:String}":                                           "",
 		"SELECT /* {s:String}":                                         "",
