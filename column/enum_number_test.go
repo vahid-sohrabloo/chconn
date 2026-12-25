@@ -66,6 +66,18 @@ func TestAppendUnknownEnumNumber(t *testing.T) {
 	}
 }
 
+// SetType can give the column of an Enum another type, for a block to write.
+func TestEnumNumberAfterSetType(t *testing.T) {
+	col := New[int8]()
+	require.NoError(t, col.SetColumnHeader(ColumnHeader{ChType: []byte("Enum8('a' = 1)")}))
+	col.AppendMulti(1, 2)
+	require.Error(t, col.ValidateInsert())
+	for _, chType := range []string{"Int8", "Enum8('a' = 1, 'b' = 2)"} {
+		col.SetType([]byte(chType))
+		require.NoError(t, col.ValidateInsert(), chType)
+	}
+}
+
 // A row that is NULL can have any number below it.
 func TestEnumNumberBelowNull(t *testing.T) {
 	col := New[int8]().Nullable()

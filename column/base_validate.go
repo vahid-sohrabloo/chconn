@@ -86,7 +86,7 @@ func (c *Base[T]) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 
-	c.isEnum8, c.isEnum16 = false, false
+	c.isEnum8, c.isEnum16, c.enumType = false, false, ch.ChType
 	c.params, c.decimalType = nil, decimalTypeNone
 	if byteSize, ok := chColumnByteSize[string(chType)]; ok {
 		if c.strict {
@@ -146,7 +146,7 @@ func (c *Base[T]) ValidateInsert() error {
 // checkEnum returns an error for a number that the Enum does not have: the server
 // stores it, and then cannot read the row. nulls has 1 for a row that is NULL.
 func (c *Base[T]) checkEnum(nulls []uint8) error {
-	if !c.isEnum8 && !c.isEnum16 {
+	if !c.isEnum8 && !c.isEnum16 || !bytes.Equal(c.enumType, c.columnHeader.ChType) {
 		return nil
 	}
 	if c.enumHas == nil {

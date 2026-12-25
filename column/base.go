@@ -59,6 +59,7 @@ type Base[T BaseType] struct {
 	enumStringMap        map[int16]string
 	enumOf               []byte // the values enumStringMap is of
 	enumHas              []bool // the numbers of enumStringMap by enumIndex, for checkEnum
+	enumType             []byte // the type that SetColumnHeader has checked; SetType can give another
 	gatherData           []T
 	indexRemoveKeepIndex int
 }
