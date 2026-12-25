@@ -30,6 +30,15 @@ func TestWriteBlockOtherGoType(t *testing.T) {
 	assert.Equal(t, int64(1234), columns[0].(*column.Date[types.DateTime]).Row(0).Unix())
 	assert.Equal(t, int64(1234), columns[1].(*column.Array[time.Time]).Row(0)[0].Unix())
 
+	enum := column.New[uint8]()
+	enum.SetType([]byte("Enum8('a' = 1)"))
+	enum.Append(1)
+	require.NoError(t, NewNativeWriter(&bytes.Buffer{}).WriteBlock(enum))
+	wide := column.New[uint64]()
+	wide.SetType([]byte("Enum8('a' = 1)"))
+	wide.Append(1)
+	require.NotPanics(t, func() { _ = NewNativeWriter(&bytes.Buffer{}).WriteBlock(wide) })
+
 	// Any other error of the type is returned.
 	seconds.SetType([]byte("Decimal(x, 2)"))
 	require.ErrorContains(t, NewNativeWriter(&buf).WriteBlock(seconds), "invalid precision")
@@ -50,6 +59,9 @@ func TestWriteBlockDateAfterOtherGoType(t *testing.T) {
 		{"Map(DateTime, DateTime64(3, 'UTC'))", func(d date) column.ColumnCore {
 			return column.NewMap[uint32, time.Time](column.New[uint32](), d)
 		}, map[uint32]time.Time{1: v}},
+		{"Tuple(Variant(Date, String), DateTime64(3, 'UTC'))", func(d date) column.ColumnCore {
+			return column.NewTuple(column.NewVariant(column.New[uint16](), column.NewString()), d)
+		}, []any{"a", v}},
 	} {
 		t.Run(tc.chType, func(t *testing.T) {
 			write := func(d date) (*bytes.Buffer, error) {

@@ -1,6 +1,7 @@
 package column
 
 import (
+	"errors"
 	"fmt"
 )
 
@@ -19,8 +20,8 @@ func (e ErrInvalidType) Error() string {
 }
 
 func isInvalidType(err error) bool {
-	_, ok := err.(*ErrInvalidType)
-	return ok
+	var invalidType *ErrInvalidType // a Variant adds which member it is
+	return errors.As(err, &invalidType)
 }
 
 // ErrScanType is returned when a column value cannot be scanned into the given destination type.
