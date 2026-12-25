@@ -416,6 +416,12 @@ func TestCutResult(t *testing.T) {
 		})
 	}
 
+	// One after the first block, which has the row of a QueryRow.
+	one := append(native(t, "SELECT 1"), marked...)
+	var n uint8
+	var chErr *chconn.ChError
+	require.ErrorAs(t, server(t, 200, tagged, one, false).QueryRow(t.Context(), "").Scan(&n), &chErr)
+
 	// The text of an error in the data is not one, and neither is a marker with another tag.
 	text := strings.ReplaceAll(marked, tag, "otherotherothero")
 	text = strings.NewReplacer("'", `\'`, "\r", `\r`, "\n", `\n`).Replace(text)
