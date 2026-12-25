@@ -388,7 +388,7 @@ func (c *DateNullable[T]) Reset() {
 // By setting this buffer, you will avoid allocating the memory several times.
 func (c *DateNullable[T]) SetWriteBufferSize(row int) {
 	if cap(c.values) < row {
-		c.values = make([]byte, 0, row)
+		c.values = append(make([]byte, 0, row), c.values...)
 	}
 	c.dataColumn.SetWriteBufferSize(row)
 }

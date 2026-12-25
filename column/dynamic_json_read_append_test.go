@@ -265,7 +265,7 @@ func TestJSONReadTypedHeaderMismatch(t *testing.T) {
 	require.NoError(t, col.SetColumnHeader(header))
 }
 
-// SetWriteBufferSize after the header drops the discriminators that WriteTo sends.
+// SetWriteBufferSize after the header keeps the discriminators that WriteTo sends.
 func TestDynamicWriteBufferSetAfterHeader(t *testing.T) {
 	c := NewDynamic()
 	require.NoError(t, c.AppendAny(nil))
@@ -273,6 +273,8 @@ func TestDynamicWriteBufferSetAfterHeader(t *testing.T) {
 	require.NoError(t, c.ValidateInsert())
 	c.HeaderWriter(readerwriter.NewWriter())
 	c.SetWriteBufferSize(16)
-	_, err := c.WriteTo(&bytes.Buffer{})
-	require.ErrorContains(t, err, "the rows changed after the header was written")
+	var buf bytes.Buffer
+	_, err := c.WriteTo(&buf)
+	require.NoError(t, err)
+	require.Equal(t, []byte{255}, buf.Bytes())
 }

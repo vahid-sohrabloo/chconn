@@ -267,7 +267,7 @@ func (c *Base[T]) unalias() {
 // By setting this buffer, you will avoid allocating the memory several times.
 func (c *Base[T]) SetWriteBufferSize(row int) {
 	if cap(c.values) < row {
-		c.values = make([]T, 0, row)
+		c.values = append(make([]T, 0, row), c.values...)
 	}
 }
 

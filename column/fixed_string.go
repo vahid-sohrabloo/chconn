@@ -399,7 +399,7 @@ func (c *FixedString) Reset() {
 func (c *FixedString) SetWriteBufferSize(row int) {
 	c.unalias()
 	if cap(c.vals) < row*c.size {
-		c.vals = make([]byte, 0, row*c.size)
+		c.vals = append(make([]byte, 0, row*c.size), c.vals...)
 	}
 }
 

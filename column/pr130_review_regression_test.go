@@ -22,11 +22,10 @@ func TestLCNullableSetWriteBufferSizeAfterRead(t *testing.T) {
 	dst.SetWriteBufferSize(cap(dst.keys) + 8)
 	dst.Append("a")
 	dst.AppendNil()
-	assert.Equal(t, []string{"", "a"}, dst.Dicts())
-	assert.Equal(t, "a", dst.Row(0))
-	require.NotNil(t, dst.RowP(0))
-	assert.Equal(t, "a", *dst.RowP(0))
-	assert.Nil(t, dst.RowP(1))
+	assert.Equal(t, []string{"", "", "a"}, dst.Dicts()) // the first one is NULL
+	empty, a := "", "a"
+	assert.Equal(t, []*string{nil, &empty, &a, &a, nil}, dst.DataP())
+	assert.Equal(t, 5, dst.NumRow())
 }
 
 func TestEmptyStringPointerContainersCanAppend(t *testing.T) {
