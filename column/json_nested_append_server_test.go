@@ -38,6 +38,7 @@ func TestJSONNestedAppendOnServer(t *testing.T) {
 	const table = "test_json_nested_append"
 	for _, typ := range []string{
 		"JSON", "JSON(max_dynamic_paths=2)", "JSON(max_dynamic_paths=0)", "JSON(max_dynamic_types=4, max_dynamic_paths=100)",
+		"JSON(max_dynamic_types=1, max_dynamic_paths=4)", "JSON(max_dynamic_types=0, max_dynamic_paths=100)",
 		"JSON(p.a Int64, m.x.a Int64)",
 	} {
 		require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS "+table))

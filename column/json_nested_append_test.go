@@ -1,6 +1,7 @@
 package column
 
 import (
+	sqldriver "database/sql/driver"
 	"math/big"
 	"testing"
 
@@ -108,4 +109,49 @@ func TestJSONNestedAppendNoObject(t *testing.T) {
 	require.Zero(t, c.NumRow())
 	require.NoError(t, c.AppendAny(object{"x": struct{}{}, "y": int64(1)}))
 	require.JSONEq(t, `{"y":"1"}`, string(c.ToJSON(0, false, nil)))
+}
+
+type appendLoop struct {
+	Children []*appendLoop `json:"children"`
+}
+
+type (
+	ownJSON   struct{ N int64 }
+	ownValue  struct{ N int64 }
+	ownHidden struct{ X int64 }
+	ownInner  struct{ ownHidden }
+)
+
+func (ownJSON) MarshalJSON() ([]byte, error)      { return []byte(`"seven"`), nil }
+func (*ownValue) Value() (sqldriver.Value, error) { return "seven", nil }
+
+// A list can lead back to the struct that it is in.
+func TestJSONNestedAppendListLoop(t *testing.T) {
+	c := typedJSON(t, "JSON")
+	loop := &appendLoop{}
+	loop.Children = []*appendLoop{loop, loop}
+	require.ErrorContains(t, c.AppendAny(loop), "nested more than")
+	require.Zero(t, c.NumRow())
+	require.NoError(t, c.AppendAny(&appendLoop{Children: []*appendLoop{{Children: []*appendLoop{{}}}}}))
+	require.JSONEq(t, `{"children":[{"children":[{}]}]}`, string(c.ToJSON(0, false, nil)))
+}
+
+// A type that says itself what its value is, or that hides its fields, is not split.
+func TestJSONNestedAppendOwnValue(t *testing.T) {
+	c := typedJSON(t, "JSON")
+	for _, v := range []any{
+		ownJSON{7}, &ownJSON{7}, []ownJSON{{7}}, ownValue{7}, &ownValue{7}, []*ownValue{{7}}, []ownValue{{7}},
+		ownInner{ownHidden{7}}, []ownInner{{ownHidden{7}}},
+	} {
+		require.Error(t, c.AppendAny(map[string]any{"x": v}), "%T", v)
+	}
+	require.Zero(t, c.NumRow())
+}
+
+// A map that is the value of a typed path stays one, whatever is typed below it.
+func TestJSONNestedAppendNamedMapAtTypedPath(t *testing.T) {
+	type counts map[string]int64
+	c := typedJSON(t, "JSON(m Map(String, Int64), `m.x` Nullable(String))")
+	require.NoError(t, c.AppendAny(map[string]any{"m": counts{"x": 1007}}))
+	require.Equal(t, map[any]any{"x": int64(1007)}, c.typedColumns[0].RowAny(0))
 }

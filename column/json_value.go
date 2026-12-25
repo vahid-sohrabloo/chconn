@@ -56,7 +56,14 @@ func isOneKey(path string) bool {
 	return strings.Count(path, ".") >= maxJSONPathDepth
 }
 
-var errJSONTooDeep = fmt.Errorf("json: objects nested more than %d deep", maxJSONPathDepth)
+// maxJSONListDepth is how deep lists of objects can be in each other, as each level
+// has a column of its own.
+const maxJSONListDepth = 100
+
+func errJSONTooDeep(depth int) error {
+	//nolint:err113
+	return fmt.Errorf("json: objects nested more than %d deep", depth)
+}
 
 func splitJSONPath(path string) []string {
 	if isOneKey(path) {
@@ -188,7 +195,7 @@ func (c *JSON) flattenMap(m, out map[string]any) error {
 // flattenBelow is flattenMap for the object at the path parent, at a depth from 2.
 func (c *JSON) flattenBelow(m, out map[string]any, parent string, depth int) error {
 	if depth > maxJSONPathDepth {
-		return errJSONTooDeep
+		return errJSONTooDeep(maxJSONPathDepth)
 	}
 	for k, v := range m {
 		path := k

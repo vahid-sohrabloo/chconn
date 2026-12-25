@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"database/sql"
 	"database/sql/driver"
+	"encoding"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -164,8 +166,8 @@ func isObjectType(t reflect.Type) bool {
 }
 
 // isOnlyObject reports whether t, for which isObjectType is true, is nothing but an
-// object. A number or tuple of the package types is one value, and a struct such as
-// big.Int shows no field.
+// object. A number or tuple of the package types is one value, a type can say itself
+// what its value is, and a struct such as big.Int shows no field.
 func isOnlyObject(t reflect.Type) bool {
 	if t == jsonValueType || t.NumField() == 0 {
 		return true
@@ -173,7 +175,13 @@ func isOnlyObject(t reflect.Type) bool {
 	if isWideNumber(t) || isTupleN(t) && isTypesTuple(t) {
 		return false
 	}
-	return slices.ContainsFunc(reflect.VisibleFields(t), func(f reflect.StructField) bool { return f.IsExported() })
+	p := reflect.PointerTo(t)
+	if p.Implements(reflect.TypeFor[driver.Valuer]()) || p.Implements(reflect.TypeFor[json.Marshaler]()) ||
+		p.Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
+		return false
+	}
+	info := getStructFieldInfo(t)
+	return len(info.fields)+len(info.objects) > 0
 }
 
 // isWideNumber reports whether t is a struct that is one number, which it is at a typed
@@ -406,9 +414,25 @@ func (c *JSON) addressed(fv reflect.Value, path string) any {
 	return fv.Interface()
 }
 
-// flattenObject adds the paths of v when it is an object and path has no type of
-// its own, or has typed paths below it. It returns false for another value, which
-// is that of path.
+// hasOwnPaths reports whether an object of type t at path is flattened: when path has
+// no type of its own, or has typed paths below it.
+func (c *JSON) hasOwnPaths(t reflect.Type, path string) bool {
+	isMap := t.Kind() == reflect.Map && t.Key().Kind() == reflect.String
+	if !isMap && !isObjectType(t) {
+		return false
+	}
+	_, typed := c.typedPathIndex[path]
+	switch {
+	case !c.typedBelow(path):
+		return !typed && (isMap || isOnlyObject(t))
+	case typed && isMap:
+		return t == reflect.TypeFor[map[string]any]() // another is the value of path
+	}
+	return true
+}
+
+// flattenObject adds the paths of v when it hasOwnPaths. It returns false for
+// another value, which is that of path.
 func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, depth int) (bool, error) {
 	for n := 0; v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface; n++ {
 		if v.IsNil() || n == maxJSONPathDepth { // a pointer can point to itself
@@ -416,14 +440,8 @@ func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, d
 		}
 		v = v.Elem()
 	}
-	isMap := v.Kind() == reflect.Map && v.Type().Key().Kind() == reflect.String
-	if !isMap && !isObjectType(v.Type()) {
+	if !c.hasOwnPaths(v.Type(), path) {
 		return false, nil
-	}
-	if !c.typedBelow(path) {
-		if _, typed := c.typedPathIndex[path]; typed || !isMap && !isOnlyObject(v.Type()) {
-			return false, nil
-		}
 	}
 	object := v.Interface()
 	if _, ok := object.(driver.Valuer); ok {
@@ -440,7 +458,7 @@ func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, d
 	case JSONValue:
 		return true, c.flattenBelow(object.valuesByPath, out, path, depth+1)
 	}
-	if isMap {
+	if v.Kind() == reflect.Map {
 		object := make(map[string]any, v.Len())
 		for it := v.MapRange(); it.Next(); {
 			object[it.Key().String()] = it.Value().Interface()
@@ -448,7 +466,7 @@ func (c *JSON) flattenObject(v reflect.Value, out map[string]any, path string, d
 		return true, c.flattenBelow(object, out, path, depth+1)
 	}
 	if depth >= maxJSONPathDepth { // a pointer can lead back to its struct
-		return true, errJSONTooDeep
+		return true, errJSONTooDeep(maxJSONPathDepth)
 	}
 	return true, c.flattenStruct(v, out, path+".", depth+1)
 }

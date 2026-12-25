@@ -40,6 +40,8 @@ const (
 // rows, as on the server.
 type JSON struct {
 	column
+	// listDepth is the number of lists of objects that the column is in.
+	listDepth int
 
 	typedPaths     []string
 	typedPathIndex map[string]int
@@ -621,7 +623,11 @@ func (c *JSON) objectListColumn(levels int) (ColumnCore, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.listDepth >= maxJSONListDepth { // a pointer in a list can lead back to its struct
+		return nil, errJSONTooDeep(maxJSONListDepth)
+	}
 	object := NewJSON()
+	object.listDepth = c.listDepth + 1
 	chType := fmt.Sprintf("JSON(max_dynamic_types=%d, max_dynamic_paths=%d)", types/2, paths/4)
 	if err := object.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}); err != nil {
 		return nil, err
