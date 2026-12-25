@@ -708,8 +708,7 @@ func holdsBelow(t reflect.Type) bool {
 			return true
 		}
 	}
-	return t.Kind() == reflect.Map && reflect.TypeFor[string]().AssignableTo(t.Key()) &&
-		!reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
+	return t.Kind() == reflect.Map && !reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
 }
 
 // scanIntoJSONValue adds the paths of the row that start with prefix to dest.
@@ -972,6 +971,14 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 		dest.Set(reflect.MakeMapWithSize(dest.Type(), len(vals)))
 	}
 	for k, val := range vals {
+		if from, ok := obj[k].(map[string]any); ok && add {
+			if old := dest.MapIndex(reflect.ValueOf(k)); old.IsValid() {
+				if to, ok := reflect.TypeAssert[map[string]any](old); ok && to != nil {
+					mergeObject(to, from)
+					continue
+				}
+			}
+		}
 		dest.SetMapIndex(reflect.ValueOf(k), val)
 	}
 	return nil

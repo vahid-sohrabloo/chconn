@@ -59,4 +59,23 @@ func TestJSONScanMergesNestedObjects(t *testing.T) {
 	}
 	require.NoError(t, c.Scan(0, &m))
 	require.Equal(t, want, m.J)
+	type object map[string]any
+	var n struct {
+		J object `json:"j"`
+	}
+	require.NoError(t, c.Scan(0, &n))
+	require.Equal(t, object(want), n.J)
+}
+
+// A map that cannot have the keys of the paths is an error, and does not stay empty.
+func TestJSONScanMapOfOtherKeys(t *testing.T) {
+	c := NewJSON()
+	require.NoError(t, c.AppendAny(map[string]any{"m": map[string]any{"a": int64(1)}}))
+	require.NoError(t, c.AppendAny(map[string]any{"x": int64(1)}))
+	var d struct {
+		M map[int]any `json:"m"`
+	}
+	require.Error(t, c.Scan(0, &d))
+	require.NoError(t, c.Scan(1, &d))
+	require.Nil(t, d.M)
 }
