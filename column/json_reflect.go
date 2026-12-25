@@ -173,19 +173,28 @@ func hasOwnValue(t reflect.Type) bool {
 }
 
 // isOnlyObject reports whether t, for which isObjectType is true, is nothing but an
-// object. A number or tuple of the package types is one value, and a struct such as
-// big.Int shows no field.
+// object, as are the structs in it. One such as big.Int shows no field.
 func isOnlyObject(t reflect.Type) bool {
 	switch {
 	case t == jsonValueType:
 		return true
-	case hasOwnValue(t), isWideNumber(t), isTupleN(t) && isTypesTuple(t):
+	case isOneValue(t):
 		return false
 	case t.NumField() == 0:
 		return true
 	}
 	info := getStructFieldInfo(t)
+	for _, index := range info.objects {
+		if isOneValue(t.FieldByIndex(index).Type) {
+			return false
+		}
+	}
 	return len(info.fields)+len(info.objects) > 0
+}
+
+// isOneValue reports whether the struct t is one value, whatever fields it has.
+func isOneValue(t reflect.Type) bool {
+	return hasOwnValue(t) || isWideNumber(t) || isTupleN(t) && isTypesTuple(t)
 }
 
 // isWideNumber reports whether t is a struct that is one number, which it is at a typed

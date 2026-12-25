@@ -149,6 +149,7 @@ func TestJSONNestedAppendOwnValue(t *testing.T) {
 	for _, v := range []any{
 		ownJSON{7}, &ownJSON{7}, []ownJSON{{7}}, ownValue{7}, &ownValue{7}, []*ownValue{{7}}, []ownValue{{7}},
 		ownEmpty{}, []ownEmpty{{}}, ownMap{"n": 7}, &ownMap{"n": 7}, ownList{{7}},
+		struct{ V ownJSON }{ownJSON{7}}, []struct{ V struct{ W ownValue } }{{}}, struct{ N types.Int128 }{types.Int128{Lo: 7}},
 		ownInner{ownHidden{7}}, []ownInner{{ownHidden{7}}},
 	} {
 		require.Error(t, c.AppendAny(map[string]any{"x": v}), "%T", v)
