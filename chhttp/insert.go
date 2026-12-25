@@ -284,6 +284,9 @@ func (s *insertStmt) failed(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("chhttp: %w", ctx.Err())
 	}
+	if !errors.Is(err, errAborted) && !errors.Is(err, io.ErrClosedPipe) { // it is of the column
+		return fmt.Errorf("chhttp: %w", err)
+	}
 	if s.result.err != nil {
 		return s.result.err
 	}

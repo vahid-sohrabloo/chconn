@@ -2,11 +2,13 @@ package chhttp_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,8 +37,12 @@ func table(t *testing.T, client *chhttp.Client, name, columns string) string {
 	t.Helper()
 	name = "test_chhttp_" + name
 	require.NoError(t, client.Exec(t.Context(), "DROP TABLE IF EXISTS "+name))
+	options := settings("allow_suspicious_low_cardinality_types=1")
+	if strings.Contains(columns, "Dynamic") {
+		options = settings("allow_experimental_dynamic_type=1")
+	}
 	require.NoError(t, client.ExecWithOption(t.Context(), "CREATE TABLE "+name+" ("+columns+") ENGINE = MergeTree ORDER BY tuple()",
-		settings("allow_suspicious_low_cardinality_types=1")))
+		options))
 	t.Cleanup(func() { client.Exec(context.Background(), "DROP TABLE "+name) })
 	return name
 }
@@ -182,6 +188,11 @@ func TestInsertErrors(t *testing.T) {
 		require.Equal(t, chconn.ChErrorType(469), chErr.Code, method)
 		require.Error(t, stmt.Write(t.Context(), a))
 
+		// A column that can't be written says why.
+		stmt, err = client.InsertStream(t.Context(), "INSERT INTO "+name+" VALUES")
+		require.NoError(t, err)
+		require.ErrorIs(t, stmt.Write(t.Context(), unwritable{numbers(1)}), errUnwritable)
+
 		// What was not ended is not stored.
 		before := rowsOf(t, client, name)
 		stmt, err = client.InsertStream(t.Context(), "INSERT INTO "+name+" VALUES")
@@ -199,6 +210,12 @@ func TestInsertErrors(t *testing.T) {
 		require.Equal(t, before, rowsOf(t, client, name), method)
 	}
 }
+
+var errUnwritable = errors.New("this column can't be written")
+
+type unwritable struct{ *column.Base[uint64] }
+
+func (unwritable) WriteTo(io.Writer) (int64, error) { return 0, errUnwritable }
 
 func numbers(n int) *column.Base[uint64] {
 	col := column.New[uint64]()
@@ -295,9 +312,12 @@ func TestInsertWriteTimeout(t *testing.T) {
 // The order of the types of a Variant is that of the server, which HTTP doesn't name.
 func TestInsertDynamicOrder(t *testing.T) {
 	client := compressed(t)["none"]
+	set := settings("allow_experimental_dynamic_type=1", "allow_experimental_variant_type=1", "allow_suspicious_variant_types=1")
+	if client.ExecWithOption(t.Context(), "SELECT 1::Dynamic", set) != nil {
+		t.Skip("the server has no Dynamic")
+	}
 	name := table(t, client, "order", "d Dynamic")
 	value := "[CAST(CAST(tuple(1), 'Tuple(a UInt8)'), 'Variant(Tuple(`select` UInt8), Tuple(a UInt8))')]"
-	set := settings("allow_experimental_dynamic_type=1", "allow_experimental_variant_type=1", "allow_suspicious_variant_types=1")
 	require.NoError(t, client.ExecWithOption(t.Context(), "INSERT INTO "+name+" SELECT "+value+"::Dynamic", set))
 	col := column.NewDynamic()
 	stmt, err := client.Select(t.Context(), "SELECT d FROM "+name, col)
