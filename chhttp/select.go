@@ -191,8 +191,9 @@ func (s *selectStmt) Close() {
 	}
 	if s.err == nil && !s.ended {
 		timer := time.AfterFunc(drainTime, s.cancel)
-		io.CopyN(io.Discard, s.raw, drainSize) //nolint:errcheck // the result is not wanted
+		io.CopyN(io.Discard, s.body, drainSize) //nolint:errcheck // the result is not wanted
 		timer.Stop()
+		s.err = s.body.err // of the server, when it has come already
 	}
 	s.cancel()
 	s.raw.Close()
