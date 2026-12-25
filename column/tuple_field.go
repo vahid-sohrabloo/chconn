@@ -108,6 +108,10 @@ func anyField(self ColumnCore, t reflect.Type) fieldAccess {
 // the column it embeds, so no code of this package is compiled for that type. The
 // zero value is that of a self without a method pair for a field of type t.
 func reflectAccess(self ColumnCore, t reflect.Type) fieldAccess {
+	switch self.(type) {
+	case *lowCardinalityAny, *lowCardinalityNullableAny:
+		return fieldAccess{} // their methods take any, but not each value is of their type
+	}
 	v := reflect.ValueOf(self)
 	for _, m := range [][2]reflect.Value{
 		{v.MethodByName("Row"), v.MethodByName("Append")},

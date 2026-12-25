@@ -338,3 +338,12 @@ func TestLowCardinalityByTypeNilPointers(t *testing.T) {
 		assert.True(t, member.canAppend((*int64)(nil)), "%T", member)
 	}
 }
+
+func TestLowCardinalityByTypeFieldOfAny(t *testing.T) {
+	for _, chType := range []string{"LowCardinality(Int64)", "LowCardinality(Nullable(Int64))"} {
+		col, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+		require.NoError(t, err)
+		assert.ErrorContains(t, NewTupleOf[struct{ V any }](col).ValidateInsert(), "field V is interface {}", chType)
+		assert.ErrorContains(t, NewTupleOf[struct{ V *any }](col).ValidateInsert(), "field V is *interface {}", chType)
+	}
+}
