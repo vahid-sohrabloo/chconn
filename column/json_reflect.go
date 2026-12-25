@@ -1028,8 +1028,7 @@ func assignShared(dest reflect.Value, v any) error {
 	src := reflect.ValueOf(v)
 	switch {
 	case dest.Kind() == reflect.Pointer && !isPointerCycle(dest.Type()):
-		dest.Set(reflect.New(dest.Type().Elem()))
-		return assignShared(dest.Elem(), v)
+		return assignSharedPointer(dest, v)
 	case dest.Kind() == reflect.Interface:
 		src = reflect.ValueOf(plainShared(v))
 	case dest.Kind() == reflect.Slice && src.Kind() == reflect.Slice:
@@ -1092,6 +1091,16 @@ func assignShared(dest reflect.Value, v any) error {
 		return nil
 	}
 	return ErrScanType{destType: "*" + dest.Type().String(), columnType: "*" + src.Type().String()}
+}
+
+// assignSharedPointer sets the pointer dest to a new value, or leaves it on an error.
+func assignSharedPointer(dest reflect.Value, v any) error {
+	value := reflect.New(dest.Type().Elem())
+	if err := assignShared(value.Elem(), v); err != nil {
+		return err
+	}
+	dest.Set(value)
+	return nil
 }
 
 // assignSharedObject sets the fields of the struct dest to the values in obj.
