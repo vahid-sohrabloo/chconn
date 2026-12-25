@@ -100,7 +100,7 @@ func typeFit(col ColumnCore, chType []byte) int {
 		switch {
 		case bytes.Equal(own, helper.ServerType(chType)):
 			return fitsExact
-		case bytes.Equal(ownName, name):
+		case bytes.Equal(ownName, name) && !helper.IsFixedString(chType): // of another size
 			return fitsSize
 		}
 		return fitsNot

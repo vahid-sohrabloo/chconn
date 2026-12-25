@@ -35,6 +35,9 @@ func TestVariantOrder(t *testing.T) {
 			New[uint32]().SetStrict(false).Array(), New[int32]().SetStrict(false).Array(),
 		}, true},
 		{"Variant(DateTime('UTC'), UInt32)", []ColumnCore{New[epoch](), New[tally]()}, false}, // both sort as UInt32
+		{"Variant(FixedString(3), String)", []ColumnCore{NewFixedString(2), NewString()}, true},
+		{"Variant(Array(Date32), Array(DateTime))", []ColumnCore{New[int32]().Array(), New[uint32]().Array()}, false},
+		{"Variant(Array(DateTime), String)", []ColumnCore{New[uint64]().Array(), NewString()}, true},
 	} {
 		v := NewVariant(tc.columns...)
 		_ = v.SetColumnHeader(ColumnHeader{ChType: []byte(tc.chType)})
