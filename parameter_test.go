@@ -15,18 +15,18 @@ func TestStringParameterText(t *testing.T) {
 		`a\b`, "a\tb", "a\nb", "\r\x00\b\f", "it's", `\\`, `\'`, `a\Nb`, `\N`, "\\\t\n'",
 		`\x41`, "", "ü", "a\xff\\",
 	} {
-		for _, chType := range []string{"String", " String ", "Nullable(String)", "LowCardinality(String)"} {
-			if text == `\N` && chType == "Nullable(String)" {
+		for _, chType := range []string{"String", " String ", "Nullable (String)", "LowCardinality(String)"} {
+			if text == `\N` && chType == "Nullable (String)" {
 				continue
 			}
 			var got string
-			err := conn.QueryRow(t.Context(), "SELECT '{', toString(assumeNotNull({ s :"+chType+"}))", StringParameter("s", text)).
-				Scan(nil, &got)
+			query := "SELECT '{s:Array(String)}\\'' /* {s:Map */, toString( -- {s:Tuple(\n assumeNotNull({ s :" + chType + "}))"
+			err := conn.QueryRow(t.Context(), query, StringParameter("s", text)).Scan(nil, &got)
 			require.NoError(t, err, "%q %s", text, chType)
 			require.Equal(t, text, got, chType)
 		}
 		var list []string
-		require.NoError(t, conn.QueryRow(t.Context(), "SELECT {s:Array(String)}", StringSliceParameter("s", []string{text, text})).Scan(&list))
+		require.NoError(t, conn.QueryRow(t.Context(), "SELECT {s:Array (String)}", StringSliceParameter("s", []string{text, text})).Scan(&list))
 		require.Equal(t, []string{text, text}, list)
 	}
 
@@ -34,7 +34,9 @@ func TestStringParameterText(t *testing.T) {
 	var values map[string]string
 	require.NoError(t, conn.QueryRow(t.Context(), "SELECT {m:Map(String, String)}", StringParameter("m", `{'a\'b':'c\\d\te'}`)).Scan(&values))
 	require.Equal(t, map[string]string{"a'b": "c\\d\te"}, values)
-	var null *string
-	require.NoError(t, conn.QueryRow(t.Context(), "SELECT {n:Nullable(String)}", StringParameter("n", `\N`)).Scan(&null))
-	require.Nil(t, null)
+	for _, chType := range []string{"Nullable(String)", "LowCardinality(Nullable(String))"} {
+		null := new(string)
+		require.NoError(t, conn.QueryRow(t.Context(), "SELECT {n:"+chType+"}", StringParameter("n", `\N`)).Scan(&null))
+		require.Nil(t, null)
+	}
 }
