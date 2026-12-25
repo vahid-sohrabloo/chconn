@@ -1,0 +1,111 @@
+package column
+
+import (
+	"math/big"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/types"
+)
+
+type appendNested struct {
+	A int64                    `json:"a"`
+	S string                   `json:"s"`
+	P *appendNested            `json:"p"`
+	L []appendNested           `json:"l,omitempty"`
+	M map[string]any           `json:"m"`
+	N map[string]*appendNested `json:"n"`
+}
+
+// Whatever holds an object in a plain JSON, its paths get their values, and rows
+// appended as a struct and as a map are the same.
+func TestJSONNestedAppend(t *testing.T) {
+	type object = map[string]any
+	inner := appendNested{A: 2, S: "s"}
+	want := `{"a":"1","s":"t","m":{"k":"5","o":{"a":"2","s":"s"},"q":{"a":"2","s":"s"}},"n":{"x":{"a":"2","s":"s"}},"p":{"a":"2","s":"s"}}`
+	src := typedJSON(t, "JSON")
+	for _, value := range []any{
+		appendNested{
+			A: 1, S: "t", P: &inner, M: object{"k": int64(5), "o": inner, "q": &inner, "none": (*appendNested)(nil)},
+			N: map[string]*appendNested{"x": &inner, "nil": nil},
+		},
+		object{
+			"a": int64(1), "s": "t", "p": &inner, "m": map[string]any{"k": int64(5), "o": inner, "q": object{"a": int64(2), "s": "s"}},
+			"n": map[string]appendNested{"x": inner},
+		},
+	} {
+		require.NoError(t, src.AppendAny(value))
+		require.NoError(t, src.AppendAny(object{"z": value}))
+	}
+	dst := typedJSON(t, "JSON")
+	roundTripDynamicJSON(t, src, dst)
+	for i := range 4 {
+		expected := want
+		if i%2 == 1 {
+			expected = `{"z":` + want + `}`
+		}
+		require.JSONEq(t, expected, string(dst.ToJSON(i, false, nil)), i)
+	}
+	var got struct {
+		A int64          `json:"a"`
+		P *appendNested  `json:"p"`
+		M map[string]any `json:"m"`
+	}
+	require.NoError(t, dst.Scan(0, &got))
+	require.Equal(t, int64(1), got.A)
+	require.Equal(t, &inner, got.P)
+	nested := object{"a": int64(2), "s": "s"}
+	require.Equal(t, object{"k": int64(5), "o": nested, "q": nested}, got.M)
+
+	loop := &appendNested{}
+	loop.P = loop
+	require.ErrorContains(t, src.AppendAny(loop), "nested more than")
+	require.Equal(t, 4, src.NumRow())
+}
+
+func TestJSONNestedAppendLists(t *testing.T) {
+	type object = map[string]any
+	type row struct {
+		L []appendNested   `json:"l"`
+		P []*appendNested  `json:"p"`
+		M []map[string]any `json:"m"`
+		D [][]appendNested `json:"d"`
+	}
+	list := []appendNested{{A: 1}, {A: 2, S: "s", L: []appendNested{{A: 3}}}}
+	const objects = `[{"a":"1"},{"a":"2","s":"s","l":[{"a":"3"}]}]`
+	value := row{L: list, P: []*appendNested{&list[0], &list[1]}, M: []map[string]any{{"a": int64(1)}, {}}, D: [][]appendNested{list, {}}}
+	for _, chType := range []string{"JSON", "JSON(max_dynamic_paths=0)"} {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		require.NoError(t, src.AppendAny(value), chType)
+		require.NoError(t, src.AppendAny(object{"l": value.L, "p": value.L, "m": value.M, "d": value.D}), chType)
+		roundTripDynamicJSON(t, src, dst)
+		for i := range 2 {
+			require.JSONEq(t, `{"l":`+objects+`,"p":`+objects+`,"m":[{"a":"1"},{}],"d":[`+objects+`,[]]}`,
+				string(dst.ToJSON(i, false, nil)), chType)
+		}
+		var got row
+		require.NoError(t, dst.Scan(0, &got), chType)
+		require.Equal(t, value, got, chType)
+
+		require.Error(t, src.AppendAny(row{P: []*appendNested{&list[0], nil}}), chType)
+		require.NoError(t, src.AppendAny(row{L: list[:1]}), chType)
+		require.Equal(t, 3, src.NumRow(), chType)
+		require.JSONEq(t, `{"l":[{"a":"1"}]}`, string(src.ToJSON(2, false, nil)), chType)
+	}
+}
+
+// A struct that is a number or a tuple is not split into its fields.
+func TestJSONNestedAppendNoObject(t *testing.T) {
+	type object = map[string]any
+	c := typedJSON(t, "JSON")
+	for _, v := range []any{types.Int128{Lo: 5}, *big.NewInt(5), big.NewInt(5), types.Tuple2[int64, string]{Col1: 5}} {
+		require.Error(t, c.AppendAny(object{"x": v}), "%T", v)
+		require.Error(t, c.AppendAny(object{"x": object{"y": v}}), "%T", v)
+	}
+	require.Error(t, c.AppendAny(object{"x": []types.Int128{{Lo: 5}}}))
+	require.Error(t, c.AppendAny(object{"x": []*big.Int{big.NewInt(5)}}))
+	require.Zero(t, c.NumRow())
+	require.NoError(t, c.AppendAny(object{"x": struct{}{}, "y": int64(1)}))
+	require.JSONEq(t, `{"y":"1"}`, string(c.ToJSON(0, false, nil)))
+}

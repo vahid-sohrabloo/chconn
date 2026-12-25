@@ -88,7 +88,7 @@ func TestJSONAppendRollback(t *testing.T) {
 	require.NoError(t, j.AppendAny(map[string]any{"i": 1, "u": uint(2), "p": &n, "nil": (*int64)(nil)}))
 	paths := len(j.dynamicPaths)
 	for range 20 {
-		require.Error(t, j.AppendAny(map[string]any{"i": 2, "new": int64(1), "bad": struct{}{}}))
+		require.Error(t, j.AppendAny(map[string]any{"i": 2, "new": int64(1), "bad": [1]int{}}))
 	}
 	assert.Len(t, j.dynamicPaths, paths)
 	assert.Len(t, j.dynamicPathIndex, paths)
@@ -151,7 +151,7 @@ func TestJSONRandomCalls(t *testing.T) {
 				model = append(model, map[string]any{"a": n, "s": "x", d: n})
 			case 4, 5:
 				calls = append(calls, "bad")
-				require.Error(t, j.AppendAny(map[string]any{"a": int64(99), "s": "bad", "new": struct{}{}}))
+				require.Error(t, j.AppendAny(map[string]any{"a": int64(99), "s": "bad", "new": [1]int{}}))
 			case 6:
 				k := rnd.IntN(len(model) + 1)
 				calls = append(calls, "remove "+strconv.Itoa(k))
@@ -420,7 +420,7 @@ func TestJSONInVariantAndDynamic(t *testing.T) {
 		require.NoError(t, outer.AppendAny(row))
 		assert.Equal(t, 3, outer.NumRow())
 		require.NoError(t, outer.ValidateInsert())
-		require.Error(t, outer.AppendAny(map[string]any{"x": struct{}{}}))
+		require.Error(t, outer.AppendAny(map[string]any{"x": [1]int{}}))
 		assert.Equal(t, 3, outer.NumRow())
 		require.NoError(t, outer.ValidateInsert())
 	}

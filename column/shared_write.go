@@ -269,13 +269,39 @@ func appendBinaryEnum(b, params []byte, is16 bool) ([]byte, error) {
 	return append(binary.AppendUvarint(append(b, byte(idx)), n), values...), nil
 }
 
+// jsonMaxDynamicTypes returns the max_dynamic_types of a JSON type.
+func jsonMaxDynamicTypes(chType []byte) (uint64, error) {
+	if len(chType) <= helper.LenJSONStr+1 {
+		return defaultMaxDynamicTypes, nil
+	}
+	entries, err := helper.TypesInParentheses(chType[helper.LenJSONStr+1 : len(chType)-1])
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range entries {
+		key, val, isSetting := strings.Cut(string(e.Name)+string(e.ChType), "=")
+		if !e.Quoted && isSetting && strings.TrimSpace(key) == "max_dynamic_types" {
+			types, err := strconv.ParseUint(strings.TrimSpace(val), 10, 8)
+			if err != nil {
+				return 0, fmt.Errorf("invalid max_dynamic_types value %q: %w", val, err)
+			}
+			return types, nil
+		}
+	}
+	return defaultMaxDynamicTypes, nil
+}
+
 // appendBinaryJSONType appends a JSON type with its parameters.
 func appendBinaryJSONType(b, chType []byte, depth int) ([]byte, error) {
 	typed, maxPaths, err := jsonTypedPaths(chType)
 	if err != nil {
 		return nil, err
 	}
-	paths, types := uint64(defaultMaxDynamicPaths), uint64(defaultMaxDynamicTypes)
+	paths := uint64(defaultMaxDynamicPaths)
+	types, err := jsonMaxDynamicTypes(chType)
+	if err != nil {
+		return nil, err
+	}
 	if maxPaths != nil {
 		paths = *maxPaths
 	}
@@ -288,12 +314,6 @@ func appendBinaryJSONType(b, chType []byte, depth int) ([]byte, error) {
 		for _, e := range entries {
 			if e.Quoted {
 				continue
-			}
-			key, val, isSetting := strings.Cut(string(e.Name)+string(e.ChType), "=")
-			if isSetting && strings.TrimSpace(key) == "max_dynamic_types" {
-				if types, err = strconv.ParseUint(strings.TrimSpace(val), 10, 8); err != nil {
-					return nil, fmt.Errorf("invalid max_dynamic_types value %q: %w", val, err)
-				}
 			}
 			if !helper.IsJSONSkip(e) {
 				continue

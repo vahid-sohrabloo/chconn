@@ -2,6 +2,7 @@ package column
 
 import (
 	"bytes"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
@@ -590,7 +591,42 @@ func (c *JSON) appendToDynamic(path string, val any) error {
 			dynamicCol.Append(nil)
 		}
 	}
+	c.dynamicColumns[idx].object = c
 	return c.dynamicColumns[idx].AppendAny(dynamicPathValue(val))
+}
+
+// objectListLevels returns how many levels of lists t has around an object, or 0
+// for another type.
+func objectListLevels(t reflect.Type) (levels int) {
+	for ; t.Kind() == reflect.Slice && levels < 100; levels++ {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t != reflect.TypeFor[map[string]any]() && (!isObjectType(t) || !isOnlyObject(t)) || t.Implements(reflect.TypeFor[driver.Valuer]()) {
+		return 0
+	}
+	return levels
+}
+
+// objectListColumn returns a column for a list of objects in c. Those have fewer
+// dynamic paths and types than c, as the server makes them.
+func (c *JSON) objectListColumn(levels int) (ColumnCore, error) {
+	paths, err := c.dynamicPathLimit()
+	if err != nil {
+		return nil, err
+	}
+	types, err := jsonMaxDynamicTypes(helper.FilterSimpleAggregate(c.columnHeader.ChType))
+	if err != nil {
+		return nil, err
+	}
+	object := NewJSON()
+	chType := fmt.Sprintf("JSON(max_dynamic_types=%d, max_dynamic_paths=%d)", types/2, paths/4)
+	if err := object.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}); err != nil {
+		return nil, err
+	}
+	return object.Elem(levels, false), nil
 }
 
 // dynamicPathValue returns what to append to a Dynamic column for val: nil for a

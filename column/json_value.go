@@ -56,6 +56,8 @@ func isOneKey(path string) bool {
 	return strings.Count(path, ".") >= maxJSONPathDepth
 }
 
+var errJSONTooDeep = fmt.Errorf("json: objects nested more than %d deep", maxJSONPathDepth)
+
 func splitJSONPath(path string) []string {
 	if isOneKey(path) {
 		return []string{path}
@@ -186,8 +188,7 @@ func (c *JSON) flattenMap(m, out map[string]any) error {
 // flattenBelow is flattenMap for the object at the path parent, at a depth from 2.
 func (c *JSON) flattenBelow(m, out map[string]any, parent string, depth int) error {
 	if depth > maxJSONPathDepth {
-		//nolint:err113
-		return fmt.Errorf("json: objects nested more than %d deep", maxJSONPathDepth)
+		return errJSONTooDeep
 	}
 	for k, v := range m {
 		path := k
@@ -209,8 +210,9 @@ func (c *JSON) flattenBelow(m, out map[string]any, parent string, depth int) err
 				continue
 			}
 			v = own
-		} else if len(c.typedPaths) > 0 {
-			if rv := reflect.ValueOf(v); rv.Kind() == reflect.Struct || rv.Kind() == reflect.Pointer {
+		} else {
+			switch rv := reflect.ValueOf(v); rv.Kind() {
+			case reflect.Struct, reflect.Map, reflect.Pointer:
 				split, err := c.flattenObject(rv, out, path, depth)
 				if err != nil {
 					return err

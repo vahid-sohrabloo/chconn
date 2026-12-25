@@ -57,6 +57,8 @@ type Dynamic struct {
 	// pathRow is, for a path of a JSON column that an appended row added, the
 	// number of that row, from 1. It is 0 for another, or when rows moved.
 	pathRow int
+	// object is, for a path of a JSON column that is appended to, that column.
+	object *JSON
 }
 
 const maxFirstAppend = 4
@@ -357,7 +359,7 @@ func (c *Dynamic) AppendAny(value any) error {
 	column, ok := c.columnOf(rtype)
 	if !ok {
 		var err error
-		column, err = type2Column(rtype, 0, false)
+		column, err = c.columnFor(rtype)
 		if err != nil {
 			return err
 		}
@@ -393,6 +395,17 @@ func (c *Dynamic) columnOf(rtype reflect.Type) (ColumnCore, bool) {
 	return col, ok
 }
 
+// columnFor returns a new column for the values of a Go type. In a JSON, a list of
+// objects has the type that the server gives it.
+func (c *Dynamic) columnFor(rtype reflect.Type) (ColumnCore, error) {
+	if c.object != nil {
+		if levels := objectListLevels(rtype); levels > 0 {
+			return c.object.objectListColumn(levels)
+		}
+	}
+	return type2Column(rtype, 0, false)
+}
+
 // appendMembers returns the columns of the appended rows. Go types with the same
 // column type, such as int64 and a named one, have one column.
 func (c *Dynamic) appendMembers() []ColumnCore {
@@ -419,7 +432,7 @@ func (c *Dynamic) appendRead(value any) error {
 	col, ok := c.columnOf(rtype)
 	if !ok {
 		var err error
-		col, err = type2Column(rtype, 0, false)
+		col, err = c.columnFor(rtype)
 		if err != nil {
 			return err
 		}
