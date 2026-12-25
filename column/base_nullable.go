@@ -429,7 +429,7 @@ func (c *BaseNullable[T]) SetColumnHeader(ch ColumnHeader) error {
 }
 
 func (c *BaseNullable[T]) ValidateInsert() error {
-	return c.dataColumn.ValidateInsert()
+	return c.dataColumn.checkEnum(c.values)
 }
 
 func (c *BaseNullable[T]) chconnType() string {

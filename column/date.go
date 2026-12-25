@@ -177,6 +177,14 @@ func (c *Date[T]) SetPrecision(precision int) *Date[T] {
 
 // ValidateInsert refuses times that were cut to a precision the type does not have.
 func (c *Date[T]) ValidateInsert() error {
+	return c.validate(nil)
+}
+
+// validate is ValidateInsert for the rows that are not NULL: nulls has 1 for one that is.
+func (c *Date[T]) validate(nulls []uint8) error {
+	if err := c.checkEnum(nulls); err != nil { // of a column that is not strict
+		return err
+	}
 	var zero T
 	if _, ok := any(zero).(types.DateTime64); !ok || c.numRow == 0 {
 		return nil
