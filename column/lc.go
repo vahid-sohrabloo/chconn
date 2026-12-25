@@ -579,7 +579,8 @@ func (c *LowCardinality[T]) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 	if !c.nullable {
-		if !helper.IsLowCardinality(chType) {
+		// A NULL is a key, not a value of the dictionary: NewLCNullable is for these.
+		if !helper.IsLowCardinality(chType) || helper.IsNullableLowCardinality(chType) {
 			return &ErrInvalidType{
 				chType:     string(c.columnHeader.ChType),
 				chconnType: c.chconnType(),

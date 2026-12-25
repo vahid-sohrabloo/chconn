@@ -66,6 +66,8 @@ func TestWriteBlockLayout(t *testing.T) {
 		{column.New[uint32]().LowCardinality(), "LowCardinality(DateTime)", true},
 		{column.New[uint32]().LowCardinality(), "LowCardinality(Date)", false},
 		{column.New[uint32]().LowCardinality(), "DateTime", false},
+		{column.New[uint32]().LowCardinality(), "LowCardinality(Nullable(DateTime))", false},
+		{column.NewLC(column.New[uint32]().Nullable()), "LowCardinality(Nullable(DateTime))", false},
 		{column.NewFixedString(2).Nullable(), "Nullable(FixedString(3))", false},
 	} {
 		tc.col.SetName([]byte("c"))
