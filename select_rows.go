@@ -2,6 +2,7 @@ package chconn
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"reflect"
 	"strings"
@@ -187,6 +188,13 @@ func (r *baseRows) Scan(dest ...any) error {
 	for i, dst := range dest {
 		if dst == nil {
 			continue
+		}
+		if v := reflect.ValueOf(dst); v.Kind() == reflect.Pointer && v.IsNil() {
+			if _, ok := dst.(sql.Scanner); !ok {
+				err := ScanArgError{ColumnIndex: i, Err: fmt.Errorf("destination is a nil pointer of type %T", dst)}
+				r.fatal(err)
+				return err
+			}
 		}
 		if err := columns[i].Scan(r.currentRow, dst); err != nil {
 			err := ScanArgError{ColumnIndex: i, Err: err}

@@ -1069,3 +1069,28 @@ func TestScanNullRows(t *testing.T) {
 		assert.Equal(t, []map[string]any{{"n": (*uint64)(nil)}, {"n": new(uint64(1))}}, vals)
 	})
 }
+
+// calledOnNil is a sql.Scanner that can be nil.
+type calledOnNil struct{}
+
+func (*calledOnNil) Scan(any) error { return nil }
+
+func TestScanNilPointer(t *testing.T) {
+	t.Parallel()
+	conn := getConnection(t)
+	defer conn.Close()
+	query := "SELECT toInt64(1), 'a', [1], toNullable(2)"
+	for _, dest := range [][]any{
+		{(*int64)(nil), nil, nil, nil},
+		{nil, (*string)(nil), nil, nil},
+		{nil, nil, (*[]uint8)(nil), nil},
+		{nil, nil, nil, (**uint8)(nil)},
+		{(*any)(nil), nil, nil, nil},
+	} {
+		var err error
+		require.NotPanics(t, func() { err = conn.QueryRow(context.Background(), query).Scan(dest...) })
+		require.ErrorContains(t, err, "nil pointer")
+	}
+	require.NoError(t, conn.QueryRow(context.Background(), query).Scan(nil, nil, nil, nil), "nil skips the value")
+	require.NoError(t, conn.QueryRow(context.Background(), query).Scan((*calledOnNil)(nil), nil, nil, nil))
+}
