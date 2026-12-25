@@ -14,6 +14,10 @@ type omitOdd int64 // is zero when odd
 
 func (o omitOdd) IsZero() bool { return o%2 != 0 }
 
+type omitSeven int
+
+func (o omitSeven) IsZero() bool { return o == 7 }
+
 type omitPointer struct{ N int64 }
 
 func (o *omitPointer) IsZero() bool { return o.N == 5 }
@@ -135,4 +139,47 @@ func TestJSONOmitTypedPath(t *testing.T) {
 	col := typedJSON(t, "JSON(a Int64, n Nullable(Int64), o.a Int64, o.b Nullable(Int64), d Int64)")
 	require.NoError(t, col.AppendAny(row{D: 3}))
 	require.JSONEq(t, `{"a":"0","n":null,"o":{"a":"0","b":null},"d":"0"}`, string(col.ToJSON(0, false, nil)))
+}
+
+type (
+	omitNever  int64 // has a method that a nil pointer cannot call
+	omitAlways struct {
+		P *int64 `json:"p"`
+		N int64  `json:"n"`
+	}
+)
+
+func (omitNever) IsZero() bool  { return false }
+func (omitAlways) IsZero() bool { return true }
+
+func TestJSONOmitZeroMethods(t *testing.T) {
+	seven := int64(7)
+	always := omitAlways{P: &seven, N: 7}
+	for _, tc := range []struct {
+		chType string
+		value  any
+		want   string
+	}{
+		{"JSON", struct {
+			X interface{ IsZero() bool } `json:"x,omitzero"`
+			Y any                        `json:"y,omitzero"` // is not nil, whatever is in it
+		}{(*omitNever)(nil), omitSeven(7)}, `{"y":"7"}`},
+		{"JSON", struct {
+			O omitAlways `json:"o,omitzero"`
+		}{always}, `{}`},
+		{"JSON(o.p Int64, o.n Int64)", struct {
+			O omitAlways `json:"o,omitzero"`
+		}{always}, `{"o":{"p":"0","n":"0"}}`},
+		{"JSON(o Variant(Int64, JSON))", struct {
+			O omitAlways `json:"o,omitzero"`
+		}{always}, `{"o":null}`},
+		{"JSON", struct {
+			A map[string]any `json:"a"`
+			B int64          `json:"a.b"` // a zero does not take a path that has a value
+		}{A: map[string]any{"b": int64(7)}}, `{"a":{"b":"7"}}`},
+	} {
+		col := typedJSON(t, tc.chType)
+		require.NoError(t, col.AppendAny(tc.value), tc.chType)
+		require.JSONEq(t, tc.want, string(col.ToJSON(0, false, nil)), tc.chType)
+	}
 }

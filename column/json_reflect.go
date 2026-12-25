@@ -111,13 +111,17 @@ func (f *structField) omits(fv reflect.Value) bool {
 // has one.
 func isZeroValue(fv reflect.Value) bool {
 	type isZeroer interface{ IsZero() bool }
-	if k := fv.Kind(); (k == reflect.Pointer || k == reflect.Interface) && fv.IsNil() {
+	k, zeroer := fv.Kind(), reflect.TypeFor[isZeroer]()
+	if (k == reflect.Pointer || k == reflect.Interface) && fv.IsNil() {
 		return true
 	}
-	if own, ok := reflect.TypeAssert[isZeroer](fv); ok {
-		return own.IsZero()
+	if fv.Type().Implements(zeroer) {
+		if k == reflect.Interface && fv.Elem().Kind() == reflect.Pointer && fv.Elem().IsNil() {
+			return true // as in encoding/json, as the method can be that of the value
+		}
+		return fv.Interface().(isZeroer).IsZero()
 	}
-	if reflect.PointerTo(fv.Type()).Implements(reflect.TypeFor[isZeroer]()) {
+	if k != reflect.Interface && reflect.PointerTo(fv.Type()).Implements(zeroer) {
 		p := reflect.New(fv.Type())
 		p.Elem().Set(fv)
 		return p.Interface().(isZeroer).IsZero()
@@ -319,11 +323,11 @@ func (c *JSON) isNoValue(fv reflect.Value, path string) bool {
 }
 
 // takesZero reports whether the path has val, the zero value of a field. One that
-// its column does not have is no value.
-func (c *JSON) takesZero(path string, val any) bool {
+// its column does not have is no value, nor is one that already has a value in out.
+func (c *JSON) takesZero(out map[string]any, path string, val any) bool {
 	i, typed := c.typedPathIndex[path]
 	if !typed {
-		return hasDynamicColumn(storedValue(val))
+		return out[path] == nil && hasDynamicColumn(storedValue(val))
 	}
 	col := c.typedColumns[i]
 	if val == nil { // that of a driver.Valuer
@@ -428,7 +432,7 @@ func prefixed(prefix, name string) string {
 // flattenTypedObjects adds the values of the typed paths that a struct in rv is
 // at. It returns the index chains of the structs that are such a value.
 func (c *JSON) flattenTypedObjects(
-	rv reflect.Value, info *structFieldInfo, out map[string]any, prefix string,
+	rv reflect.Value, info *structFieldInfo, omitted [][]int, out map[string]any, prefix string,
 ) (whole [][]int, err error) {
 	if len(c.typedPaths) == 0 {
 		return nil, nil
@@ -439,6 +443,9 @@ func (c *JSON) flattenTypedObjects(
 			continue
 		}
 		path := prefixed(prefix, o.path)
+		if c.takesNoValue(path) && slices.ContainsFunc(omitted, func(index []int) bool { return slices.Equal(index, o.index) }) {
+			continue
+		}
 		object := rv.FieldByIndex(o.index)
 		if object.CanAddr() && !isWideNumber(object.Type()) {
 			object = object.Addr() // Value can be a method of a field's pointer
@@ -466,6 +473,16 @@ func (info *structFieldInfo) omittedObjects(rv reflect.Value) (omitted [][]int) 
 	return omitted
 }
 
+// zeroOf returns the zero of the type of fv, or a pointer to one for a pointer that is
+// not nil.
+func zeroOf(fv reflect.Value) reflect.Value {
+	zero := reflect.New(fv.Type()).Elem()
+	if fv.Kind() == reflect.Pointer && !fv.IsNil() {
+		zero.Set(reflect.New(fv.Type().Elem()))
+	}
+	return zero
+}
+
 // takesNoValue reports whether a row can have no value for path.
 func (c *JSON) takesNoValue(path string) bool {
 	i, typed := c.typedPathIndex[path]
@@ -475,11 +492,11 @@ func (c *JSON) takesNoValue(path string) bool {
 // flattenStruct is flattenBelow for a struct.
 func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string, depth int) error {
 	info := getStructFieldInfo(rv.Type())
-	whole, err := c.flattenTypedObjects(rv, info, out, prefix)
+	omitted := info.omittedObjects(rv)
+	whole, err := c.flattenTypedObjects(rv, info, omitted, out, prefix)
 	if err != nil {
 		return err
 	}
-	omitted := info.omittedObjects(rv)
 	for i := range info.fieldList {
 		f := &info.fieldList[i]
 		if len(whole) > 0 && inObject(whole, f.index) {
@@ -491,7 +508,7 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 			if c.takesNoValue(path) {
 				continue
 			}
-			fv = reflect.New(fv.Type()).Elem() // the path always has a value
+			fv = zeroOf(fv) // the path always has a value
 		}
 		zero := fv.IsZero()
 		if zero && c.isNoValue(fv, path) {
@@ -519,7 +536,7 @@ func (c *JSON) flattenStruct(rv reflect.Value, out map[string]any, prefix string
 		default:
 			val = fv.Interface()
 		}
-		if zero && !c.takesZero(path, val) {
+		if zero && !c.takesZero(out, path, val) {
 			continue
 		}
 		if err := setJSONPath(out, path, val); err != nil {
