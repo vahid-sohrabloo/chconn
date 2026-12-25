@@ -207,6 +207,11 @@ func hasOwnValue(t reflect.Type) bool {
 		p.Implements(reflect.TypeFor[json.Marshaler]()) || p.Implements(reflect.TypeFor[encoding.TextMarshaler]()))
 }
 
+// hasOwnMethods reports whether t says itself what its value is, or how to read it.
+func hasOwnMethods(t reflect.Type) bool {
+	return hasOwnValue(t) || reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
+}
+
 // isOnlyObject reports whether t, for which isObjectType is true, is nothing but an
 // object, as are the structs in it. One such as big.Int shows no field.
 func isOnlyObject(t reflect.Type) bool {
@@ -288,7 +293,7 @@ func (c *JSON) takesZero(path string, val any) bool {
 	if _, ok := val.(time.Time); ok {
 		return false
 	}
-	val = widenInt(val)
+	val = storedValue(val)
 	if _, ok := col.(*Dynamic); ok {
 		return hasDynamicColumn(val)
 	}
@@ -674,8 +679,8 @@ func scanField(col ColumnCore, row int, dest reflect.Value) error {
 	return nil
 }
 
-// storedType returns the type of the column for a bool or a number of type t, or
-// nil for another type.
+// storedType returns the type of the column for a bool, number or string of type t,
+// or nil for another type.
 func storedType(t reflect.Type) reflect.Type {
 	switch t.Kind() {
 	case reflect.Bool:
@@ -700,6 +705,10 @@ func storedType(t reflect.Type) reflect.Type {
 		return reflect.TypeFor[float32]()
 	case reflect.Float64:
 		return reflect.TypeFor[float64]()
+	case reflect.String:
+		if !hasOwnMethods(t) {
+			return reflect.TypeFor[string]()
+		}
 	}
 	return nil
 }
@@ -1037,10 +1046,12 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 	for k, v := range obj {
 		val := reflect.Zero(elem)
 		if v != nil {
-			val = reflect.ValueOf(v)
-			if !val.Type().AssignableTo(elem) {
+			src := reflect.ValueOf(v)
+			if src.Type().AssignableTo(elem) {
+				val = src
+			} else if val = reflect.New(elem).Elem(); hasOwnMethods(elem) || !setStored(val, src) {
 				return fmt.Errorf("json: scan path %q: %w", prefix+k,
-					ErrScanType{destType: "*" + elem.String(), columnType: "*" + val.Type().String()})
+					ErrScanType{destType: "*" + elem.String(), columnType: "*" + src.Type().String()})
 			}
 		}
 		vals[k] = val

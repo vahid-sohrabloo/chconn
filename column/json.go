@@ -529,7 +529,7 @@ func (c *JSON) appendPaths(jv *JSONValue) error {
 	for path, val := range jv.valuesByPath {
 		if idx, ok := c.typedPathIndex[path]; ok {
 			typedSeen[idx] = true
-			if err := c.typedColumns[idx].AppendAny(widenInt(val)); err != nil {
+			if err := c.typedColumns[idx].AppendAny(storedValue(val)); err != nil {
 				return fmt.Errorf("json: append to typed path %q: %w", path, err)
 			}
 			continue
@@ -646,17 +646,41 @@ func dynamicPathValue(val any) any {
 		rv = rv.Elem()
 		val = rv.Interface()
 	}
-	return widenInt(val)
+	return storedValue(val)
 }
 
-func widenInt(val any) any {
+// storedValue returns val, or as an int64, uint64 or string when it is an int, a
+// uint, or of a type named after one of the three, or a pointer to such a value.
+func storedValue(val any) any {
 	switch v := val.(type) {
+	case nil, string, int64, float64, bool, []string, *string, *int64: // the most common
+		return val
 	case int:
 		return int64(v)
 	case uint:
 		return uint64(v)
 	}
-	return val
+	t := reflect.TypeOf(val)
+	isPointer := t.Kind() == reflect.Pointer
+	if isPointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Uint, reflect.String:
+	default:
+		return val
+	}
+	if hasOwnMethods(t) {
+		return val
+	}
+	rv := reflect.ValueOf(val)
+	if isPointer {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+	}
+	return rv.Convert(storedType(t)).Interface()
 }
 
 // ensureObjectMode makes a column with no rows take objects. String mode is
