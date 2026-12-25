@@ -32,7 +32,8 @@ func NewNativeWriter(w io.Writer) *NativeWriter {
 
 // WriteBlock writes pre-populated columns as one Native block.
 // All columns must have the same number of rows.
-// A column whose Go type is not the one of its SetType, such as a uint32 for a DateTime, is written as it is.
+// A column whose Go type is not the one of its SetType is written as it is when the data is
+// laid out the same, such as a uint32 for a DateTime. Otherwise it is an error.
 func (n *NativeWriter) WriteBlock(columns ...column.ColumnCore) error {
 	if len(columns) == 0 {
 		return nil
@@ -50,7 +51,7 @@ func (n *NativeWriter) WriteBlock(columns ...column.ColumnCore) error {
 		if len(col.Type()) > 0 {
 			err := col.SetColumnHeader(column.ColumnHeader{Name: col.Name(), ChType: col.Type()})
 			var otherType *column.ErrInvalidType
-			if err != nil && !errors.As(err, &otherType) {
+			if err != nil && (!errors.As(err, &otherType) || !otherType.SameLayout()) {
 				return fmt.Errorf("native: column %q: %w", string(col.Name()), err)
 			}
 		}

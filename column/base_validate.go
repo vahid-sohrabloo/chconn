@@ -83,6 +83,14 @@ func (c *Base[T]) SetStrict(strict bool) *Base[T] {
 
 // SetColumnHeader sets the column metadata and validates that the ClickHouse type is compatible with the Go type.
 func (c *Base[T]) SetColumnHeader(ch ColumnHeader) error {
+	err := c.setColumnHeader(ch)
+	if e, ok := err.(*ErrInvalidType); ok { //nolint:errorlint // it is not wrapped
+		e.sameLayout = hasSize(helper.FilterSimpleAggregate(ch.ChType), c.size)
+	}
+	return err
+}
+
+func (c *Base[T]) setColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 

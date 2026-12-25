@@ -593,6 +593,7 @@ func (c *LowCardinality[T]) SetColumnHeader(ch ColumnHeader) error {
 				return err
 			}
 			return &ErrInvalidType{
+				sameLayout: sameLayout(err),
 				chType:     string(c.columnHeader.ChType),
 				chconnType: c.chconnType(),
 				goToChType: c.structType(),
@@ -613,6 +614,7 @@ func (c *LowCardinality[T]) SetColumnHeader(ch ColumnHeader) error {
 				return err
 			}
 			return &ErrInvalidType{
+				sameLayout: sameLayout(err),
 				chType:     string(c.columnHeader.ChType),
 				chconnType: c.chconnType(),
 				goToChType: c.structType(),
