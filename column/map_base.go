@@ -139,6 +139,9 @@ func canAppendZero(c ColumnCore, t reflect.Type) bool {
 		// A nil pointer reads as NULL, which non-nullable columns reject; probe with a value.
 		value = reflect.New(t.Elem()).Interface()
 	}
+	if _, ok := c.(*JSON); ok && isJSONObject(value) {
+		return true // rows of text refuse an object, but there is none
+	}
 	if c, ok := c.(rowSizer); ok {
 		if _, _, isRow := c.fixedStringSize(value); isRow {
 			return true // a column can refuse a zero field, as a JSON does nil

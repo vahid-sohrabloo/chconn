@@ -47,3 +47,18 @@ func TestTupleAfterRefusedEmptyType(t *testing.T) {
 		require.Equal(t, []int64{11, 22}, got)
 	}
 }
+
+// An empty list or map of objects adds no object, also after rows of text.
+func TestVariantEmptyObjectsAfterJSONText(t *testing.T) {
+	list, tuples := NewJSON().Array(), NewArrayBase(NewTuple(NewJSON()))
+	c := NewVariant(list, tuples)
+	require.NoError(t, c.AppendAny([]any{"{}"}))
+	require.NoError(t, c.AppendAny([]*JSONValue{}))
+	require.NoError(t, c.AppendAny([]map[string]any{}))
+	require.Equal(t, 3, list.NumRow())
+	m := NewMap[string, any](NewString(), NewJSON())
+	c = NewVariant(New[int64](), m)
+	require.NoError(t, c.AppendAny(map[string]any{"a": "{}"}))
+	require.NoError(t, c.AppendAny(map[string]JSONValue{}))
+	require.Equal(t, 2, m.NumRow())
+}
