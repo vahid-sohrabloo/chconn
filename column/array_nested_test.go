@@ -319,3 +319,22 @@ func TestNestedArrayScanNil(t *testing.T) {
 	}
 	assert.NoError(t, col.Scan(0, (*nilScanner)(nil)))
 }
+
+func TestLowCardinalityByTypeNilPointers(t *testing.T) {
+	const chType = "Array(LowCardinality(Nullable(DateTime('UTC'))))"
+	col, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+	require.NoError(t, err)
+	for n := range 3 { // go test -race checks that a pointer is not read as a time
+		require.NoError(t, col.AppendAny(make([]*time.Time, n)))
+		assert.Len(t, col.RowAny(n), n)
+	}
+
+	for _, member := range []ColumnCore{New[int64]().LC().Nullable(), nil} {
+		if member == nil {
+			member, err = ColumnByType([]byte("LowCardinality(Nullable(Int64))"), 0, false, false, "UTC")
+			require.NoError(t, err)
+		}
+		assert.False(t, member.canAppend((*any)(nil)), "%T", member)
+		assert.True(t, member.canAppend((*int64)(nil)), "%T", member)
+	}
+}

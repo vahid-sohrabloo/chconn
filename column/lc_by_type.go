@@ -49,13 +49,13 @@ func newAnyColumn[T any](c Column[T]) *anyColumn {
 				size = unsafe.Sizeof(items)
 			}
 			for i := range n {
-				value := (*T)(unsafe.Add(items, uintptr(i)*size))
-				if pointers {
-					value = *(**T)(unsafe.Pointer(value))
-					if value == nil {
-						c.keys = append(c.keys, 0)
-						continue
-					}
+				item := unsafe.Add(items, uintptr(i)*size)
+				var value *T
+				if !pointers {
+					value = (*T)(item)
+				} else if value = *(**T)(item); value == nil {
+					c.keys = append(c.keys, 0)
+					continue
 				}
 				key, ok := c.dict[*value]
 				if !ok {
@@ -150,6 +150,13 @@ func newLowCardinalityByType(dict *anyColumn, rtype reflect.Type, arrayLevel int
 
 func (c *lowCardinalityAny) appendsExactly(value any) bool {
 	return isExactly(value, c.rtype) && c.canAppend(value)
+}
+
+func (c *lowCardinalityNullableAny) canAppend(value any) bool {
+	if p, ok := value.(*any); ok && p == nil {
+		return false // it is not the *T of a NULL
+	}
+	return c.LowCardinalityNullable.canAppend(value)
 }
 
 func (c *lowCardinalityNullableAny) appendsExactly(value any) bool {
