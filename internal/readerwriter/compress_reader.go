@@ -4,6 +4,7 @@ package readerwriter
 // some changes to compatible with chconn
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 
@@ -75,6 +76,9 @@ func (r *compressReader) readBlock() error {
 	_ = r.raw[:rawSize+headerSize-1]
 
 	if _, err := io.ReadFull(r.reader, r.raw[headerSize:]); err != nil {
+		if errors.Is(err, io.EOF) { // which is the end between two blocks only
+			err = io.ErrUnexpectedEOF
+		}
 		return fmt.Errorf("read raw: %w", err)
 	}
 	hGot := city.U128{

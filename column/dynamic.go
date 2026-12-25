@@ -636,7 +636,7 @@ func (c *Dynamic) checkServerOrder(server *shared.ServerInfo) error {
 		varying[i] = names[i] != nil
 		if !varying[i] {
 			names[i] = [][]byte{name}
-		} else if server != nil && c.isRead(i) && !helper.VariantOrderIs(name, from, to) {
+		} else if server != nil && server.MajorVersion != 0 && c.isRead(i) && !helper.VariantOrderIs(name, from, to) {
 			//nolint:err113
 			return fmt.Errorf("dynamic: server %d.%d orders the types of the Variant in %s differently from the one it was read from",
 				server.MajorVersion, server.MinorVersion, name)

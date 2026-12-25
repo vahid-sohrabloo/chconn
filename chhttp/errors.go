@@ -1,6 +1,7 @@
 package chhttp
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 )
 
 const (
@@ -110,14 +112,39 @@ type bodyReader struct {
 	head   []byte // the start of such an answer
 }
 
-func newBodyReader(resp *http.Response, cancel context.CancelFunc) *bodyReader {
+func (c *Client) newBodyReader(resp *http.Response, cancel context.CancelFunc) *bodyReader {
 	b := &bodyReader{r: resp.Body, cancel: cancel, tag: resp.Header.Get("X-ClickHouse-Exception-Tag")}
 	if b.tag != "" {
 		b.marker = []byte("\r\n__exception__\r\n" + b.tag + "\r\n")
 	} else if resp.Header.Get("X-ClickHouse-Query-Id") == "" {
 		b.status = resp.StatusCode
+		b.r = io.TeeReader(b.r, (*headWriter)(b))
+	}
+	if c.config.Compress != chconn.CompressNone {
+		b.r = uncompressed{readerwriter.NewCompressReader(bufio.NewReader(b.r))}
 	}
 	return b
+}
+
+// headWriter keeps the start of an answer as it came.
+type headWriter bodyReader
+
+func (h *headWriter) Write(p []byte) (int, error) {
+	if len(h.head) < maxForeignText {
+		h.head = append(h.head, p[:min(len(p), maxForeignText-len(h.head))]...)
+	}
+	return len(p), nil
+}
+
+// uncompressed gives the plain io.EOF of a reader.
+type uncompressed struct{ io.Reader }
+
+func (r uncompressed) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if errors.Is(err, io.EOF) {
+		err = io.EOF
+	}
+	return n, err
 }
 
 // Read needs a p that is longer than the marker.
@@ -191,9 +218,6 @@ func (b *bodyReader) readError(start []byte) error {
 }
 
 func (b *bodyReader) keep(p []byte) {
-	if b.status != 0 && len(b.head) < maxForeignText {
-		b.head = append(b.head, p[:min(len(p), maxForeignText-len(b.head))]...)
-	}
 	if len(p) >= tailSize {
 		b.tail = append(b.tail[:0], p[len(p)-tailSize:]...)
 		return

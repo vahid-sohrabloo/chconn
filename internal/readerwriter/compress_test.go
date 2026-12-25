@@ -3,6 +3,7 @@ package readerwriter
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -159,6 +160,27 @@ func BenchmarkCompressReader(b *testing.B) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// A frame that is cut is not the end of the data, which is only between two frames.
+func TestCompressCut(t *testing.T) {
+	for _, m := range compressMethods {
+		var b bytes.Buffer
+		w := NewCompressWriter(&b, byte(m.method))
+		if _, err := w.Write([]byte("some data")); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.(interface{ Flush() error }).Flush(); err != nil {
+			t.Fatal(err)
+		}
+		for size := range b.Len() + 1 {
+			_, err := io.ReadAll(NewCompressReader(bytes.NewReader(b.Bytes()[:size])))
+			if whole := size == 0 || size == b.Len(); whole && err != nil && !errors.Is(err, io.EOF) ||
+				!whole && !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("%s: %d of %d bytes: %v", m.name, size, b.Len(), err)
+			}
 		}
 	}
 }

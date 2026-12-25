@@ -173,43 +173,55 @@ func TestExec(t *testing.T) {
 	require.ErrorContains(t, client.ExecWithOption(t.Context(), "SELECT 1", settings("query=SELECT 2")), "not a setting")
 }
 
+var testSettings = settings("allow_suspicious_low_cardinality_types=1", "max_block_size=2")
+
+var testTypes = []string{
+	"toInt8(number) - 3", "number", "toInt256(number) - 1", "toFloat32(number) / 3", "number % 2 = 0",
+	"toString(number)", "toFixedString(toString(number), 3)", "toDecimal64(number, 3) / 7", "toDecimal256(number, 30)",
+	"toDate(number)", "toDate32(number)", "toDateTime(number * 100000)", "toDateTime(number, 'Asia/Tokyo')",
+	"toDateTime64(number, 3, 'Europe/Berlin')", "toUUID('61f0c404-5cb3-11e7-907b-a6006ad3dba0')", "toIPv4('1.2.3.4')", "toIPv6('::1')",
+	"CAST(number % 2 + 1, 'Enum8(\\'a\\' = 1, \\'b\\' = 2)')", "nullIf(number, 2)", "nullIf(toString(number), '2')", "NULL",
+	"range(number)", "arrayMap(x -> toString(x), range(number))", "[[number], []]", "(number, toString(number))",
+	"CAST((number, 'x'), 'Tuple(a UInt64, b String)')", "map(toString(number), number)", "[(number, 'a')]",
+	"toLowCardinality(toString(number))", "toLowCardinality(nullIf(toString(number), '2'))",
+	"arrayMap(x -> toLowCardinality(toString(x)), range(number))", "toLowCardinality(number)", "(1.5, 2.5)::Point",
+	"if(number = 5, 1, 0)", // mostly the default
+}
+
+func valuesOf(t *testing.T, q chconn.Querier, query string) (types string, values []any) {
+	t.Helper()
+	rows, err := q.QueryWithOption(t.Context(), query, testSettings)
+	require.NoError(t, err, query)
+	for rows.Next() {
+		types = string(rows.Columns()[0].Type())
+		values = append(values, rows.Values()...)
+	}
+	require.NoError(t, rows.Err(), query)
+	return types, values
+}
+
 // The types give the same values as over TCP.
 func TestTypes(t *testing.T) {
-	client, conn := connect(t)
-	options := settings("allow_suspicious_low_cardinality_types=1", "max_block_size=2")
-	for _, value := range []string{
-		"toInt8(number) - 3", "number", "toInt256(number) - 1", "toFloat32(number) / 3", "number % 2 = 0",
-		"toString(number)", "toFixedString(toString(number), 3)", "toDecimal64(number, 3) / 7", "toDecimal256(number, 30)",
-		"toDate(number)", "toDate32(number)", "toDateTime(number * 100000)", "toDateTime(number, 'Asia/Tokyo')",
-		"toDateTime64(number, 3, 'Europe/Berlin')", "toUUID('61f0c404-5cb3-11e7-907b-a6006ad3dba0')", "toIPv4('1.2.3.4')", "toIPv6('::1')",
-		"CAST(number % 2 + 1, 'Enum8(\\'a\\' = 1, \\'b\\' = 2)')", "nullIf(number, 2)", "nullIf(toString(number), '2')", "NULL",
-		"range(number)", "arrayMap(x -> toString(x), range(number))", "[[number], []]", "(number, toString(number))",
-		"CAST((number, 'x'), 'Tuple(a UInt64, b String)')", "map(toString(number), number)", "[(number, 'a')]",
-		"toLowCardinality(toString(number))", "toLowCardinality(nullIf(toString(number), '2'))",
-		"arrayMap(x -> toLowCardinality(toString(x)), range(number))", "toLowCardinality(number)", "(1.5, 2.5)::Point",
-		"if(number = 5, 1, 0)", // mostly the default
-	} {
-		query := "SELECT " + value + " AS v FROM numbers(7)"
-		read := func(q chconn.Querier) (types string, values []any) {
-			rows, err := q.QueryWithOption(t.Context(), query, options)
-			require.NoError(t, err, query)
-			for rows.Next() {
-				types = string(rows.Columns()[0].Type())
-				values = append(values, rows.Values()...)
-			}
-			require.NoError(t, rows.Err(), query)
-			return types, values
+	_, conn := connect(t)
+	for method, client := range compressed(t) {
+		for _, value := range testTypes {
+			query := "SELECT " + value + " AS v FROM numbers(7)"
+			wantType, want := valuesOf(t, conn, query)
+			gotType, got := valuesOf(t, client, query)
+			require.Len(t, got, 7, query)
+			require.Equal(t, wantType, gotType)
+			require.Equal(t, want, got, "%s %s", method, query)
 		}
-		wantType, want := read(conn)
-		gotType, got := read(client)
-		require.Len(t, got, 7, query)
-		require.Equal(t, wantType, gotType)
-		require.Equal(t, want, got, query)
 	}
 }
 
 func TestServerErrors(t *testing.T) {
-	client, _ := connect(t)
+	for method, client := range compressed(t) {
+		t.Run(method, func(t *testing.T) { testServerErrors(t, client) })
+	}
+}
+
+func testServerErrors(t *testing.T, client *chhttp.Client) {
 	same := func(query string, options *chconn.QueryOptions) {
 		t.Helper()
 		_, conn := connect(t)
