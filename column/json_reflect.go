@@ -672,14 +672,14 @@ func (c *JSON) scanBelow(row int, field reflect.Value, path string, hasValue boo
 		field.Set(reflect.ValueOf(below))
 		return nil
 	case reflect.Pointer:
-		if field.IsNil() {
-			field.Set(reflect.New(field.Type().Elem()))
+		if !hasValue {
+			field.Set(reflect.New(field.Type().Elem())) // the old one can be that of another row
 		}
 		field = field.Elem()
 	}
 	switch {
 	case field.Kind() == reflect.Map:
-		return c.scanIntoMap(row, field, prefix)
+		return c.scanIntoMap(row, field, prefix, hasValue)
 	case field.Type() == jsonValueType:
 		return c.scanIntoJSONValue(row, field.Addr().Interface().(*JSONValue), prefix)
 	}
@@ -930,22 +930,20 @@ func objectColumn(col ColumnCore, row int) (object ColumnCore, objectRow int, er
 	return nil, 0, nil
 }
 
-// scanIntoMap adds the paths of the row that start with prefix to the map dest.
-func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string) error {
+// scanIntoMap sets the map dest to a new one with the paths of the row that start
+// with prefix. With add, dest is a map of this row, which gets them too.
+func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool) error {
 	obj, err := c.rowObjectBelow(row, prefix)
 	if err != nil {
 		return err
 	}
 	if m, ok := reflect.TypeAssert[map[string]any](dest); ok {
-		if m == nil {
+		if add {
+			maps.Copy(m, obj)
+		} else {
 			dest.Set(reflect.ValueOf(obj))
-			return nil
 		}
-		maps.Copy(m, obj)
 		return nil
-	}
-	if dest.IsNil() {
-		dest.Set(reflect.MakeMap(dest.Type()))
 	}
 	key, elem := dest.Type().Key(), dest.Type().Elem()
 	if !reflect.TypeFor[string]().AssignableTo(key) {
@@ -962,6 +960,9 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string) error {
 			}
 		}
 		vals[k] = val
+	}
+	if !add {
+		dest.Set(reflect.MakeMapWithSize(dest.Type(), len(vals)))
 	}
 	for k, val := range vals {
 		dest.SetMapIndex(reflect.ValueOf(k), val)

@@ -821,7 +821,7 @@ func (c *JSON) Scan(row int, dest any) error {
 				return c.scanIntoStruct(row, rv, "")
 			}
 			if rv.Kind() == reflect.Pointer && rv.Elem().Kind() == reflect.Map {
-				return c.scanIntoMap(row, rv.Elem(), "")
+				return c.scanIntoMap(row, rv.Elem(), "", false)
 			}
 			if isPointerCycle(rv.Type()) {
 				return fmt.Errorf("json: unsupported scan destination %T", dest)

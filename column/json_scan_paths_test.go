@@ -89,6 +89,77 @@ func TestJSONScanObjectOfPaths(t *testing.T) {
 	require.Equal(t, list{1, &list{2, &list{V: 3}}}, l)
 }
 
+// A map or pointer field filled from one row is not that of the next.
+func TestJSONScanRowsShareNoField(t *testing.T) {
+	type object map[string]any
+	type nested struct {
+		A int64 `json:"a"`
+		B int64 `json:"b"`
+	}
+	type row struct {
+		M map[string]any     `json:"m"`
+		N map[string]float64 `json:"n"`
+		O object             `json:"o"`
+		P *nested            `json:"p"`
+		Q *map[string]any    `json:"q"`
+		R map[string]any     `json:"r"`
+	}
+	for _, chType := range []string{"JSON", "JSON(max_dynamic_paths=0)", "JSON(r JSON, r.a Int64)"} {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		for i, key := range []string{"a", "b"} {
+			v := map[string]any{key: int64(i)}
+			require.NoError(t, src.AppendAny(map[string]any{
+				"m": v, "n": map[string]any{key: float64(i)}, "o": v, "p": v, "q": v, "r": map[string]any{"a": int64(i), key + "2": int64(i)},
+			}), chType)
+		}
+		roundTripDynamicJSON(t, src, dst)
+		var got row // reused
+		var rows []row
+		for i := range 2 {
+			require.NoError(t, dst.Scan(i, &got), chType)
+			rows = append(rows, got)
+		}
+		q0, q1 := map[string]any{"a": int64(0)}, map[string]any{"b": int64(1)}
+		require.Equal(t, []row{
+			{q0, map[string]float64{"a": 0}, object(q0), &nested{A: 0}, &q0, map[string]any{"a": int64(0), "a2": int64(0)}},
+			{q1, map[string]float64{"b": 1}, object(q1), &nested{B: 1}, &q1, map[string]any{"a": int64(1), "b2": int64(1)}},
+		}, rows, chType)
+
+		var top map[string]any
+		var named object
+		for i := range 2 {
+			require.NoError(t, dst.Scan(i, &top), chType)
+			require.NoError(t, dst.Scan(i, &named), chType)
+			require.Equal(t, object(top), named, chType)
+		}
+	}
+}
+
+// The paths below a map or pointer add to what the object above has for it.
+func TestJSONScanAddsToObjectAbove(t *testing.T) {
+	type object = map[string]any
+	type nested struct {
+		X int64 `json:"x"`
+		Y int64 `json:"y"`
+	}
+	col := typedJSON(t, "JSON(j JSON, j.m.x Int64, j.p.x Int64)")
+	require.NoError(t, col.AppendAny(object{"j": object{"m": object{"x": int64(2)}, "p": object{"x": int64(3)}}}))
+	col.typedColumns[0].Remove(0)
+	require.NoError(t, col.typedColumns[0].AppendAny(object{"m": object{"y": int64(1)}, "p": object{"y": int64(1)}}))
+	old := &nested{X: 9, Y: 9}
+	var got struct {
+		J struct {
+			M object  `json:"m"`
+			P *nested `json:"p"`
+		} `json:"j"`
+	}
+	got.J.P = old
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, object{"x": int64(2), "y": int64(1)}, got.J.M)
+	require.Equal(t, &nested{X: 3, Y: 1}, got.J.P)
+	require.Equal(t, &nested{X: 9, Y: 9}, old)
+}
+
 // A dotted path next to a whole object is not in the map of that object.
 func TestJSONScanWholeObjectIntoMap(t *testing.T) {
 	type object = map[string]any
