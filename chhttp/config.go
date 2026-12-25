@@ -19,6 +19,9 @@ type Config struct {
 	Database string
 	// User and Password are sent in headers. The user is "default" when empty.
 	User, Password string
+	// Compress is how data is compressed. The server always sends LZ4: the method is that
+	// of inserts.
+	Compress chconn.CompressMethod
 	// Settings are sent with every query.
 	Settings chconn.Settings
 	// HTTPClient sends the requests, for a TLS config, a proxy or a transport of your
@@ -29,9 +32,9 @@ type Config struct {
 
 // ParseConfig reads an address such as
 //
-//	https://user:password@host:8443/database?max_execution_time=60
+//	https://user:password@host:8443/database?compress=lz4&max_execution_time=60
 //
-// The parameters are settings that are sent with every query. The port is that of the
+// compress is none, checksum, lz4 or zstd. The other parameters are settings that are sent with every query. The port is that of the
 // scheme, 80 or 443, when there is none; that of ClickHouse is 8123 or 8443.
 func ParseConfig(dsn string) (*Config, error) {
 	u, err := url.Parse(dsn)
@@ -48,6 +51,18 @@ func ParseConfig(dsn string) (*Config, error) {
 	if err != nil {
 		return nil, errors.New("chhttp: the parameters of the address are not valid")
 	}
+	switch method := params.Get("compress"); method {
+	case "", "none":
+	case "checksum":
+		config.Compress = chconn.CompressChecksum
+	case "lz4":
+		config.Compress = chconn.CompressLZ4
+	case "zstd":
+		config.Compress = chconn.CompressZSTD
+	default:
+		return nil, fmt.Errorf("chhttp: unknown compression method %q", method)
+	}
+	delete(params, "compress")
 	for name, values := range params {
 		config.Settings = append(config.Settings, chconn.Setting{Name: name, Value: values[len(values)-1]})
 	}

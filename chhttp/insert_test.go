@@ -1,0 +1,235 @@
+package chhttp_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3"
+	"github.com/vahid-sohrabloo/chconn/v3/chhttp"
+	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
+)
+
+// compressed returns a client for each method of compression.
+func compressed(t *testing.T) map[string]*chhttp.Client {
+	t.Helper()
+	clients := make(map[string]*chhttp.Client)
+	for _, method := range []string{"none", "checksum", "lz4", "zstd"} {
+		client, err := chhttp.New(os.Getenv("CHX_TEST_HTTP_CONN_STRING") + "/?compress=" + method)
+		require.NoError(t, err)
+		t.Cleanup(client.Close)
+		clients[method] = client
+	}
+	return clients
+}
+
+func table(t *testing.T, client *chhttp.Client, name, columns string) string {
+	t.Helper()
+	name = "test_chhttp_" + name
+	require.NoError(t, client.Exec(t.Context(), "DROP TABLE IF EXISTS "+name))
+	require.NoError(t, client.ExecWithOption(t.Context(), "CREATE TABLE "+name+" ("+columns+") ENGINE = MergeTree ORDER BY tuple()",
+		settings("allow_suspicious_low_cardinality_types=1")))
+	t.Cleanup(func() { client.Exec(context.Background(), "DROP TABLE "+name) })
+	return name
+}
+
+func rowsOf(t *testing.T, client *chhttp.Client, query string) (n uint64) {
+	t.Helper()
+	require.NoError(t, client.QueryRow(t.Context(), "SELECT count() FROM "+query).Scan(&n))
+	return n
+}
+
+func TestInsert(t *testing.T) {
+	for method, client := range compressed(t) {
+		name := table(t, client, "insert", "a UInt64, `b c` String DEFAULT 'x', d DateTime, m UInt64 MATERIALIZED a + 1, l UInt64 ALIAS a")
+		a, b, d := column.New[uint64](), column.NewString(), column.NewDate[types.DateTime]()
+		fill := func(n int) {
+			for i := range n {
+				a.Append(uint64(i))
+				b.Append(fmt.Sprint(i))
+				d.Append(time.Unix(int64(i), 0))
+			}
+		}
+		fill(1000)
+		require.NoError(t, client.Insert(t.Context(), "INSERT INTO "+name+" VALUES", a, b, d), method)
+		require.Zero(t, a.NumRow())
+		require.Equal(t, uint64(1000), rowsOf(t, client, name+" WHERE toString(a) = `b c` AND toUInt32(d) = a AND m = a + 1"))
+
+		// By position in the list, then by name.
+		d.Reset()
+		fill(10)
+		a.SetName(nil)
+		b.SetName(nil)
+		require.NoError(t, client.Insert(t.Context(), "INSERT INTO "+name+" (`b c`, a) SETTINGS max_threads = 1 FORMAT Native;", b, a))
+		a.SetName([]byte("a"))
+		b.SetName([]byte("b c"))
+		fill(10)
+		require.NoError(t, client.Insert(t.Context(), "INSERT INTO default."+name+" (`b c`, a)", a, b))
+		require.Equal(t, uint64(1020), rowsOf(t, client, name+" WHERE toString(a) = `b c`"))
+
+		stmt, err := client.InsertStream(t.Context(), "INSERT INTO "+name+" (a, `b c`) VALUES")
+		require.NoError(t, err)
+		for i := range 5 {
+			require.NoError(t, stmt.Append(uint64(i), "appended"))
+		}
+		require.NoError(t, stmt.Flush(t.Context()))
+		require.Error(t, stmt.Append(uint64(1), "late"))
+		require.Equal(t, uint64(5), rowsOf(t, client, name+" WHERE `b c` = 'appended'"))
+
+		// Many blocks, larger than any buffer.
+		var progress *chconn.Progress
+		options := &chconn.QueryOptions{OnProgress: func(p *chconn.Progress) { progress = p }}
+		stmt, err = client.InsertStreamWithOption(t.Context(), "INSERT INTO "+name+" (a, `b c`) VALUES", options)
+		require.NoError(t, err)
+		for range 5 {
+			a.Reset()
+			b.Reset()
+			fill(200000)
+			require.NoError(t, stmt.Write(t.Context(), a, b))
+		}
+		require.NoError(t, stmt.Flush(t.Context()))
+		require.Equal(t, uint64(1000000), progress.WriterRows)
+		require.Equal(t, uint64(1001020), rowsOf(t, client, name+" WHERE toString(a) = `b c`"))
+
+		// No rows, and a table function.
+		require.NoError(t, client.Insert(t.Context(), "INSERT INTO "+name+" VALUES",
+			column.New[uint64](), column.NewString(), column.NewDate[types.DateTime]()))
+		n := column.New[uint64]()
+		n.Append(1)
+		require.NoError(t, client.Insert(t.Context(), "INSERT INTO FUNCTION null('n UInt64') VALUES", n))
+	}
+}
+
+// The values of a table are the same after they went through columns of the client.
+func TestInsertTypes(t *testing.T) {
+	clients := compressed(t)
+	for _, value := range testTypes {
+		if value == "NULL" { // not for a table
+			continue
+		}
+		client := clients["lz4"]
+		require.NoError(t, client.Exec(t.Context(), "DROP TABLE IF EXISTS test_chhttp_types"))
+		require.NoError(t, client.ExecWithOption(t.Context(),
+			"CREATE TABLE test_chhttp_types ENGINE = Memory AS SELECT "+value+" AS v, number AS n FROM numbers(7)", testSettings))
+		stmt, err := client.Select(t.Context(), "SELECT v, n + 7 AS n FROM test_chhttp_types ORDER BY n")
+		require.NoError(t, err, value)
+		insert, err := client.InsertStream(t.Context(), "INSERT INTO test_chhttp_types VALUES")
+		require.NoError(t, err, value)
+		for stmt.Next() {
+			for i := range stmt.RowsInBlock() {
+				require.NoError(t, insert.Append(stmt.Columns()[0].RowAny(i), stmt.Columns()[1].RowAny(i)), value)
+			}
+		}
+		require.NoError(t, stmt.Err(), value)
+		require.NoError(t, insert.Flush(t.Context()), value)
+		query := "SELECT v FROM test_chhttp_types WHERE n %s 7 ORDER BY n"
+		_, want := valuesOf(t, client, fmt.Sprintf(query, "<"))
+		_, got := valuesOf(t, client, fmt.Sprintf(query, ">="))
+		require.Len(t, got, 7, value)
+		require.Equal(t, want, got, value)
+	}
+	require.NoError(t, clients["lz4"].Exec(t.Context(), "DROP TABLE IF EXISTS test_chhttp_types"))
+}
+
+func TestInsertErrors(t *testing.T) {
+	for method, client := range compressed(t) {
+		name := table(t, client, "errors", "a UInt64, CONSTRAINT small CHECK a < 1000000")
+		a := column.New[uint64]()
+		var chErr *chconn.ChError
+		require.ErrorAs(t, client.Insert(t.Context(), "INSERT INTO no_such_table_chhttp VALUES", a), &chErr)
+		require.Equal(t, chconn.ChErrorUnknownTable, chErr.Code)
+		var notFound *chconn.ColumnNotFoundError
+		require.ErrorAs(t, client.Insert(t.Context(), "INSERT INTO "+name+" (a, b) VALUES", a, a), &notFound)
+		var number *chconn.ColumnNumberWriteError
+		require.ErrorAs(t, client.Insert(t.Context(), "INSERT INTO "+name+" VALUES", a, a), &number)
+		s := column.NewString()
+		s.Append("x")
+		require.Error(t, client.Insert(t.Context(), "INSERT INTO "+name+" VALUES", s))
+
+		// The server refuses a block while more of them are sent.
+		stmt, err := client.InsertStreamWithOption(t.Context(), "INSERT INTO "+name+" VALUES", settings("min_insert_block_size_rows=1000"))
+		require.NoError(t, err)
+		for i := range 2000 {
+			a.Reset()
+			for j := range 10000 {
+				a.Append(uint64(i*10000 + j))
+			}
+			if err = stmt.Write(t.Context(), a); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			err = stmt.Flush(t.Context())
+		}
+		require.ErrorAs(t, err, &chErr, method)
+		require.Equal(t, chconn.ChErrorType(469), chErr.Code, method)
+		require.Error(t, stmt.Write(t.Context(), a))
+
+		// What was not ended is not stored.
+		before := rowsOf(t, client, name)
+		stmt, err = client.InsertStream(t.Context(), "INSERT INTO "+name+" VALUES")
+		require.NoError(t, err)
+		require.NoError(t, stmt.Write(t.Context(), numbers(1000)))
+		stmt.Close()
+		require.Error(t, stmt.Flush(t.Context()))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		stmt, err = client.InsertStream(ctx, "INSERT INTO "+name+" VALUES")
+		require.NoError(t, err)
+		require.NoError(t, stmt.Write(ctx, numbers(1000)))
+		cancel()
+		require.ErrorIs(t, stmt.Flush(ctx), context.Canceled)
+		require.Equal(t, before, rowsOf(t, client, name), method)
+	}
+}
+
+func numbers(n int) *column.Base[uint64] {
+	col := column.New[uint64]()
+	for i := range n {
+		col.Append(uint64(i))
+	}
+	return col
+}
+
+func TestInsertQueries(t *testing.T) {
+	client := compressed(t)["none"]
+	for _, query := range []string{
+		"SELECT 1", "INSERT INTO", "INSERT INTO t VALUES (1)", "INSERT INTO t SELECT 1", "INSERT INTO t (a) SELECT 1",
+		"INSERT INTO t FORMAT CSV",
+		"INSERT INTO t (a + 1) VALUES", "INSERT INTO t (* EXCEPT(a)) VALUES", "INSERT INTO t (a", "INSERT INTO t VALUES; SELECT 1",
+		"INSERT INTO t FROM INFILE 'a' FORMAT Native",
+		"WITH 1 AS a INSERT INTO t VALUES", "INSERT INTO t (`a\\n`) VALUES", "INSERT INTO t FORMAT", "",
+	} {
+		_, err := client.InsertStream(t.Context(), query)
+		require.ErrorContains(t, err, "chhttp: ", query)
+		var chErr *chconn.ChError
+		require.NotErrorAs(t, err, &chErr, query)
+	}
+
+	name := table(t, client, "queries", "`VALUES` UInt64, `it``s` UInt64, n Nested(k UInt64)")
+	for _, query := range []string{
+		"insert into " + name + " (`VALUES`)values", "/* INSERT */ INSERT INTO `" + name + "` (\n\"it`s\" -- VALUES )\n) VALUES ;  ",
+		"INSERT INTO TABLE default . " + name + " (`it``s`) SETTINGS max_threads = 1, log_comment = 'VALUES (1)' -- end",
+	} {
+		require.NoError(t, client.Insert(t.Context(), query, numbers(1)), query)
+	}
+	list := column.New[uint64]().Array()
+	list.Append([]uint64{1, 2})
+	for _, column := range []string{"n.k", "`n.k`", "n.`k`"} {
+		stmt, err := client.InsertStream(t.Context(), "INSERT INTO "+name+" ("+column+") VALUES")
+		require.NoError(t, err, column)
+		require.NoError(t, stmt.Write(t.Context(), list), column)
+		require.NoError(t, stmt.Flush(t.Context()), column)
+	}
+	require.Equal(t, uint64(6), rowsOf(t, client, name))
+}
+
+// The page of a proxy is not an insert that succeeded.
+func TestInsertForeignAnswer(t *testing.T) {
+	require.Error(t, server(t, 200, nil, []byte("<html>login"), false).Insert(t.Context(), "INSERT INTO t VALUES", numbers(1)))
+}

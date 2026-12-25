@@ -55,7 +55,7 @@ func (c *Client) selectStmt(
 		return s
 	}
 	s.raw = resp.Body
-	s.body = newBodyReader(resp)
+	s.body = c.newBodyReader(resp, s.cancel)
 	s.buffer = bufio.NewReader(s.body) // the data of a column passes it by
 	// The server gives what it returns nothing for, such as a CREATE, no format or its own.
 	if format := resp.Header.Get("X-ClickHouse-Format"); format != "" && !strings.EqualFold(format, "Native") {

@@ -4,6 +4,7 @@
 package chhttp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/rowshook"
 )
 
@@ -69,6 +71,11 @@ func NewWithConfig(config *Config) (*Client, error) {
 	if err := checkSettings(config.Settings); err != nil {
 		return nil, err
 	}
+	switch config.Compress {
+	case chconn.CompressNone, chconn.CompressChecksum, chconn.CompressLZ4, chconn.CompressZSTD:
+	default:
+		return nil, fmt.Errorf("chhttp: unknown compression method %#x", byte(config.Compress))
+	}
 	c := &Client{config: *config, url: u}
 	c.config.Settings = slices.Clone(config.Settings)
 	if config.HTTPClient != nil {
@@ -81,6 +88,7 @@ func NewWithConfig(config *Config) (*Client, error) {
 		transport.MaxIdleConns = 0
 		transport.MaxIdleConnsPerHost = 64
 		transport.ReadBufferSize = bufferSize
+		transport.WriteBufferSize = bufferSize
 		c.http = &http.Client{Transport: transport}
 	}
 	// Another host would get the password.
@@ -193,11 +201,29 @@ func withArgs(options *chconn.QueryOptions, args []chconn.Parameter) *chconn.Que
 // send sends a query as the body of a request, and returns the response when it is not an
 // error.
 func (c *Client) send(ctx context.Context, query string, options *chconn.QueryOptions) (*http.Response, error) {
-	if c.closed.Load() {
-		return nil, ErrClosed
-	}
 	if options == nil {
 		options = &chconn.QueryOptions{}
+	}
+	req, err := c.request(ctx, "", strings.NewReader(query), options)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.do(req)
+	if err != nil {
+		return nil, err
+	}
+	if options.OnProgress != nil {
+		options.OnProgress(progress(resp))
+	}
+	return resp, nil
+}
+
+// request returns a request whose body is a query, or the data of the query insert.
+func (c *Client) request(
+	ctx context.Context, insert string, body io.Reader, options *chconn.QueryOptions,
+) (*http.Request, error) {
+	if c.closed.Load() {
+		return nil, ErrClosed
 	}
 	if options.OnProfile != nil || options.OnProfileEvent != nil {
 		return nil, errors.New("chhttp: the server sends no profile over HTTP: OnProfile and OnProfileEvent can't be set")
@@ -207,12 +233,26 @@ func (c *Client) send(ctx context.Context, query string, options *chconn.QueryOp
 	if err != nil {
 		return nil, err
 	}
+	if insert != "" {
+		params.Set("query", insert)
+	}
+	if c.config.Compress != chconn.CompressNone {
+		params.Set("compress", "1")
+		if insert != "" {
+			params.Set("decompress", "1")
+		}
+	}
 	u.RawQuery = params.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(query))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), body)
 	if err != nil {
 		return nil, requestError(err)
 	}
 	c.authorize(req)
+	return req, nil
+}
+
+// do returns the response to req when it is not an error.
+func (c *Client) do(req *http.Request) (*http.Response, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, requestError(err)
@@ -220,10 +260,14 @@ func (c *Client) send(ctx context.Context, query string, options *chconn.QueryOp
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorText)) // what came of it says enough
+		if c.config.Compress != chconn.CompressNone {
+			// An error that comes while the query runs is compressed, after what there was of the result.
+			text, _ := io.ReadAll(readerwriter.NewCompressReader(bytes.NewReader(body)))
+			if at := errorStart.FindAllIndex(text, -1); at != nil {
+				body = text[at[len(at)-1][0]:]
+			}
+		}
 		return nil, responseError(resp.StatusCode, body)
-	}
-	if options.OnProgress != nil {
-		options.OnProgress(progress(resp))
 	}
 	return resp, nil
 }
