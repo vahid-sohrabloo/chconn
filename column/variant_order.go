@@ -45,7 +45,7 @@ func variantOrderErr(columns []ColumnCore, refused []int) error {
 	}
 	for i := range columns {
 		for j := range i {
-			if fits[i] == fitsExact && fits[j] == fitsExact || columns[i].chconnType() == columns[j].chconnType() {
+			if fits[i] == fitsExact && fits[j] == fitsExact || sameOwnType(columns[i], columns[j]) {
 				continue
 			}
 			a, b := typeFit(columns[i], columns[j].Type()), typeFit(columns[j], columns[i].Type())
@@ -67,11 +67,32 @@ type fixedSize interface{ goType() reflect.Type }
 
 func (c *Base[T]) goType() reflect.Type { return c.rtype }
 
+func (c *ArrayBase) listOf() ColumnCore { return c.dataColumn }
+
+// sameOwnType reports whether NewVariant leaves a and b in the order they were given.
+func sameOwnType(a, b ColumnCore) bool {
+	if a.chconnType() == b.chconnType() {
+		return true
+	}
+	fixedA, okA := a.(fixedSize)
+	fixedB, okB := b.(fixedSize)
+	if !okA || !okB {
+		return false
+	}
+	typeA, typeB := fixedA.goType(), fixedB.goType()
+	named := reflect.TypeFor[getCHType]()
+	return typeA.Kind() == typeB.Kind() && typeA.Kind() != reflect.Struct && typeA.Size() == typeB.Size() &&
+		!typeA.Implements(named) && !typeB.Implements(named)
+}
+
 // typeFit returns how well the Go type of col fits a type. It does not look at the
 // header that col has.
 func typeFit(col ColumnCore, chType []byte) int {
 	chType = helper.FilterSimpleAggregate(chType)
 	name, params, _ := bytes.Cut(chType, []byte("("))
+	if list, ok := col.(interface{ listOf() ColumnCore }); ok && helper.IsArray(chType) {
+		return typeFit(list.listOf(), chType[helper.LenArrayStr:len(chType)-1])
+	}
 	fixed, ok := col.(fixedSize)
 	if !ok {
 		own := helper.ServerType([]byte(col.structType()))

@@ -9,6 +9,8 @@ import (
 )
 
 func TestVariantOrder(t *testing.T) {
+	type epoch uint32
+	type tally uint32
 	for _, tc := range []struct {
 		chType  string
 		columns []ColumnCore
@@ -29,6 +31,10 @@ func TestVariantOrder(t *testing.T) {
 			NewMap[string, string](NewString(), NewString()), New[int32]().Array(),
 		}, false},
 		{"Variant(LowCardinality(String), Tuple(Int32, String))", []ColumnCore{NewString().LC(), NewTuple(New[int32](), NewString())}, false},
+		{"Variant(Array(DateTime), Array(Int32))", []ColumnCore{
+			New[uint32]().SetStrict(false).Array(), New[int32]().SetStrict(false).Array(),
+		}, true},
+		{"Variant(DateTime('UTC'), UInt32)", []ColumnCore{New[epoch](), New[tally]()}, false}, // both sort as UInt32
 	} {
 		v := NewVariant(tc.columns...)
 		_ = v.SetColumnHeader(ColumnHeader{ChType: []byte(tc.chType)})
