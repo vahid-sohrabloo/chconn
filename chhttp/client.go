@@ -204,7 +204,7 @@ func (c *Client) send(ctx context.Context, query string, options *chconn.QueryOp
 	if options == nil {
 		options = &chconn.QueryOptions{}
 	}
-	req, err := c.request(ctx, "", strings.NewReader(query), options)
+	req, err := c.request(ctx, query, nil, options)
 	if err != nil {
 		return nil, err
 	}
@@ -218,9 +218,9 @@ func (c *Client) send(ctx context.Context, query string, options *chconn.QueryOp
 	return resp, nil
 }
 
-// request returns a request whose body is a query, or the data of the query insert.
+// request returns a request whose body is a query, or the data for it.
 func (c *Client) request(
-	ctx context.Context, insert string, body io.Reader, options *chconn.QueryOptions,
+	ctx context.Context, query string, data io.Reader, options *chconn.QueryOptions,
 ) (*http.Request, error) {
 	if c.closed.Load() {
 		return nil, ErrClosed
@@ -233,12 +233,15 @@ func (c *Client) request(
 	if err != nil {
 		return nil, err
 	}
-	if insert != "" {
-		params.Set("query", insert)
+	body := data
+	if data == nil {
+		body = strings.NewReader(query)
+	} else {
+		params.Set("query", query)
 	}
 	if c.config.Compress != chconn.CompressNone {
 		params.Set("compress", "1")
-		if insert != "" {
+		if data != nil {
 			params.Set("decompress", "1")
 		}
 	}

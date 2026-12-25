@@ -223,7 +223,7 @@ func TestInsertQueries(t *testing.T) {
 
 	name := table(t, client, "queries", "`VALUES` UInt64, `it``s` UInt64, n Nested(k UInt64)")
 	for _, query := range []string{
-		"insert into " + name + " (`VALUES`)values", "/* INSERT */ INSERT INTO `" + name + "` (\n\"it`s\" -- VALUES )\n) VALUES ;  ",
+		"insert into " + name + " (`VALUES`)values", "/* INSERT /* */ */ INSERT INTO # x\n `" + name + "` (\n\"it`s\" -- VALUES )\n) VALUES ;  ",
 		"INSERT INTO TABLE default . " + name + " (`it``s`) SETTINGS max_threads = 1, log_comment = 'VALUES (1)' -- end",
 	} {
 		require.NoError(t, client.Insert(t.Context(), query, numbers(1)), query)
@@ -237,6 +237,11 @@ func TestInsertQueries(t *testing.T) {
 		require.NoError(t, stmt.Flush(t.Context()), column)
 	}
 	require.Equal(t, uint64(6), rowsOf(t, client, name))
+
+	// The settings and the parameters of an insert are for both of its requests.
+	options := &chconn.QueryOptions{Parameters: chconn.NewParameters(chconn.StringParameter("t", name))}
+	require.NoError(t, client.InsertWithOption(t.Context(), "INSERT INTO {t:Identifier} (`VALUES`) VALUES", options, numbers(1)))
+	require.Equal(t, uint64(7), rowsOf(t, client, name))
 }
 
 type transport func(*http.Request) (*http.Response, error)

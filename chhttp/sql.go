@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 )
 
 // insertQuery is what an INSERT without its data says.
@@ -89,11 +91,8 @@ func (s *scanner) next() {
 		case unicode.IsSpace(r):
 			i += size
 			continue
-		case strings.HasPrefix(rest, "--"):
-			i = endOf(s.query, i, "\n")
-			continue
-		case strings.HasPrefix(rest, "/*"):
-			i = endOf(s.query, i, "*/")
+		case helper.SQLComment(rest) > 0:
+			i += helper.SQLComment(rest)
 			continue
 		}
 		break
@@ -103,19 +102,9 @@ func (s *scanner) next() {
 		s.token = ""
 		return
 	}
-	switch first := s.query[i]; {
-	case first == '\'' || first == '"' || first == '`':
-		for s.end++; s.end < len(s.query); s.end++ {
-			if s.query[s.end] == '\\' {
-				s.end++
-			} else if s.query[s.end] == first {
-				if !strings.HasPrefix(s.query[s.end+1:], s.query[i:i+1]) { // a doubled quote is one
-					break
-				}
-				s.end++
-			}
-		}
-		s.end = min(s.end+1, len(s.query))
+	switch quoted := helper.SQLQuoted(s.query[i:]); {
+	case quoted > 0:
+		s.end += quoted
 	case isWord(s.query[i:]):
 		for s.end < len(s.query) && isWord(s.query[s.end:]) {
 			_, size := utf8.DecodeRuneInString(s.query[s.end:])
@@ -126,13 +115,6 @@ func (s *scanner) next() {
 		s.end += size
 	}
 	s.token = s.query[s.start:s.end]
-}
-
-func endOf(query string, i int, mark string) int {
-	if n := strings.Index(query[i:], mark); n >= 0 {
-		return i + n + len(mark)
-	}
-	return len(query)
 }
 
 func isWord(s string) bool {
