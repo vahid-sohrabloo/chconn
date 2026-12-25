@@ -198,7 +198,17 @@ func hasSize(chType []byte, size int) bool {
 // goTypeOf returns the Go type for the values of a type, or nil for one whose
 // values have no fixed size.
 func goTypeOf(name string, params []byte) reflect.Type {
-	if name != "Decimal" {
+	switch name {
+	case "Decimal":
+	case "Decimal32":
+		return reflect.TypeFor[types.Decimal32]()
+	case "Decimal64":
+		return reflect.TypeFor[types.Decimal64]()
+	case "Decimal128":
+		return reflect.TypeFor[types.Decimal128]()
+	case "Decimal256":
+		return reflect.TypeFor[types.Decimal256]()
+	default:
 		return goTypes[name]
 	}
 	digits, _, _ := bytes.Cut(params, []byte(","))
