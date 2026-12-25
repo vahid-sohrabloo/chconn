@@ -120,6 +120,24 @@ func getStructFieldInfo(t reflect.Type) *structFieldInfo {
 	return info
 }
 
+// takePath reports whether a field at depth has the path: not when an outer struct has
+// a field of that name. It removes the one of a deeper struct, with the paths below it.
+func (out *structFieldInfo) takePath(path string, depth int) bool {
+	index, ok := out.fields[path]
+	if !ok {
+		if index, ok = out.objects[path]; !ok {
+			return true
+		}
+	}
+	if len(index) < depth {
+		return false
+	}
+	for _, taken := range []map[string][]int{out.fields, out.objects} {
+		maps.DeleteFunc(taken, func(p string, _ []int) bool { return p == path || isBelow(p, path) })
+	}
+	return true
+}
+
 func collectStructFields(t reflect.Type, index []int, prefix string, out *structFieldInfo) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
@@ -145,12 +163,17 @@ func collectStructFields(t reflect.Type, index []int, prefix string, out *struct
 		}
 
 		out.jsonValue = out.jsonValue || isJSONValue(f.Type)
+		embedded := f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType
+		if !embedded && !out.takePath(path, len(fieldIndex)) {
+			continue
+		}
+
 		if f.Type == jsonValueType { // its paths are not fields
 			out.fields[path] = fieldIndex
 			continue
 		}
 
-		if f.Anonymous && f.Type.Kind() == reflect.Struct {
+		if embedded {
 			collectStructFields(f.Type, fieldIndex, prefix, out)
 			continue
 		}
