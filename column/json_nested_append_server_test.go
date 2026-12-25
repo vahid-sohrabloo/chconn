@@ -46,36 +46,40 @@ func TestJSONNestedAppendOnServer(t *testing.T) {
 		require.NoError(t, conn.ExecWithOption(ctx, "CREATE TABLE "+table+" (n UInt8, d "+typ+") ENGINE=Memory", o))
 		n, col := column.New[uint8](), column.NewJSON()
 		require.NoError(t, col.SetColumnHeader(column.ColumnHeader{ChType: []byte(typ)}))
-		const read = "concat(toString(d), toString(mapSort(JSONAllPathsWithTypes(d))))"
+		const text = "concat(toString(d), toString(mapSort(JSONAllPathsWithTypes(d))))"
 		var want []string
 		appended := values
 		if strings.Contains(typ, "Int64") { // these paths take no NULL
 			appended = values[1:2]
 		}
 		for i := range appended {
-			text, err := json.Marshal(appended[i])
+			row, err := json.Marshal(appended[i])
 			require.NoError(t, err)
-			want = append(want, selectStrings(t, conn, o, "SELECT "+read+" FROM (SELECT '"+string(text)+"'::"+typ+" AS d)")...)
+			want = append(want, selectStrings(t, conn, o, "SELECT "+text+" FROM (SELECT '"+string(row)+"'::"+typ+" AS d)")...)
 			n.Append(uint8(i))
 			require.NoError(t, col.AppendAny(appended[i]), typ)
 		}
 		require.NoError(t, conn.InsertWithOption(ctx, "INSERT INTO "+table+" (n, d) VALUES", o, n, col), typ)
-		require.Equal(t, want, selectStrings(t, conn, o, "SELECT "+read+" FROM "+table+" ORDER BY n"), typ)
+		require.Equal(t, want, selectStrings(t, conn, o, "SELECT "+text+" FROM "+table+" ORDER BY n"), typ)
 
 		stmt, err := conn.SelectWithOption(ctx, "SELECT d FROM "+table+" ORDER BY n", o, col)
 		require.NoError(t, err)
+		read := 0
 		for stmt.Next() {
-			last := appended[col.NumRow()-1]
-			var got struct {
-				P *nested   `json:"p"`
-				L []nested  `json:"l"`
-				Q []*nested `json:"q"`
+			for i := range col.NumRow() {
+				var got struct {
+					P *nested   `json:"p"`
+					L []nested  `json:"l"`
+					Q []*nested `json:"q"`
+				}
+				require.NoError(t, col.Scan(i, &got), typ)
+				require.Equal(t, appended[read].P, got.P, typ)
+				require.Equal(t, appended[read].L, got.L, typ)
+				require.Equal(t, appended[read].Q, got.Q, typ)
+				read++
 			}
-			require.NoError(t, col.Scan(col.NumRow()-1, &got), typ)
-			require.Equal(t, last.P, got.P, typ)
-			require.Equal(t, last.L, got.L, typ)
-			require.Equal(t, last.Q, got.Q, typ)
 		}
+		require.Equal(t, len(appended), read, typ)
 		require.NoError(t, stmt.Err())
 	}
 	require.NoError(t, conn.Exec(ctx, "DROP TABLE "+table))

@@ -173,7 +173,7 @@ func TestJSONNestedAppendListDepth(t *testing.T) {
 			func(o object) any { return []object{o} },
 			func(o object) any { return [][][]object{{{o}}} },
 		} {
-			row, depth := object{"x": int64(1)}, 0
+			row, depth := object{"x": int64(1), "l": [][][]int64{{{1}}}}, 0
 			src, dst := typedJSON(t, chType), typedJSON(t, chType)
 			for ; depth < 100; depth++ {
 				next := object{"x": wrap(row)}
