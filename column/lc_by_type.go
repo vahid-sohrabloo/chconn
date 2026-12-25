@@ -12,6 +12,7 @@ import (
 // type rtype: a [LowCardinality] for each would be compiled here, with the arrays of it.
 type lowCardinalityAny struct {
 	LowCardinality[any]
+	values *anyColumn
 }
 
 // lowCardinalityNullableAny is lowCardinalityAny for a [LowCardinalityNullable].
@@ -24,6 +25,11 @@ type anyColumn struct {
 	ColumnCore
 	row func(row int) any
 	add func(v any)
+	// addSlice appends the values of a []T to c, and reports whether v is one. With
+	// slice, it is there for the arrays: they check the type once for all values.
+	addSlice func(c *LowCardinality[any], v any) bool
+	// slice returns the values of the keys as a []T.
+	slice func(dict []any, keys []uint32) any
 }
 
 // newAnyColumn returns c as a Column[any]. A nil that is appended is the zero value of T.
@@ -34,6 +40,29 @@ func newAnyColumn[T any](c Column[T]) *anyColumn {
 		add: func(v any) {
 			value, _ := v.(T)
 			c.Append(value)
+		},
+		addSlice: func(c *LowCardinality[any], v any) bool {
+			values, ok := v.([]T)
+			if !ok {
+				return false
+			}
+			c.preHookAppendMulti(len(values))
+			for _, value := range values {
+				key, ok := c.dict[value]
+				if !ok {
+					key = c.dictKey(value)
+				}
+				c.keys = append(c.keys, key)
+			}
+			c.numRow += len(values)
+			return true
+		},
+		slice: func(dict []any, keys []uint32) any {
+			values := make([]T, len(keys))
+			for i, key := range keys {
+				values[i] = dict[key].(T)
+			}
+			return values
 		},
 	}
 }
@@ -63,7 +92,7 @@ func newLowCardinalityByType(dict *anyColumn, rtype reflect.Type, arrayLevel int
 		c.rtype = rtype
 		return newNestedArray(c, rtype, reflect.PointerTo(rtype), rtype, 1, arrayLevel)
 	}
-	c := &lowCardinalityAny{*NewLC[any](dict)}
+	c := &lowCardinalityAny{LowCardinality: *NewLC[any](dict), values: dict}
 	c.rtype = rtype
 	return newNestedArray(c, rtype, rtype, rtype, 1, arrayLevel)
 }

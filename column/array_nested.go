@@ -8,9 +8,9 @@ import (
 )
 
 // nestedArray is an Array of two or three levels, or of a [lowCardinalityAny], that is
-// made from the name of a ClickHouse type. Its values are those of an [Array], [Array2], [Array3], [Array2Nullable] or
-// [Array3Nullable], made with reflect: those four would be compiled for each type of
-// value here, which took a third of the memory of compiling the package.
+// made from the name of a ClickHouse type. Its values are those of an [Array], [Array2],
+// [Array3] or a Nullable one, made with reflect: those would be compiled for each type
+// of value here, which took a third of the memory of compiling the package.
 type nestedArray struct {
 	ArrayBase
 	// value is the type of a row, as [][]T.
@@ -52,6 +52,9 @@ func (c *nestedArray) rowValue(row int, scan bool) (reflect.Value, error) {
 	start, end := c.rowStart(row), c.rowStart(row+1)
 	if start == end {
 		return reflect.Zero(c.row), nil
+	}
+	if lc, ok := c.dataColumn.(*lowCardinalityAny); ok {
+		return reflect.ValueOf(lc.values.slice(lc.readDict, lc.keys[start:end])), nil
 	}
 	val := reflect.MakeSlice(c.row, end-start, end-start)
 	for i := range end - start {
@@ -104,6 +107,13 @@ func (c *nestedArray) appendsExactly(value any) bool {
 func (c *nestedArray) AppendAny(value any) error {
 	if reflect.ValueOf(value).Kind() != reflect.Slice {
 		return fmt.Errorf("AppendAny error: expected %s, got %T", byTypeNames(c.value, c.row), value)
+	}
+	if lc, ok := c.dataColumn.(*lowCardinalityAny); ok {
+		start := lc.numRow
+		if lc.values.addSlice(&lc.LowCardinality, value) {
+			c.AppendLen(lc.numRow - start)
+			return nil
+		}
 	}
 	return c.ArrayBase.AppendAny(value)
 }
