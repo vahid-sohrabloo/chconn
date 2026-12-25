@@ -19,6 +19,7 @@ type lowCardinalityAny struct {
 // lowCardinalityNullableAny is lowCardinalityAny for a [LowCardinalityNullable].
 type lowCardinalityNullableAny struct {
 	LowCardinalityNullable[any]
+	values *anyColumn
 }
 
 // anyColumn is a Column[T] as a Column[any].
@@ -26,11 +27,10 @@ type anyColumn struct {
 	ColumnCore
 	row func(row int) any
 	add func(v any)
-	// addSlice appends the values of a []T to c, and reports whether v is one. With
-	// slice, it is there for the arrays: they check the type once for all values.
-	addSlice func(c *LowCardinality[any], v any) bool
-	// slice returns the values of the keys as a []T.
-	slice func(dict []any, keys []uint32) any
+	// addItems appends the n values from items to c, and readItems sets them to those
+	// of the keys: []T, or with pointers []*T. The values are not made an any.
+	addItems  func(c *LowCardinality[any], items unsafe.Pointer, n int, pointers bool)
+	readItems func(items unsafe.Pointer, dict []any, keys []uint32, pointers bool)
 }
 
 // newAnyColumn returns c as a Column[any]. A nil that is appended is the zero value of T.
@@ -42,30 +42,75 @@ func newAnyColumn[T any](c Column[T]) *anyColumn {
 			value, _ := v.(T)
 			c.Append(value)
 		},
-		addSlice: func(c *LowCardinality[any], v any) bool {
-			values, ok := v.([]T)
-			if !ok {
-				return false
+		addItems: func(c *LowCardinality[any], items unsafe.Pointer, n int, pointers bool) {
+			c.preHookAppendMulti(n)
+			size := unsafe.Sizeof(*new(T))
+			if pointers {
+				size = unsafe.Sizeof(items)
 			}
-			c.preHookAppendMulti(len(values))
-			for _, value := range values {
-				key, ok := c.dict[value]
+			for i := range n {
+				value := (*T)(unsafe.Add(items, uintptr(i)*size))
+				if pointers {
+					value = *(**T)(unsafe.Pointer(value))
+					if value == nil {
+						c.keys = append(c.keys, 0)
+						continue
+					}
+				}
+				key, ok := c.dict[*value]
 				if !ok {
-					key = c.dictKey(value)
+					key = c.dictKey(*value)
+				}
+				if c.nullable {
+					key++
 				}
 				c.keys = append(c.keys, key)
 			}
-			c.numRow += len(values)
-			return true
+			c.numRow += n
 		},
-		slice: func(dict []any, keys []uint32) any {
-			values := make([]T, len(keys))
-			for i, key := range keys {
-				values[i] = dict[key].(T)
+		readItems: func(items unsafe.Pointer, dict []any, keys []uint32, pointers bool) {
+			if !pointers {
+				values := unsafe.Slice((*T)(items), len(keys))
+				for i, key := range keys {
+					values[i], _ = dict[key].(T) // nil in a dictionary that was not read
+				}
+				return
 			}
-			return values
+			values := unsafe.Slice((**T)(items), len(keys))
+			for i, key := range keys {
+				values[i] = nil
+				if key != 0 {
+					value, _ := dict[key].(T)
+					values[i] = &value
+				}
+			}
 		},
 	}
+}
+
+// lowCardinalityItems reads and appends values of a column where they are.
+type lowCardinalityItems struct {
+	col    *LowCardinality[any]
+	values *anyColumn
+}
+
+// lowCardinalityItemsOf returns nil for a column that is not a LowCardinality made here.
+func lowCardinalityItemsOf(col ColumnCore) *lowCardinalityItems {
+	switch c := col.(type) {
+	case *lowCardinalityAny:
+		return &lowCardinalityItems{&c.LowCardinality, c.values}
+	case *lowCardinalityNullableAny:
+		return &lowCardinalityItems{&c.LowCardinality, c.values}
+	}
+	return nil
+}
+
+func (l *lowCardinalityItems) read(items unsafe.Pointer, start, n int, pointers bool) {
+	l.values.readItems(items, l.col.readDict, l.col.keys[start:start+n], pointers)
+}
+
+func (l *lowCardinalityItems) add(items unsafe.Pointer, n int, pointers bool) {
+	l.values.addItems(l.col, items, n, pointers)
 }
 
 // timeScore is that of the Column[T], for a [Variant].
@@ -94,7 +139,7 @@ func (c *anyColumn) AppendMulti(v ...any) {
 // rtype, in so many arrays.
 func newLowCardinalityByType(dict *anyColumn, rtype reflect.Type, arrayLevel int, nullable bool) ColumnCore {
 	if nullable {
-		c := &lowCardinalityNullableAny{*NewLCNullable[any](dict)}
+		c := &lowCardinalityNullableAny{LowCardinalityNullable: *NewLCNullable[any](dict), values: dict}
 		c.rtype = rtype
 		return newNestedArray(c, rtype, reflect.PointerTo(rtype), rtype, 1, arrayLevel)
 	}
@@ -138,6 +183,10 @@ func (c *lowCardinalityNullableAny) AppendAny(value any) error {
 		return nil
 	}
 	if v := reflect.ValueOf(value); v.Kind() == reflect.Pointer {
+		if v.Type().Elem() == c.rtype {
+			c.values.addItems(&c.LowCardinality, v.UnsafePointer(), 1, false)
+			return nil
+		}
 		value = v.Elem().Interface()
 	}
 	if reflect.TypeOf(value) == c.rtype {
@@ -175,11 +224,11 @@ func (c *lowCardinalityNullableAny) Scan(row int, dest any) error {
 			if isNil {
 				target.Elem().SetZero()
 			} else {
-				target.Elem().Set(reflect.ValueOf(c.Row(row)))
+				lowCardinalityItemsOf(c).read(target.UnsafePointer(), row, 1, false)
 			}
 			return nil
 		case reflect.PointerTo(reflect.PointerTo(c.rtype)):
-			target.Elem().Set(reflect.ValueOf(c.RowAny(row)))
+			lowCardinalityItemsOf(c).read(target.UnsafePointer(), row, 1, true)
 			return nil
 		}
 	}
@@ -206,38 +255,26 @@ func (c *lowCardinalityNullableAny) Scan(row int, dest any) error {
 	return scan(dest)
 }
 
-func (c *lowCardinalityAny) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
-	return byTypeField(self, &c.column, t, c.rtype, c.rtype)
-}
-
-func (c *lowCardinalityNullableAny) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
-	access := byTypeField(self, &c.column, t, c.rtype, reflect.PointerTo(c.rtype))
-	if t == c.rtype { // a NULL reads as the value below it
-		access.read = func(p unsafe.Pointer, row int) {
-			value, field := c.Row(row), reflect.NewAt(t, p).Elem()
-			if value == nil { // of a dictionary that was not read
-				field.SetZero()
-				return
-			}
-			field.Set(reflect.ValueOf(value))
-		}
-	}
-	return access
-}
-
-// byTypeField is valueField for a column with the types value and row, see nestedArray.
-func byTypeField(col ColumnCore, base *column, t, value, row reflect.Type) fieldAccess {
-	if t != value && t != row {
+func (c *lowCardinalityAny) fieldAccessFor(_ ColumnCore, t reflect.Type) fieldAccess {
+	if t != c.rtype {
 		return fieldAccess{}
 	}
+	return lowCardinalityItemsOf(c).fieldAccess(false)
+}
+
+func (c *lowCardinalityNullableAny) fieldAccessFor(_ ColumnCore, t reflect.Type) fieldAccess {
+	if t != c.rtype && t != reflect.PointerTo(c.rtype) {
+		return fieldAccess{}
+	}
+	return lowCardinalityItemsOf(c).fieldAccess(t != c.rtype)
+}
+
+func (l *lowCardinalityItems) fieldAccess(pointers bool) fieldAccess {
 	return fieldAccess{
-		read: func(p unsafe.Pointer, row int) {
-			setWithoutPointers(reflect.NewAt(t, p).Elem(), reflect.ValueOf(col.RowAny(row)))
-		},
+		read: func(p unsafe.Pointer, row int) { l.read(p, row, 1, pointers) },
 		add: func(p unsafe.Pointer, _ bool) error {
-			err := col.AppendAny(reflect.NewAt(t, p).Elem().Interface())
-			keepAppendErr(base, err)
-			return err
+			l.add(p, 1, pointers)
+			return nil
 		},
 	}
 }

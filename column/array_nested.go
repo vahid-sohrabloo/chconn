@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"unsafe"
 )
 
 // nestedArray is an Array of two or three levels, or of a [lowCardinalityAny], that is
@@ -17,6 +18,13 @@ type nestedArray struct {
 	value reflect.Type
 	// row is the type that a row is read as: value, or for a Nullable [][]*T.
 	row reflect.Type
+	// valueItems and rowItems read and append the items of a row of these types where
+	// they are in the slice, without an allocation for each.
+	valueItems, rowItems fieldAccess
+	// nulls is nil when the items of a value have none below a NULL.
+	nulls clearNull
+	// lc is not nil for an array of a [lowCardinalityAny] or [lowCardinalityNullableAny].
+	lc *lowCardinalityItems
 }
 
 // newNestedArray returns the column inner in so many arrays, the first of which is of
@@ -32,10 +40,17 @@ func newNestedArray(inner ColumnCore, value, row, item reflect.Type, first, leve
 		if level > 1 {
 			number = strconv.Itoa(level)
 		}
+		items := [2]fieldAccess{inner.fieldAccessFor(inner, value), inner.fieldAccessFor(inner, row)}
+		nulls := newClearNull(inner, row)
+		lc := lowCardinalityItemsOf(inner)
 		value, row = reflect.SliceOf(value), reflect.SliceOf(row)
 		inner = &nestedArray{
-			value: value,
-			row:   row,
+			value:      value,
+			row:        row,
+			valueItems: items[0],
+			rowItems:   items[1],
+			nulls:      nulls,
+			lc:         lc,
 			ArrayBase: ArrayBase{
 				dataColumn:      inner,
 				offsetColumn:    New[uint64](),
@@ -46,51 +61,67 @@ func newNestedArray(inner ColumnCore, value, row, item reflect.Type, first, leve
 	return inner
 }
 
-// rowValue returns a row, of the type c.row. With scan it has the zero value for a NULL
-// further inside; a row with pointers has a nil for it either way.
-func (c *nestedArray) rowValue(row int, scan bool) (reflect.Value, error) {
-	start, end := c.rowStart(row), c.rowStart(row+1)
-	if start == end {
-		return reflect.Zero(c.row), nil
+// readItems reads the n items from start to the slice of type t that is at items. With
+// scan they have the zero value for a NULL.
+func (c *nestedArray) readItems(items unsafe.Pointer, t reflect.Type, start, n int, scan bool) {
+	if c.lc != nil {
+		c.lc.read(items, start, n, t.Elem().Kind() == reflect.Pointer)
+		return
 	}
-	if lc, ok := c.dataColumn.(*lowCardinalityAny); ok {
-		return reflect.ValueOf(lc.values.slice(lc.readDict, lc.keys[start:end])), nil
+	access, size := c.rowItems, t.Elem().Size()
+	if t != c.row {
+		access = c.valueItems
 	}
-	val := reflect.MakeSlice(c.row, end-start, end-start)
-	for i := range end - start {
-		var item any
-		if !scan || c.row != c.value {
-			item = c.dataColumn.RowAny(start + i)
-		} else if err := c.dataColumn.Scan(start+i, &item); err != nil {
-			return val, fmt.Errorf("cannot scan array item %d: %w", start+i, err)
+	for i := range n {
+		item := unsafe.Add(items, uintptr(i)*size)
+		access.read(item, start+i)
+		if scan && c.nulls != nil {
+			c.nulls(item, start+i)
 		}
-		val.Index(i).Set(reflect.ValueOf(item))
 	}
-	return val, nil
+}
+
+// readRow reads a row to the slice of type t at p.
+func (c *nestedArray) readRow(p unsafe.Pointer, t reflect.Type, row int, scan bool) {
+	start, n := c.rowStart(row), c.rowStart(row+1)-c.rowStart(row)
+	dest := reflect.NewAt(t, p).Elem()
+	dest.SetZero()
+	if n == 0 {
+		return
+	}
+	dest.Grow(n)
+	dest.SetLen(n)
+	c.readItems(dest.UnsafePointer(), t, start, n, scan)
+}
+
+func (c *nestedArray) rowAny(row int, scan bool) any {
+	start, n := c.rowStart(row), c.rowStart(row+1)-c.rowStart(row)
+	if n == 0 {
+		return reflect.Zero(c.row).Interface()
+	}
+	val := reflect.MakeSlice(c.row, n, n)
+	c.readItems(val.UnsafePointer(), c.row, start, n, scan)
+	return val.Interface()
 }
 
 // RowAny return the value of given row.
 // NOTE: Row number start from zero
 func (c *nestedArray) RowAny(row int) any {
-	val, _ := c.rowValue(row, false)
-	return val.Interface()
+	return c.rowAny(row, false)
 }
 
 func (c *nestedArray) Scan(row int, dest any) error {
 	target := reflect.ValueOf(dest)
-	_, isScanner := dest.(sql.Scanner)
-	_, isAny := dest.(*any)
-	exact := target.Type() == reflect.PointerTo(c.row)
-	if exact || isAny || isScanner {
-		val, err := c.rowValue(row, true)
-		if err != nil {
-			return err
-		}
-		if isScanner && !exact {
-			return dest.(sql.Scanner).Scan(val.Interface())
-		}
-		target.Elem().Set(val)
+	if target.Type() == reflect.PointerTo(c.row) {
+		c.readRow(target.UnsafePointer(), c.row, row, true)
 		return nil
+	}
+	switch d := dest.(type) {
+	case *any:
+		*d = c.rowAny(row, true)
+		return nil
+	case sql.Scanner:
+		return d.Scan(c.rowAny(row, true))
 	}
 	if err := c.ScanValue(row, target); err != nil {
 		return ErrScanType{destType: target.Type().String(), columnType: "*" + c.row.String()}
@@ -105,41 +136,53 @@ func (c *nestedArray) appendsExactly(value any) bool {
 }
 
 func (c *nestedArray) AppendAny(value any) error {
-	if reflect.ValueOf(value).Kind() != reflect.Slice {
+	v := reflect.ValueOf(value)
+	if v.Kind() != reflect.Slice {
 		return fmt.Errorf("AppendAny error: expected %s, got %T", byTypeNames(c.value, c.row), value)
 	}
-	if lc, ok := c.dataColumn.(*lowCardinalityAny); ok {
-		start := lc.numRow
-		if lc.values.addSlice(&lc.LowCardinality, value) {
-			c.AppendLen(lc.numRow - start)
-			return nil
-		}
+	if t := v.Type(); t == c.value || t == c.row {
+		return c.appendItems(v.UnsafePointer(), t, v.Len())
 	}
 	return c.ArrayBase.AppendAny(value)
 }
 
-func (c *nestedArray) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
-	return byTypeField(self, &c.column, t, c.value, c.row)
+// appendItems appends a row, the slice of type t with n items that are at items, or
+// nothing when one of them is refused.
+func (c *nestedArray) appendItems(items unsafe.Pointer, t reflect.Type, n int) error {
+	if c.lc != nil {
+		c.lc.add(items, n, t.Elem().Kind() == reflect.Pointer)
+		c.AppendLen(n)
+		return nil
+	}
+	access, size := c.rowItems, t.Elem().Size()
+	if t != c.row {
+		access = c.valueItems
+	}
+	start := c.dataColumn.NumRow()
+	for i := range n {
+		if err := access.add(unsafe.Add(items, uintptr(i)*size), access.tries); err != nil {
+			c.dataColumn.Remove(start)
+			return fmt.Errorf("cannot append array item of type %s: %w", t.Elem(), err)
+		}
+	}
+	c.AppendLen(n)
+	return nil
 }
 
-// setWithoutPointers sets dest, a [][]T, to val, which is that or a [][]*T. A nil is
-// the zero value.
-func setWithoutPointers(dest, val reflect.Value) {
-	switch {
-	case dest.Type() == val.Type():
-		dest.Set(val)
-	case val.Kind() == reflect.Pointer:
-		if val.IsNil() {
-			dest.SetZero()
-			return
-		}
-		dest.Set(val.Elem())
-	case val.Len() == 0:
-		dest.SetZero()
-	default:
-		dest.Set(reflect.MakeSlice(dest.Type(), val.Len(), val.Len()))
-		for i := range val.Len() {
-			setWithoutPointers(dest.Index(i), val.Index(i))
-		}
+func (c *nestedArray) fieldAccessFor(_ ColumnCore, t reflect.Type) fieldAccess {
+	if t != c.value && t != c.row {
+		return fieldAccess{}
+	}
+	return fieldAccess{
+		read: func(p unsafe.Pointer, row int) { c.readRow(p, t, row, false) },
+		add: func(p unsafe.Pointer, try bool) error {
+			v := reflect.NewAt(t, p).Elem()
+			err := c.appendItems(v.UnsafePointer(), t, v.Len())
+			if !try {
+				keepAppendErr(&c.column, err)
+			}
+			return err
+		},
+		tries: true,
 	}
 }

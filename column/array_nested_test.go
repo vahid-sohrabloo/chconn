@@ -236,3 +236,68 @@ func TestLowCardinalityByTypeNaN(t *testing.T) {
 	assert.True(t, math.IsNaN(col.RowAny(0).(float64)))
 	assert.Equal(t, 1.5, col.RowAny(1))
 }
+
+// allocsLikeTyped checks that rows of a column made from the name of a type take no more
+// allocations than those of the typed one. A LowCardinality made from a name also has one
+// for each new value of its dictionary, which is not in this.
+func allocsLikeTyped(t *testing.T, chType string, typed ColumnCore, value any) {
+	t.Helper()
+	byName, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+	require.NoError(t, err)
+	var allocs [2][3]float64
+	for i, col := range []ColumnCore{typed, byName} {
+		require.NoError(t, col.AppendAny(value))
+		dest := reflect.New(reflect.TypeOf(col.RowAny(0))).Interface()
+		for j, do := range []func(){
+			func() { _ = col.AppendAny(value) },
+			func() { _ = col.RowAny(0) },
+			func() { _ = col.Scan(0, dest) },
+		} {
+			allocs[i][j] = testing.AllocsPerRun(100, do)
+		}
+	}
+	for j, op := range []string{"AppendAny", "RowAny", "Scan"} {
+		assert.LessOrEqual(t, allocs[1][j], allocs[0][j], "%s of %s", op, chType)
+	}
+}
+
+func TestNestedArrayAllocs(t *testing.T) {
+	x, y := int64(1000), int64(2000)
+	allocsLikeTyped(t, "Array(Array(Int64))", New[int64]().Array().Array(), [][]int64{{x, y}, {x}, {y}})
+	allocsLikeTyped(t, "Array(Array(Array(Int64)))", New[int64]().Array().Array().Array(), [][][]int64{{{x, y}, {x}}, {{y}}})
+	allocsLikeTyped(t, "Array(Array(Nullable(Int64)))", New[int64]().Nullable().Array().Array(), [][]*int64{{&x, nil}, {&y}})
+	allocsLikeTyped(t, "LowCardinality(Int64)", New[int64]().LC(), x)
+	allocsLikeTyped(t, "LowCardinality(Nullable(Int64))", New[int64]().LC().Nullable(), &x)
+	allocsLikeTyped(t, "Array(LowCardinality(Int64))", New[int64]().LC().Array(), []int64{x, y, x})
+	allocsLikeTyped(t, "Array(LowCardinality(Nullable(Int64)))", New[int64]().LC().Nullable().Array(), []*int64{&x, nil, &y})
+	allocsLikeTyped(t, "Array(Array(LowCardinality(Int64)))", New[int64]().LC().Array().Array(), [][]int64{{x, y}, {x}})
+	allocsLikeTyped(t, "Array(Array(String))", NewString().Array().Array(), [][]string{{"a", "b"}, {"c"}})
+}
+
+func TestNestedArrayRefusedItem(t *testing.T) {
+	col, err := ColumnByType([]byte("Array(Array(Array(Dynamic)))"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	require.NoError(t, col.AppendAny([][][]any{{{"a"}}}))
+	require.Error(t, col.AppendAny([][][]any{{{"b"}, {"c", make(chan int)}}}))
+	require.Equal(t, 1, col.NumRow())
+	require.NoError(t, col.ValidateInsert(), "the refused row leaves no error")
+	require.NoError(t, col.AppendAny([][][]any{{{"d"}}}))
+	assert.Equal(t, [][][]any{{{"d"}}}, col.RowAny(1))
+}
+
+func TestNestedArrayRowBelowNull(t *testing.T) {
+	const chType = "Array(Array(Nullable(FixedString(2))))"
+	type row struct{ A [][]string }
+	byName, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+	require.NoError(t, err)
+	for _, col := range []ColumnCore{NewFixedString(2).Nullable().Array().Array(), byName} {
+		require.NoError(t, col.SetColumnHeader(ColumnHeader{ChType: []byte(chType)}))
+		ab := "ab"
+		require.NoError(t, col.AppendAny([][]*string{{&ab, nil}}))
+		tuple := NewTupleOf[row](col)
+		assert.Equal(t, row{[][]string{{"ab", "\x00\x00"}}}, tuple.Row(0), "%T", col)
+		var got row
+		require.NoError(t, tuple.Scan(0, &got))
+		assert.Equal(t, row{[][]string{{"ab", ""}}}, got, "%T", col)
+	}
+}
