@@ -1382,9 +1382,10 @@ func (c *JSON) tryAppend(v any) error {
 }
 
 func (c *JSON) canAppend(value any) bool {
+	takesObjects := !c.isStringSerialization() || c.jsonStrings.NumRow() == 0 // see ensureObjectMode
 	switch value.(type) {
 	case *JSONValue, JSONValue, map[string]any:
-		return true
+		return takesObjects
 	}
 
 	rv := reflect.ValueOf(value)
@@ -1392,7 +1393,7 @@ func (c *JSON) canAppend(value any) bool {
 		rv = rv.Elem()
 	}
 	if rv.Kind() == reflect.Struct {
-		return true
+		return takesObjects
 	}
 
 	if c.serializationVersion == jsonUnsetSerializationVersion || c.rows == 0 ||
