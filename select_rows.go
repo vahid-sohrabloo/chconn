@@ -2,7 +2,6 @@ package chconn
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"reflect"
 	"strings"
@@ -190,7 +189,8 @@ func (r *baseRows) Scan(dest ...any) error {
 			continue
 		}
 		if v := reflect.ValueOf(dst); v.Kind() == reflect.Pointer && v.IsNil() {
-			if _, ok := dst.(sql.Scanner); !ok {
+			// A sql.Scanner is called, as it can be one that takes a nil.
+			if _, ok := dst.(interface{ Scan(value any) error }); !ok {
 				err := ScanArgError{ColumnIndex: i, Err: fmt.Errorf("destination is a nil pointer of type %T", dst)}
 				r.fatal(err)
 				return err

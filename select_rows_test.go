@@ -1077,8 +1077,6 @@ func (*calledOnNil) Scan(any) error { return nil }
 
 func TestScanNilPointer(t *testing.T) {
 	t.Parallel()
-	conn := getConnection(t)
-	defer conn.Close()
 	query := "SELECT toInt64(1), 'a', [1], toNullable(2)"
 	for _, dest := range [][]any{
 		{(*int64)(nil), nil, nil, nil},
@@ -1087,10 +1085,13 @@ func TestScanNilPointer(t *testing.T) {
 		{nil, nil, nil, (**uint8)(nil)},
 		{(*any)(nil), nil, nil, nil},
 	} {
+		conn := getConnection(t) // an error of Scan closes it
 		var err error
 		require.NotPanics(t, func() { err = conn.QueryRow(context.Background(), query).Scan(dest...) })
 		require.ErrorContains(t, err, "nil pointer")
 	}
+	conn := getConnection(t)
+	defer conn.Close()
 	require.NoError(t, conn.QueryRow(context.Background(), query).Scan(nil, nil, nil, nil), "nil skips the value")
 	require.NoError(t, conn.QueryRow(context.Background(), query).Scan((*calledOnNil)(nil), nil, nil, nil))
 }
