@@ -186,3 +186,52 @@ func TestDynamicOfTwoSharedVariants(t *testing.T) {
 	require.ErrorContains(t, NewDynamic(New[uint8](), NewSharedVariant(), NewSharedVariant()).ValidateInsert(), "one SharedVariant")
 	require.NoError(t, NewDynamic(New[uint8](), NewSharedVariant()).ValidateInsert())
 }
+
+// The server writes a space after the comma, a type made by hand may not.
+func TestDateTime64TypeWithoutSpace(t *testing.T) {
+	for _, chType := range []string{"DateTime64(3,'Asia/Tokyo')", "DateTime64( 3 , 'Asia/Tokyo' )"} {
+		byType, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+		require.NoError(t, err, chType)
+		header := NewDate[types.DateTime64]()
+		setType(t, header, chType)
+		inside := NewDate[types.DateTime64]()
+		setType(t, inside.Array(), "Array("+chType+")")
+		for _, c := range []*Date[types.DateTime64]{byType.(*Date[types.DateTime64]), header, inside} {
+			assert.Equal(t, "Asia/Tokyo", c.Location().String(), chType)
+			assert.Equal(t, 3, c.precision, chType)
+		}
+	}
+}
+
+func TestDecimalTypeWithoutSpace(t *testing.T) {
+	for _, chType := range []string{"Decimal(18,2)", "Decimal( 18 , 2 )"} {
+		byType, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+		require.NoError(t, err, chType)
+		for _, col := range []ColumnCore{byType, New[types.Decimal64]()} {
+			setType(t, col, chType)
+			require.NoError(t, col.AppendAny(types.Decimal64(125)))
+			assert.Equal(t, `"1.25"`, string(col.ToJSON(0, false, nil)), chType)
+		}
+	}
+}
+
+func TestFixedStringTypeWithSpaces(t *testing.T) {
+	const chType = "FixedString( 3 )"
+	byType, err := ColumnByType([]byte(chType), 0, false, false, "")
+	require.NoError(t, err)
+	for _, col := range []ColumnCore{byType, NewFixedString(3), New[[3]byte]()} {
+		setType(t, col, chType)
+	}
+}
+
+// Digits that no server has would index past the powers of ten later.
+func TestDigitsOutOfRange(t *testing.T) {
+	for _, chType := range []string{"DateTime64(10, 'UTC')", "DateTime64(-1)"} {
+		_, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
+		require.ErrorContains(t, err, "between 0 and 9", chType)
+		require.ErrorContains(t, NewDate[types.DateTime64]().SetColumnHeader(ColumnHeader{ChType: []byte(chType)}), "between 0 and 9", chType)
+	}
+	for _, chType := range []string{"Decimal(9, -1)", "Decimal(9, 10)"} {
+		require.ErrorContains(t, New[types.Decimal32]().SetColumnHeader(ColumnHeader{ChType: []byte(chType)}), "invalid scale", chType)
+	}
+}

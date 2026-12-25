@@ -824,7 +824,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		c.SetType(chType)
 		return c, nil
 	case helper.IsFixedString(chType):
-		strLen, err := strconv.Atoi(string(chType[helper.FixedStringStrLen : len(chType)-1]))
+		strLen, err := strconv.Atoi(string(bytes.TrimSpace(chType[helper.FixedStringStrLen : len(chType)-1])))
 		if err != nil {
 			return nil, fmt.Errorf("invalid fixed string length: %s: %w", string(chType), err)
 		}
@@ -856,18 +856,19 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		col.SetType(chType)
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 	case helper.IsDateTime64(chType):
-		params := bytes.Split(chType[helper.DateTime64StrLen:len(chType)-1], []byte(", "))
-		if len(params) == 0 || len(params[0]) == 0 {
+		digits, zone := typeParams(chType, helper.DateTime64StrLen)
+		if len(digits) == 0 {
 			return nil, fmt.Errorf("DateTime64 invalid params: precision is required: %s", string(chType))
 		}
-		precision, err := strconv.Atoi(string(params[0]))
+		precision, err := strconv.Atoi(string(digits))
 		if err != nil {
 			return nil, fmt.Errorf("DateTime64 invalid precision (%s): %w", string(chType), err)
 		}
-		col := NewDate[types.DateTime64]()
-		if len(params) > 1 {
-			col.typeZone = strings.Trim(string(params[1]), "'")
+		if precision < 0 || precision > 9 {
+			return nil, fmt.Errorf("DateTime64 invalid precision (%s): it should be between 0 and 9", string(chType))
 		}
+		col := NewDate[types.DateTime64]()
+		col.typeZone = strings.Trim(string(zone), "'")
 		col.serverLoc, _ = time.LoadLocation(serverTimeZone)
 		col.setTypeZone()
 		col.setPrecision(precision)
@@ -875,8 +876,8 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		return elemOfDate(col, arrayLevel, nullable, lc), nil
 
 	case helper.IsDecimal(chType):
-		params := bytes.Split(chType[helper.DecimalStrLen:len(chType)-1], []byte(", "))
-		precision, _ := strconv.Atoi(string(params[0]))
+		digits, _ := typeParams(chType, helper.DecimalStrLen)
+		precision, _ := strconv.Atoi(string(digits))
 
 		if precision <= 9 {
 			c := elemOfBase(New[types.Decimal32](), arrayLevel, nullable, lc)
