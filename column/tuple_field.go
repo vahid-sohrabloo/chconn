@@ -142,8 +142,13 @@ func rowType(row reflect.Value) reflect.Type {
 
 // fieldTypes names the types of the values of a column, for an error.
 func fieldTypes(col ColumnCore) string {
-	if c, ok := col.(*nestedArray); ok {
-		return c.typeNames()
+	switch c := col.(type) {
+	case *nestedArray:
+		return byTypeNames(c.value, c.row)
+	case *lowCardinalityAny:
+		return byTypeNames(c.rtype, c.rtype)
+	case *lowCardinalityNullableAny:
+		return byTypeNames(c.rtype, reflect.PointerTo(c.rtype))
 	}
 	v := reflect.ValueOf(col)
 	row, rowP := rowType(v.MethodByName("Row")), rowType(v.MethodByName("RowP"))

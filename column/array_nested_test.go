@@ -1,6 +1,8 @@
 package column
 
 import (
+	"bytes"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -18,14 +20,18 @@ func (k *keepScanned) Scan(v any) error {
 	return nil
 }
 
-// sameArrays appends rows to a column made from the name of a type and to the typed one,
+// sameAsTyped appends rows to a column made from the name of a type and to the typed one,
 // and checks that they do the same with them.
-func sameArrays(t *testing.T, chType string, typed ColumnCore, field reflect.Type, rows ...any) {
+func sameAsTyped(t *testing.T, chType string, typed ColumnCore, field reflect.Type, rows ...any) {
 	t.Helper()
 	t.Run(chType, func(t *testing.T) {
 		byName, err := ColumnByType([]byte(chType), 0, false, false, "UTC")
 		require.NoError(t, err)
-		require.IsType(t, &nestedArray{}, byName)
+		switch byName.(type) {
+		case *nestedArray, *lowCardinalityAny, *lowCardinalityNullableAny:
+		default:
+			t.Fatalf("made a %T", byName)
+		}
 		typed.SetType([]byte(chType))
 		assert.Equal(t, typed.chconnType(), byName.chconnType())
 
@@ -58,7 +64,7 @@ func sameArrays(t *testing.T, chType string, typed ColumnCore, field reflect.Typ
 			} {
 				wantDest, gotDest := reflect.New(dest), reflect.New(dest)
 				wantErr, gotErr := typed.Scan(row, wantDest.Interface()), byName.Scan(row, gotDest.Interface())
-				assert.Equal(t, wantErr, gotErr, "Scan into %s", dest)
+				assert.Equal(t, wantErr == nil, gotErr == nil, "Scan into %s: %v, %v", dest, wantErr, gotErr)
 				assert.Equal(t, wantDest.Interface(), gotDest.Interface(), "Scan into %s", dest)
 			}
 
@@ -70,6 +76,22 @@ func sameArrays(t *testing.T, chType string, typed ColumnCore, field reflect.Typ
 			if field == reflect.TypeOf(want) {
 				assert.Equal(t, want, byName.RowAny(byName.NumRow()-1))
 			}
+			byName.Remove(typed.NumRow())
+		}
+
+		for i, change := range []func(c ColumnCore){
+			func(ColumnCore) {},
+			func(c ColumnCore) { c.Delete(0, 1) },
+			func(c ColumnCore) { c.Remove(1) },
+			func(c ColumnCore) { c.Reset(); _ = c.AppendAny(rows[0]) },
+		} {
+			change(typed)
+			change(byName)
+			var want, got bytes.Buffer
+			_, wantErr := typed.WriteTo(&want)
+			_, gotErr := byName.WriteTo(&got)
+			assert.Equal(t, wantErr, gotErr)
+			assert.Equal(t, want.Bytes(), got.Bytes(), "change %d", i)
 		}
 	})
 }
@@ -79,25 +101,26 @@ func TestNestedArrayIsLikeTyped(t *testing.T) {
 	date := NewDate[types.DateTime]()
 	date.SetLocation(time.UTC)
 	at := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
-	sameArrays(t, "Array(Array(Int64))", New[int64]().Array().Array(), reflect.TypeFor[[][]int64](),
+	sameAsTyped(t, "Array(Array(Int64))", New[int64]().Array().Array(), reflect.TypeFor[[][]int64](),
 		[][]int64{{1, 2}, {}, {3}}, [][]int64{}, [][]int64(nil), [][]int64{nil}, []any{[]int64{4}, []any{int64(5)}})
-	sameArrays(t, "Array(Array(Array(Int64)))", New[int64]().Array().Array().Array(), reflect.TypeFor[[][][]int64](),
+	sameAsTyped(t, "Array(Array(Array(Int64)))", New[int64]().Array().Array().Array(), reflect.TypeFor[[][][]int64](),
 		[][][]int64{{{1}, {}}, {}, nil, {{2, 3}}}, [][][]int64{}, []any{[][]int64{{4}}})
-	sameArrays(t, "Array(Array(Nullable(Int64)))", New[int64]().Nullable().Array().Array(), reflect.TypeFor[[][]int64](),
+	sameAsTyped(t, "Array(Array(Nullable(Int64)))", New[int64]().Nullable().Array().Array(), reflect.TypeFor[[][]int64](),
 		[][]*int64{{&one, nil}, {}, {&two}}, [][]int64{{1}, {2, 3}}, [][]*int64{}, [][]*int64{nil})
-	sameArrays(t, "Array(Array(Nullable(Int64)))", New[int64]().Nullable().Array().Array(), reflect.TypeFor[[][]*int64](),
+	sameAsTyped(t, "Array(Array(Nullable(Int64)))", New[int64]().Nullable().Array().Array(), reflect.TypeFor[[][]*int64](),
 		[][]*int64{{&one, nil}, {}, {&two}}, [][]int64{{1}, {2, 3}})
-	sameArrays(t, "Array(Array(Array(Nullable(Int64))))", New[int64]().Nullable().Array().Array().Array(), reflect.TypeFor[[][][]*int64](),
+	sameAsTyped(t, "Array(Array(Array(Nullable(Int64))))", New[int64]().Nullable().Array().Array().Array(), reflect.TypeFor[[][][]*int64](),
 		[][][]*int64{{{&one, nil}, {}}, {}, {{&two}}}, [][][]int64{{{1}}})
-	sameArrays(t, "Array(Array(String))", NewString().Array().Array(), reflect.TypeFor[[][]string](),
+	sameAsTyped(t, "Array(Array(String))", NewString().Array().Array(), reflect.TypeFor[[][]string](),
 		[][]string{{"a", ""}, {"b"}}, [][]string{})
-	sameArrays(t, "Array(Array(LowCardinality(Nullable(String))))", NewString().LC().Nullable().Array().Array(), reflect.TypeFor[[][]string](),
+	sameAsTyped(t, "Array(Array(LowCardinality(Nullable(String))))", NewString().LC().Nullable().Array().Array(),
+		reflect.TypeFor[[][]string](),
 		[][]string{{"a", ""}, {"b"}}, [][]string{})
-	sameArrays(t, "Array(Array(DateTime('UTC')))", date.Array().Array(), reflect.TypeFor[[][]time.Time](),
+	sameAsTyped(t, "Array(Array(DateTime('UTC')))", date.Array().Array(), reflect.TypeFor[[][]time.Time](),
 		[][]time.Time{{at}, {}})
-	sameArrays(t, "Array(Array(FixedString(2)))", NewFixedString(2).Array().Array(), reflect.TypeFor[[][]string](),
+	sameAsTyped(t, "Array(Array(FixedString(2)))", NewFixedString(2).Array().Array(), reflect.TypeFor[[][]string](),
 		[][]string{{"ab", "cd"}, {}})
-	sameArrays(t, "Array(Array(Dynamic))", NewDynamic().Array().Array(), reflect.TypeFor[[][]any](),
+	sameAsTyped(t, "Array(Array(Dynamic))", NewDynamic().Array().Array(), reflect.TypeFor[[][]any](),
 		[][]any{{int64(1), "a"}, {}})
 }
 
@@ -119,4 +142,44 @@ func TestNestedArrayErrorsNameTheTypes(t *testing.T) {
 	assert.EqualError(t, col.AppendAny(7), "AppendAny error: expected [][]int64 or [][]*int64, got int")
 	tuple := NewTupleOf[struct{ A []int64 }](col)
 	assert.ErrorContains(t, tuple.ValidateInsert(), "[][]int64 or [][]*int64")
+}
+
+func TestLowCardinalityByTypeIsLikeTyped(t *testing.T) {
+	one, two := int64(1), int64(2)
+	at := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	date := func() *Date[types.DateTime] {
+		d := NewDate[types.DateTime]()
+		d.SetLocation(time.UTC)
+		return d
+	}
+	sameAsTyped(t, "LowCardinality(Int64)", New[int64]().LC(), reflect.TypeFor[int64](),
+		int64(1), int64(2), int64(1), int64(0))
+	sameAsTyped(t, "LowCardinality(Float64)", New[float64]().LC(), reflect.TypeFor[float64](),
+		0.0, math.Copysign(0, -1), math.Inf(1), 1.5, 1.5)
+	sameAsTyped(t, "LowCardinality(DateTime('UTC'))", date().LC(), reflect.TypeFor[time.Time](),
+		at, at.Add(time.Hour), at, at.Add(time.Nanosecond))
+	sameAsTyped(t, "LowCardinality(Nullable(Int64))", New[int64]().LC().Nullable(), reflect.TypeFor[int64](),
+		&one, nil, int64(0), &two, (*int64)(nil), int64(1))
+	sameAsTyped(t, "LowCardinality(Nullable(Int64))", New[int64]().LC().Nullable(), reflect.TypeFor[*int64](),
+		nil, &one, &two)
+	sameAsTyped(t, "LowCardinality(Nullable(DateTime('UTC')))", date().LC().Nullable(), reflect.TypeFor[*time.Time](),
+		at, nil, &at)
+	sameAsTyped(t, "Array(LowCardinality(Int64))", New[int64]().LC().Array(), reflect.TypeFor[[]int64](),
+		[]int64{1, 2, 1}, []int64{}, []int64(nil), []any{int64(3)})
+	sameAsTyped(t, "Array(LowCardinality(Nullable(Int64)))", New[int64]().LC().Nullable().Array(), reflect.TypeFor[[]*int64](),
+		[]*int64{&one, nil}, []int64{1, 0}, []*int64{})
+	sameAsTyped(t, "Array(Array(LowCardinality(Int64)))", New[int64]().LC().Array().Array(), reflect.TypeFor[[][]int64](),
+		[][]int64{{1, 2}, {}}, [][]int64{})
+}
+
+func TestLowCardinalityByTypeNaN(t *testing.T) {
+	col, err := ColumnByType([]byte("LowCardinality(Float64)"), 0, false, false, "UTC")
+	require.NoError(t, err)
+	require.NoError(t, col.AppendAny(math.NaN()))
+	require.NoError(t, col.AppendAny(1.5))
+	require.Error(t, col.AppendAny([]int{1}))
+	require.Error(t, col.AppendAny(nil))
+	assert.Equal(t, 2, col.NumRow())
+	assert.True(t, math.IsNaN(col.RowAny(0).(float64)))
+	assert.Equal(t, 1.5, col.RowAny(1))
 }

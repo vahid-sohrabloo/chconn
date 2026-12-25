@@ -556,9 +556,9 @@ func (c *LowCardinality[T]) ReadHeader(r *readerwriter.Reader, serverInfo *share
 
 func (c *LowCardinality[T]) chconnType() string {
 	if c.nullable {
-		return "column.LowCardinalityNullable[" + reflect.TypeFor[T]().String() + "]"
+		return "column.LowCardinalityNullable[" + c.rtype.String() + "]"
 	}
-	return "column.LowCardinality[" + reflect.TypeFor[T]().String() + "]"
+	return "column.LowCardinality[" + c.rtype.String() + "]"
 }
 
 func (c *LowCardinality[T]) valuesColumn() ColumnCore {

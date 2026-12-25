@@ -323,7 +323,7 @@ func (c *Base[T]) HeaderWriter(w *readerwriter.Writer) {
 
 func elemOfBase[T BaseType](c *Base[T], arrayLevel int, nullable, lc bool) ColumnCore {
 	if lc {
-		return elemOfLowCardinality(c.LowCardinality(), arrayLevel, nullable)
+		return newLowCardinalityByType(newAnyColumn[T](c), reflect.TypeFor[T](), arrayLevel, nullable)
 	}
 	if nullable {
 		return elemOfBaseNullable(c.Nullable(), arrayLevel)

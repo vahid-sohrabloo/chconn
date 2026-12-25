@@ -423,7 +423,7 @@ func (c *Date[T]) LowCardinality[R interface{ *LowCardinality[time.Time] }]() R 
 
 func elemOfDate[T DateType[T]](c *Date[T], arrayLevel int, nullable, lc bool) ColumnCore {
 	if lc {
-		return elemOfLowCardinality(c.LowCardinality(), arrayLevel, nullable)
+		return newLowCardinalityByType(newAnyColumn[time.Time](c), reflect.TypeFor[time.Time](), arrayLevel, nullable)
 	}
 	if nullable {
 		return elemOfDateNullable(c.Nullable(), arrayLevel)

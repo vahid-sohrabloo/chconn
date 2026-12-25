@@ -4,11 +4,11 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
-	"unsafe"
+	"strconv"
 )
 
-// nestedArray is an Array of two or three levels that is made from the name of a
-// ClickHouse type. Its values are those of an [Array2], [Array3], [Array2Nullable] or
+// nestedArray is an Array of two or three levels, or of a [lowCardinalityAny], that is
+// made from the name of a ClickHouse type. Its values are those of an [Array], [Array2], [Array3], [Array2Nullable] or
 // [Array3Nullable], made with reflect: those four would be compiled for each type of
 // value here, which took a third of the memory of compiling the package.
 type nestedArray struct {
@@ -19,14 +19,19 @@ type nestedArray struct {
 	row reflect.Type
 }
 
-// newNestedArray returns an array of the array inner in so many more levels. The rows
-// of inner have the types value and row, see nestedArray, and its items the type item.
-func newNestedArray(inner ColumnCore, value, row, item reflect.Type, levels int) ColumnCore {
+// newNestedArray returns the column inner in so many arrays, the first of which is of
+// the level first. The rows of inner have the types value and row, see nestedArray, and
+// the items of the arrays the type item.
+func newNestedArray(inner ColumnCore, value, row, item reflect.Type, first, levels int) ColumnCore {
 	nullable := ""
 	if value != row {
 		nullable = "Nullable"
 	}
-	for level := range levels {
+	for level := first; level < first+levels; level++ {
+		number := ""
+		if level > 1 {
+			number = strconv.Itoa(level)
+		}
 		value, row = reflect.SliceOf(value), reflect.SliceOf(row)
 		inner = &nestedArray{
 			value: value,
@@ -34,14 +39,15 @@ func newNestedArray(inner ColumnCore, value, row, item reflect.Type, levels int)
 			ArrayBase: ArrayBase{
 				dataColumn:      inner,
 				offsetColumn:    New[uint64](),
-				arrayChconnType: fmt.Sprintf("column.Array%d%s[%s]", level+2, nullable, item),
+				arrayChconnType: fmt.Sprintf("column.Array%s%s[%s]", number, nullable, item),
 			},
 		}
 	}
 	return inner
 }
 
-// rowValue returns a row, of the type c.row. With scan it has the zero value for a NULL.
+// rowValue returns a row, of the type c.row. With scan it has the zero value for a NULL
+// further inside; a row with pointers has a nil for it either way.
 func (c *nestedArray) rowValue(row int, scan bool) (reflect.Value, error) {
 	start, end := c.rowStart(row), c.rowStart(row+1)
 	if start == end {
@@ -50,7 +56,7 @@ func (c *nestedArray) rowValue(row int, scan bool) (reflect.Value, error) {
 	val := reflect.MakeSlice(c.row, end-start, end-start)
 	for i := range end - start {
 		var item any
-		if !scan {
+		if !scan || c.row != c.value {
 			item = c.dataColumn.RowAny(start + i)
 		} else if err := c.dataColumn.Scan(start+i, &item); err != nil {
 			return val, fmt.Errorf("cannot scan array item %d: %w", start+i, err)
@@ -95,36 +101,15 @@ func (c *nestedArray) appendsExactly(value any) bool {
 	return reflect.TypeOf(value) == c.value && c.canAppend(value)
 }
 
-// typeNames names the types of a row, for an error.
-func (c *nestedArray) typeNames() string {
-	if c.value == c.row {
-		return c.value.String()
-	}
-	return fmt.Sprintf("%s or %s", c.value, c.row)
-}
-
 func (c *nestedArray) AppendAny(value any) error {
 	if reflect.ValueOf(value).Kind() != reflect.Slice {
-		return fmt.Errorf("AppendAny error: expected %s, got %T", c.typeNames(), value)
+		return fmt.Errorf("AppendAny error: expected %s, got %T", byTypeNames(c.value, c.row), value)
 	}
 	return c.ArrayBase.AppendAny(value)
 }
 
 func (c *nestedArray) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
-	if t != c.value && t != c.row {
-		return fieldAccess{}
-	}
-	return fieldAccess{
-		read: func(p unsafe.Pointer, row int) {
-			val, _ := c.rowValue(row, false)
-			setWithoutPointers(reflect.NewAt(t, p).Elem(), val)
-		},
-		add: func(p unsafe.Pointer, _ bool) error {
-			err := c.AppendAny(reflect.NewAt(t, p).Elem().Interface())
-			keepAppendErr(&c.column, err)
-			return err
-		},
-	}
+	return byTypeField(self, &c.column, t, c.value, c.row)
 }
 
 // setWithoutPointers sets dest, a [][]T, to val, which is that or a [][]*T. A nil is
