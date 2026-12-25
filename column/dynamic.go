@@ -44,7 +44,8 @@ type Dynamic struct {
 	zone          string // of the server the header was read from
 	// headerSet says that HeaderWriter made variant of the appended rows, and that
 	// none of these rows were removed since.
-	headerSet bool
+	headerSet  bool
+	headerRows int // the rows of that variant
 	// asShared has the members whose values WriteTo sends as shared ones; it is
 	// empty when there are none.
 	asShared         []bool
@@ -805,6 +806,7 @@ func (c *Dynamic) HeaderWriter(w *readerwriter.Writer) {
 			c.variant.discriminators.Append(col.getLocationInParent())
 		}
 		c.headerSet = true
+		c.headerRows = len(c.discriminatorsAppend)
 	}
 
 	clear(c.sent)
@@ -850,7 +852,8 @@ func (c *Dynamic) Remove(n int) {
 	if c.NumRow() == 0 || c.NumRow() <= n {
 		return
 	}
-	c.headerSet = false
+	afterHeader := c.headerSet && n >= c.headerRows
+	c.headerSet = afterHeader
 	if c.withDynamicColumn && !c.readMode {
 		// Count how many rows to keep per sub-column (entries before index n)
 		keepCount := make(map[ColumnCore]int, len(c.columnsAppend))
@@ -867,6 +870,10 @@ func (c *Dynamic) Remove(n int) {
 			if keepCount[col] == 0 && !c.inHeader(col) {
 				delete(c.columnsAppend, rtype) // the header names the types
 			}
+		}
+		if afterHeader {
+			// The members of the header have added the rows after it.
+			c.variant.discriminators.Remove(c.headerRows)
 		}
 		return
 	}
