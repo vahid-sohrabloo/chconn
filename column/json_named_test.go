@@ -1,6 +1,7 @@
 package column
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -61,4 +62,45 @@ func TestJSONNamedTypeWithOwnValue(t *testing.T) {
 		}{1}), chType)
 		require.Zero(t, c.NumRow())
 	}
+}
+
+type (
+	checkedCode string
+	checkedInt  int64
+	ownLabel    string
+)
+
+func (*checkedCode) Scan(any) error           { return errors.New("bad code") }
+func (*checkedInt) Scan(any) error            { return errors.New("bad number") }
+func (ownLabel) MarshalText() ([]byte, error) { return []byte("label"), nil }
+
+// Scan does not go around the Scan method of a named type.
+func TestJSONNamedTypeWithScan(t *testing.T) {
+	for _, chType := range []string{"JSON", "JSON(x String)"} {
+		c := typedJSON(t, chType)
+		require.NoError(t, c.AppendAny(map[string]any{"x": "bad"}))
+		var p struct {
+			X *checkedCode `json:"x"`
+		}
+		require.Error(t, c.Scan(0, &p), chType)
+		var v struct {
+			X checkedCode `json:"x"`
+		}
+		require.Error(t, c.Scan(0, &v), chType)
+		var m map[string]checkedCode
+		require.Error(t, c.Scan(0, &m), chType)
+	}
+	c := typedJSON(t, "JSON")
+	require.NoError(t, c.AppendAny(map[string]any{"x": int64(1)}))
+	var m map[string]checkedInt
+	require.Error(t, c.Scan(0, &m))
+}
+
+// The zero of a type that is not stored is no value, and the row is taken.
+func TestJSONNamedZeroWithOwnValue(t *testing.T) {
+	c := typedJSON(t, "JSON(x Dynamic)")
+	require.NoError(t, c.AppendAny(struct {
+		X ownLabel `json:"x"`
+	}{}))
+	require.JSONEq(t, `{"x":null}`, string(c.ToJSON(0, false, nil)))
 }

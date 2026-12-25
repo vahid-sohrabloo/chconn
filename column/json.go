@@ -2,7 +2,6 @@ package column
 
 import (
 	"bytes"
-	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
@@ -671,7 +670,7 @@ func storedValue(val any) any {
 	default:
 		return val
 	}
-	if hasOwnValue(t) || reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]()) {
+	if hasOwnMethods(t) {
 		return val
 	}
 	rv := reflect.ValueOf(val)
