@@ -3,6 +3,7 @@ package column_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -48,7 +49,7 @@ func TestJSONNestedAppendOnServer(t *testing.T) {
 		const read = "concat(toString(d), toString(mapSort(JSONAllPathsWithTypes(d))))"
 		var want []string
 		appended := values
-		if typ[len(typ)-2:] == "4)" { // these paths take no NULL
+		if strings.Contains(typ, "Int64") { // these paths take no NULL
 			appended = values[1:2]
 		}
 		for i := range appended {
