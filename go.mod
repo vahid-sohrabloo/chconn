@@ -7,7 +7,7 @@ tool github.com/vahid-sohrabloo/chconn/v3/cmd/chgen
 require (
 	github.com/go-faster/city v1.0.1
 	github.com/jackc/puddle/v2 v2.2.4
-	github.com/kelindar/bitmap v1.5.7
+	github.com/kelindar/bitmap v1.6.1
 	github.com/stretchr/testify v1.12.1
 	github.com/vahid-sohrabloo/fastcompress v0.4.0
 	golang.org/x/tools v0.54.0
