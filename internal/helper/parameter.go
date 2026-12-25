@@ -69,10 +69,10 @@ func parameterType(query, name string) string {
 	return ""
 }
 
-// compact returns query up to its first }, without spaces and comments.
+// compact returns query up to its first brace, without spaces and comments.
 func compact(query string) string {
 	var b strings.Builder
-	for query != "" && query[0] != '}' {
+	for query != "" && query[0] != '}' && query[0] != '{' {
 		if n := SQLComment(query); n > 0 {
 			query = query[n:]
 			continue

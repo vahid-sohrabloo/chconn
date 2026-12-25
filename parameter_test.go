@@ -39,4 +39,10 @@ func TestStringParameterText(t *testing.T) {
 		require.NoError(t, conn.QueryRow(t.Context(), "SELECT {n:"+chType+"}", StringParameter("n", `\N`)).Scan(&null))
 		require.Nil(t, null)
 	}
+
+	// One that is made by hand, with an escape that is not of this package.
+	var got string
+	byHand := func() Setting { return Setting{Name: "s", Value: `'\x41'`, Custom: true} }
+	require.NoError(t, conn.QueryRow(t.Context(), "SELECT {s:String}", byHand).Scan(&got))
+	require.Equal(t, "A", got)
 }

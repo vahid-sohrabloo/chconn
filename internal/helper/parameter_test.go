@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -25,6 +26,7 @@ func TestParameterType(t *testing.T) {
 		"SELECT /* {s:String}":                                         "",
 		"SELECT -- {s:String}":                                         "",
 		"":                                                             "",
+		strings.Repeat("{", 1_000_000) + "{s:String}":                  "String",
 	} {
 		require.Equal(t, want, parameterType(query, "s"), query)
 	}

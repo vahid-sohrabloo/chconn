@@ -292,7 +292,8 @@ func (p *Parameters) write(w *readerwriter.Writer, query string) {
 		return
 	}
 	for _, st := range p.params {
-		if text, ok := unquote(st.Value); ok {
+		// Another escape, in a value that is made by hand, is for the server.
+		if text, ok := unquote(st.Value); ok && "'"+addSlashes(text)+"'" == st.Value {
 			st.Value = "'" + addSlashes(helper.ParameterText(query, st.Name, text)) + "'"
 		}
 		st.write(w)
