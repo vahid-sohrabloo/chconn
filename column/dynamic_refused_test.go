@@ -25,10 +25,9 @@ func TestDynamicRefusedListAfterHeader(t *testing.T) {
 			return l.AppendAny([]any{int64(9), int64(9), func() {}})
 		}, true},
 		{"buffer", func(d *Dynamic, l *ArrayBase) error {
-			d.SetWriteBufferSize(16) // drops the rows of the header
-			_ = l.AppendAny([]any{int64(9), int64(9), func() {}})
-			return nil
-		}, false},
+			d.SetWriteBufferSize(16)
+			return l.AppendAny([]any{int64(9), int64(9), func() {}})
+		}, true},
 		{"appended", func(d *Dynamic, _ *ArrayBase) error { return d.AppendAny("new") }, false},
 		{"removed", func(d *Dynamic, _ *ArrayBase) error { d.Remove(1); return nil }, false},
 		{"replaced", func(d *Dynamic, _ *ArrayBase) error { d.Remove(1); return d.AppendAny(int64(1)) }, false},

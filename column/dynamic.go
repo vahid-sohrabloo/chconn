@@ -127,7 +127,7 @@ func (c *Dynamic) NumRow() int {
 func (c *Dynamic) Reset() {
 	c.pathRow = 0
 	c.appendErr = nil
-	c.headerSet = false
+	c.headerSet, c.headerRows = false, 0
 	if c.withDynamicColumn {
 		c.discriminatorsAppend = c.discriminatorsAppend[:0]
 		c.appendRows = c.appendRows[:0]
