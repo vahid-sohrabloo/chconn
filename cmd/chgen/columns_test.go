@@ -47,6 +47,24 @@ func TestColumnsGenerate_Tuple(t *testing.T) {
 	testSnapshot(t, "testdata/tuple_model_columns_gen.go.golden", string(got))
 }
 
+// A func of the package that has the name of a predeclared type is the func.
+func TestColumnsGenerate_ConvFuncNamedAsType(t *testing.T) {
+	outFile := filepath.Join(t.TempDir(), "out.go")
+	require.NoError(t, generateColumns("testdata/shadow/model.go", outFile, false))
+
+	got, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+	content := string(got)
+	for _, want := range []string{
+		"column.New[int64]()", "t.Len.Append(int32(m.Len))",
+		"column.New[uint64]()", "t.Cents.Append(int16(m.Cents))",
+	} {
+		require.Contains(t, content, want)
+	}
+	// Read cannot invert a func, so it sets neither field.
+	require.NotContains(t, content, ".Row(row)")
+}
+
 func TestColumnsGenerate_SkipsUntaggedFields(t *testing.T) {
 	tmpDir := t.TempDir()
 	outFile := filepath.Join(tmpDir, "out.go")
@@ -113,6 +131,8 @@ func TestColumnsGenerate_Errors(t *testing.T) {
 		{"map_tuple_size.go", `MapTupleSize.V: map value: incompatible: ThreeScore has 2 exported fields without db:"-", ` +
 			`"Tuple(String, Float32, Int8)" has 3 elements`},
 		{"map_tuple_scalar.go", `MapTupleScalar.V: map value: incompatible: string for "Tuple(String, Float32)" is not a struct`},
+		{"map_tuple_key.go", `MapTupleKey.V: map key: "Tuple(Int8)" is not supported`},
+		{"map_tuple_key_tuple.go", `MapTupleKeyTuple.V: map key: "Tuple(Int8)" is not supported`},
 		{"map_tuple_enum.go", `MapTupleEnum.V: map value: EnumScore.Kind: incompatible: ` +
 			`Go type "**int8" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},
 		{"enum_width.go", `EnumWidth.V: incompatible: Go type "[]Wide" cannot map to chtype "Enum8('a' = 1)" (expected int8)`},

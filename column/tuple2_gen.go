@@ -110,17 +110,18 @@ func (c *Tuple2[T, T1, T2]) Append(v T) {
 	c.col2.col.Append(t.Col2)
 }
 
-// Scan scans the row into dest: a *T, or what [Tuple.Scan] takes.
+// Scan scans the row into dest: a *T, or what [Tuple.Scan] takes. A *T goes by the
+// order of the elements, or by their names if those are Col1 to Col2.
 func (c *Tuple2[T, T1, T2]) Scan(row int, dest any) error {
 	d, ok := dest.(*T)
-	if !ok || d == nil || c.hasNames() || row >= c.NumRow() {
+	if !ok || d == nil || c.hasFieldNames() || row >= c.NumRow() {
 		return c.Tuple.Scan(row, dest)
 	}
 	t := tuple2Value[T1, T2](*d)
-	if err := scanElement(c.col1.col, row, &t.Col1); err != nil {
+	if err := scanElement(&c.col1, row, &t.Col1); err != nil {
 		return fmt.Errorf("tuple: scan 0: %w", err)
 	}
-	if err := scanElement(c.col2.col, row, &t.Col2); err != nil {
+	if err := scanElement(&c.col2, row, &t.Col2); err != nil {
 		return fmt.Errorf("tuple: scan 1: %w", err)
 	}
 	*d = T(t)
@@ -169,15 +170,15 @@ func (c *Tuple2[T, T1, T2]) canAppend(value any) bool {
 	}
 }
 
+// tryAppend appends a row, or nothing if a column refuses its value. That one is then as
+// it was, so its rows are those that the others had too.
 func (c *Tuple2[T, T1, T2]) tryAppend(v T) error {
 	t := tuple2Value[T1, T2](v)
-	start := c.NumRow()
 	if err := c.col1.tryAppend(t.Col1); err != nil {
-		c.Remove(start)
 		return fmt.Errorf("could not append col1: %w", err)
 	}
 	if err := c.col2.tryAppend(t.Col2); err != nil {
-		c.Remove(start)
+		c.Remove(c.col2.col.NumRow())
 		return fmt.Errorf("could not append col2: %w", err)
 	}
 	return nil

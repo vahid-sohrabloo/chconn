@@ -142,6 +142,62 @@ func TestTupleOfScanAny(t *testing.T) {
 	require.Equal(t, row{ID: 9}, got)
 }
 
+// The any in a Tuple2 is as the Tuple2 scans it. The elements are by order, also when
+// they have names, which the fields of a Tuple2 do not.
+func TestTupleOfScanAnyInTuple2(t *testing.T) {
+	type pair = types.Tuple2[any, int64]
+	type row struct {
+		ID   int64
+		Pair pair
+		Deep types.Tuple2[string, pair]
+		One  pair
+		Of   struct{ Pair pair }
+	}
+	newRow := func(v any, n int64) pair { return pair{Col1: v, Col2: n} }
+	newPair := func() *Tuple2[pair, any, int64] {
+		return NewTuple2[pair](NewVariant(New[types.Decimal64]()), New[int64]())
+	}
+	one := func() ColumnCore {
+		return NewTuple1(NewTuple2[pair](NewTuple1(NewVariant(New[types.Decimal64]())), New[int64]()))
+	}
+	const variant = "Variant(Decimal(18, 2))"
+	for name, pairType := range map[string]string{
+		"without names": "Tuple(" + variant + ", Int64)",
+		"names":         "Tuple(price " + variant + ", n Int64)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := NewTupleOf[row](New[int64](), newPair(), NewTuple2[types.Tuple2[string, pair]](NewString(), newPair()),
+				one(), NewTupleOf[struct{ Pair pair }](newPair()))
+			require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Tuple(Int64, " + pairType +
+				", Tuple(String, " + pairType + "), Tuple(Tuple(Tuple(" + variant + "), Int64)), Tuple(" + pairType + "))")}))
+			raw := row{ID: 1, Pair: newRow(types.Decimal64(123), 2), Deep: types.Tuple2[string, pair]{Col1: "a"}}
+			raw.Deep.Col2 = newRow(types.Decimal64(456), 3)
+			raw.One, raw.Of.Pair = newRow(types.Decimal64(789), 4), newRow(types.Decimal64(12), 5)
+			c.Append(raw)
+			c.Append(row{ID: 2})
+			want := row{ID: 1, Pair: newRow(1.23, 2), Deep: types.Tuple2[string, pair]{Col1: "a", Col2: newRow(4.56, 3)}}
+			want.One, want.Of.Pair = newRow(7.89, 4), newRow(0.12, 5)
+			got := row{Pair: pair{Col1: "old"}}
+			require.NoError(t, c.Scan(0, &got))
+			require.Equal(t, want, got)
+			require.Equal(t, raw, c.Row(0))
+			require.NoError(t, c.Scan(1, &got))
+			require.Equal(t, row{ID: 2}, got)
+		})
+	}
+
+	type outer struct{ Pair pair }
+	shared := NewSharedVariant()
+	c := NewTupleOf[outer](NewTuple2[pair](NewDynamic(shared), New[int64]()))
+	require.NoError(t, c.SetColumnHeader(ColumnHeader{ChType: []byte("Tuple(pair Tuple(Dynamic, Int64))")}))
+	c.columns[0].(*Tuple2[pair, any, int64]).Columns()[1].(*Base[int64]).Append(1)
+	shared.AppendMulti("\xff")
+	require.NoError(t, c.ValidateInsert())
+	got := outer{newRow("old", 9)}
+	require.ErrorContains(t, c.Scan(0, &got), "tuple: scan Pair: tuple: scan Col1: ")
+	require.Equal(t, outer{newRow("old", 9)}, got)
+}
+
 // A column inside that of an any field can refuse a value without an error.
 func TestTupleOfAnyFieldRefusedInside(t *testing.T) {
 	type row struct {

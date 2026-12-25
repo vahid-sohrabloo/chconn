@@ -92,6 +92,8 @@ func (c *NothingNullable) DataNil() []bool {
 	return *(*[]bool)(unsafe.Pointer(&c.values))
 }
 
+func (c *NothingNullable) hidesNull() bool { return true }
+
 // RowIsNil return true if the row is null
 func (c *NothingNullable) RowIsNil(row int) bool {
 	return c.values[row] == 1

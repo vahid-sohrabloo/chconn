@@ -28,6 +28,10 @@ func TestUint256Big(t *testing.T) {
 		if got := Uint256FromBig(new(big.Int).Lsh(big.NewInt(1), 255)); got.String() != new(big.Int).Lsh(big.NewInt(1), 255).String() {
 			t.Fatalf("Uint256FromBig(2^255) does not match the big got %s", got.String())
 		}
+		want := Uint256{Lo: Uint128{Lo: 1<<40 + 1, Hi: 1<<41 + 2}, Hi: Uint128{Lo: 1<<42 + 3, Hi: 1<<43 + 4}}
+		if got := Uint256FromBig(want.Big()); got != want {
+			t.Fatalf("Uint256FromBig(%s) got %s", want, got)
+		}
 	})
 }
 

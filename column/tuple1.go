@@ -1,5 +1,10 @@
 package column
 
+import (
+	"fmt"
+	"reflect"
+)
+
 // Tuple1 is a column of Tuple(T1) ClickHouse data type
 //
 // Deprecated: use [NewTupleOf], which takes a struct with your own field names.
@@ -67,19 +72,52 @@ func (c *Tuple1[T]) Append(v T) {
 	c.col1.col.Append(v)
 }
 
+// Scan scans the row into dest: a *T for a struct T, or what [Tuple.Scan] takes.
+func (c *Tuple1[T]) Scan(row int, dest any) error {
+	d, ok := dest.(*T)
+	if !ok || d == nil || reflect.TypeFor[T]().Kind() != reflect.Struct || row >= c.NumRow() {
+		return c.Tuple.Scan(row, dest)
+	}
+	if err := scanElement(&c.col1, row, d); err != nil {
+		return fmt.Errorf("tuple: scan 0: %w", err)
+	}
+	return nil
+}
+
 func (c *Tuple1[T]) onlyColumn() ColumnCore {
 	return c.col1.col
 }
 
-// unwrapTuple1 returns the column in a Tuple1, which has the same values, or col.
-func unwrapTuple1(col ColumnCore) ColumnCore {
-	for {
-		c, ok := col.(interface{ onlyColumn() ColumnCore })
-		if !ok || isNilColumn(col) || isCustomType(col) {
+func (c *Tuple1[T]) valueType() reflect.Type {
+	return reflect.TypeFor[T]()
+}
+
+// tuple1ColumnFor returns the column in the Tuple1 col to Scan its value into a t, or col.
+// A struct, map, slice or any of another type than the value is for the whole tuple.
+func tuple1ColumnFor(col ColumnCore, t reflect.Type) ColumnCore {
+	one, ok := col.(interface{ valueType() reflect.Type })
+	if !ok {
+		return col
+	}
+	switch t.Kind() {
+	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Interface:
+		if one.valueType() != t {
 			return col
 		}
-		col = c.onlyColumn()
 	}
+	return unwrapTuple1(col)
+}
+
+// unwrapTuple1 returns the column in a Tuple1, which has the same values, or col.
+func unwrapTuple1(col ColumnCore) ColumnCore {
+	for !isNilColumn(col) {
+		inner := col.onlyColumn()
+		if inner == nil || isCustomType(col) {
+			break
+		}
+		col = inner
+	}
+	return col
 }
 
 func (c *Tuple1[T]) canAppend(value any) bool {

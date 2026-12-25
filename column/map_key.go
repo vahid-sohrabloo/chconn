@@ -193,6 +193,31 @@ func canHoldPointer(t reflect.Type) bool {
 	return false
 }
 
+// interfaceStructs has canHoldInterface of the struct types seen.
+var interfaceStructs sync.Map // reflect.Type -> bool
+
+// canHoldInterface reports whether a key of type t can have an interface in it: Go can
+// hash any value of the other key types.
+func canHoldInterface(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Interface:
+		return true
+	case reflect.Array:
+		return canHoldInterface(t.Elem())
+	case reflect.Struct:
+		if can, ok := interfaceStructs.Load(t); ok {
+			return can.(bool)
+		}
+		can := false
+		for f := range t.Fields() {
+			can = can || canHoldInterface(f.Type)
+		}
+		interfaceStructs.Store(t, can)
+		return can
+	}
+	return false
+}
+
 // hasPointer reports whether a struct or array has a pointer among its elements:
 // another read of the same row has another pointer.
 func hasPointer(val reflect.Value) bool {

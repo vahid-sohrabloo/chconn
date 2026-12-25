@@ -150,6 +150,61 @@ func TestTupleOfSameColumnInside(t *testing.T) {
 	}
 }
 
+// A column that is twice inside of one field gets two values for each row too.
+func TestTupleOfColumnTwiceInField(t *testing.T) {
+	n, s := New[int64](), NewString()
+	type row struct {
+		A int64
+		B any
+	}
+	for name, col := range map[string]ColumnCore{
+		"Tuple":       NewTuple(s, s),
+		"Tuple1":      NewTuple(NewTuple1(s), s),
+		"Tuple2":      NewTuple2[types.Tuple2[int64, int64]](n, n),
+		"TupleOf":     NewTuple(n, NewTupleOf[struct{ A int64 }](n)),
+		"Map":         NewMap(s, s),
+		"MapNullable": NewMapNullable(s, s.Nullable()),
+		"Array":       NewTuple(n.Array(), n),
+		"Variant":     NewVariant(n, NewArrayBase(n)),
+		"Dynamic":     NewDynamic(n, n.Array()),
+		"Nullable":    NewTuple(n, n.Nullable()),
+		"LC":          NewTuple(s.LC(), s),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorContains(t, NewTupleOf[row](New[int64](), col).AppendErr(), "the column of field B has the same column twice")
+		})
+	}
+}
+
+// No column has one inside twice by itself.
+func TestTupleOfColumnsOnce(t *testing.T) {
+	str := NewString
+	num := func() *Base[int64] { return New[int64]() }
+	date := func() *Date[types.DateTime] { return NewDate[types.DateTime]() }
+	for name, col := range map[string]ColumnCore{
+		"Base": num(), "Base Nullable": num().Nullable(), "Base LC": num().LC(), "Base LC Nullable": num().LC().Nullable(),
+		"String": str(), "String Nullable": str().Nullable(), "String LC": str().LC(), "String LC Nullable": str().LC().Nullable(),
+		"String Array": str().Array(), "String Array3": str().Array().Array().Array(),
+		"Nullable Array3": str().Nullable().Array().Array().Array(), "LC Nullable Array": str().LC().Nullable().Array(),
+		"StringBase": NewStringBase[string](), "StringBase Nullable": NewStringBase[string]().Nullable(),
+		"Date": date(), "Date Nullable": date().Nullable(), "Date LC": date().LC(),
+		"FixedString": NewFixedString(2), "FixedString Nullable": NewFixedString(2).Nullable(), "FixedString LC": NewFixedString(2).LC(),
+		"Nothing": NewNothing(), "Nothing Nullable": NewNothing().Nullable(),
+		"ArrayBase": NewArrayBase(str()), "Nested": NewNested(str(), str()), "NestedOf": NewNestedOf[setupUser](num(), str()),
+		"MapBase": NewMapBase(str(), str()), "Map": NewMap(str(), str()), "MapNullable": NewMapNullable(str(), str().Nullable()),
+		"Variant": NewVariant(num(), str(), str().Array()), "Variant Array": NewVariant(num(), str()).Array(),
+		"SharedVariant": NewSharedVariant(), "Dynamic": NewDynamic(), "Dynamic types": NewDynamic(num(), str()),
+		"Dynamic shared": NewDynamic(num(), NewSharedVariant()), "Dynamic Array": NewDynamic().Array(),
+		"JSON": NewJSON(), "JSON Array": NewJSON().Array(), "Point": NewPoint(), "Ring": NewPoint().Array(),
+		"Tuple": NewTuple(str(), str()), "Tuple1": NewTuple1(str()), "Tuple1 twice": NewTuple1(NewTuple1(str())),
+		"Tuple2": NewTuple2[types.Tuple2[string, string]](str(), str()), "TupleOf": NewTupleOf[setupUser](num(), str()),
+		"broken": newBrokenUser(),
+	} {
+		_, twice := firstField(map[ColumnCore]int{}, columnsIn(col), 0)
+		require.False(t, twice, name)
+	}
+}
+
 // The error comes out of every column a TupleOf can be in, and not one that
 // the rows do not match.
 func TestTupleOfSetupErrorInside(t *testing.T) {

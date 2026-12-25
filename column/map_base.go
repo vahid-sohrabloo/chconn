@@ -83,6 +83,8 @@ func (c *MapBase) AppendLen(v int) {
 	c.offsetColumn.Append(c.offset)
 }
 
+func (c *MapBase) hidesNull() bool { return c.keyColumn.hidesNull() || c.valueColumn.hidesNull() }
+
 func (c *MapBase) canRefuse() bool {
 	return c.refusal != refusesNever && c.findRefusal()
 }
@@ -343,6 +345,14 @@ func (c *MapBase) Scan(row int, dest any) error {
 	return c.ScanValue(row, val)
 }
 
+// rowStart returns the row of the first entry of the row in the columns inside.
+func (c *MapBase) rowStart(row int) int {
+	if row == 0 {
+		return 0
+	}
+	return int(c.offsetColumn.Row(row - 1))
+}
+
 func (c *MapBase) rowLen(row int) int {
 	if row == 0 {
 		return int(c.offsetColumn.Row(0))
@@ -374,6 +384,7 @@ func (c *MapBase) scanMap(row int, val reflect.Value) error {
 	t := val.Elem().Type()
 	m := reflect.MakeMapWithSize(t, int(endOffset-lastOffset))
 	keys, values := itemScanner{t: t.Key()}, itemScanner{t: t.Elem()}
+	checkKeys := canHoldInterface(t.Key())
 	for i := lastOffset; i < endOffset; i++ {
 		key, err := keys.scan(c.keyColumn, int(i))
 		if err != nil {
@@ -382,7 +393,7 @@ func (c *MapBase) scanMap(row int, val reflect.Value) error {
 		if t.Key() == reflect.TypeFor[any]() {
 			k := mapKey(key.Interface())
 			key = reflect.ValueOf(&k).Elem()
-		} else if !key.Comparable() {
+		} else if checkKeys && !key.Comparable() {
 			return fmt.Errorf("scan key: a value of %s cannot be the key of a Go map", key.Type())
 		}
 		value, err := values.scan(c.valueColumn, int(i))
@@ -407,7 +418,12 @@ func (s *itemScanner) scan(col ColumnCore, row int) (reflect.Value, error) {
 		vt := v.Type()
 		if vt == s.direct || vt.AssignableTo(s.t) {
 			s.direct = vt
-			return v, nil
+			if vt.Kind() == reflect.Pointer || !col.hidesNull() || isCustomColumn(col) {
+				return v, nil
+			}
+			dest := reflect.New(vt)
+			// Scan of a Tuple1 can be for the whole tuple, and v is the value in it.
+			return dest.Elem(), unwrapTuple1(col).Scan(row, dest.Interface())
 		}
 	}
 	dest := reflect.New(s.t)

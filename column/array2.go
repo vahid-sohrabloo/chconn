@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"unsafe"
 )
 
 // Array2 is a column of Array(Array(T)) ClickHouse data type
@@ -78,12 +79,15 @@ func (c *Array2[T]) Scan(row int, dest any) error {
 	switch d := dest.(type) {
 	case *[][]T:
 		*d = c.Row(row)
+		if c.items.nulls != nil {
+			c.clearItems(unsafe.Pointer(d), row, c.items.nulls, unsafe.Sizeof((*d)[0]))
+		}
 		return nil
 	case *any:
-		*d = c.Row(row)
+		*d = c.scanRow(row)
 		return nil
 	case sql.Scanner:
-		return d.Scan(c.Row(row))
+		return d.Scan(c.scanRow(row))
 	}
 
 	if err := c.ScanValue(row, reflect.ValueOf(dest)); err == nil {
@@ -94,6 +98,15 @@ func (c *Array2[T]) Scan(row int, dest any) error {
 		destType:   reflect.TypeOf(dest).String(),
 		columnType: "*[][]" + c.rtype.String(),
 	}
+}
+
+// scanRow is Row, with the zero value for a NULL.
+func (c *Array2[T]) scanRow(row int) [][]T {
+	v := c.Row(row)
+	if c.items.nulls != nil {
+		c.clearItems(unsafe.Pointer(&v), row, c.items.nulls, unsafe.Sizeof(v[0]))
+	}
+	return v
 }
 
 func (c *Array2[T]) Append(v [][]T) {
