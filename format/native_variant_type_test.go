@@ -10,8 +10,8 @@ import (
 	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
-// A Variant whose columns are not those of its type is refused, as in an insert:
-// the values would be written as another type of the Variant.
+// A Variant whose columns are not in the order of its types is refused: the values
+// would be written as another type of the Variant.
 func TestNativeWriteVariantOfOtherTypes(t *testing.T) {
 	newVariant := func(chType string, columns ...column.ColumnCore) *column.Variant {
 		v := column.NewVariant(columns...)
@@ -53,6 +53,28 @@ func TestNativeWriteVariantOfOtherTypes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint32(111), got[0].RowAny(0))
 	require.Equal(t, int32(-5), got[0].RowAny(1))
+
+	// Raw values are written as they are when only one order fits.
+	for _, tc := range []struct {
+		chType  string
+		columns []column.ColumnCore
+		values  []any
+		want    string // the first row
+	}{
+		{"Variant(Date32, DateTime)", []column.ColumnCore{column.New[int32](), column.New[uint32]()}, []any{int32(-5)}, `"1969-12-27"`},
+		{"Variant(DateTime, UInt64)", []column.ColumnCore{column.New[uint32](), column.New[uint64]()}, []any{uint64(5), uint32(111)}, `"5"`},
+		{"Variant(IPv4, UInt32)", []column.ColumnCore{column.New[uint32](), column.New[uint32]()}, []any{uint32(111)}, `"0.0.0.111"`},
+	} {
+		v := newVariant(tc.chType, tc.columns...)
+		for _, value := range tc.values {
+			require.NoError(t, v.AppendAny(value))
+		}
+		buf.Reset()
+		require.NoError(t, NewNativeWriter(&buf).WriteBlock(v), tc.chType)
+		got, err := NewNativeReader().ReadBlock(&buf, nil)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, string(got[0].ToJSON(0, false, nil)), tc.chType)
+	}
 
 	v = newVariant("Variant(DateTime, Int32)", column.NewDate[types.DateTime](), column.New[int32]())
 	require.NoError(t, v.AppendAny(int32(-5)))

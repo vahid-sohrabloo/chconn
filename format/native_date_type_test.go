@@ -63,6 +63,9 @@ func TestWriteBlockDateAfterOtherGoType(t *testing.T) {
 		{"Map(DateTime, DateTime64(3, 'UTC'))", func(d date) column.ColumnCore {
 			return column.NewMap[uint32, time.Time](column.New[uint32](), d)
 		}, map[uint32]time.Time{1: v}},
+		{"Tuple(Variant(DateTime, UInt64), DateTime64(3, 'UTC'))", func(d date) column.ColumnCore {
+			return column.NewTuple(column.NewVariant(column.New[uint32](), column.New[uint64]()), d)
+		}, []any{uint64(5), v}},
 	} {
 		t.Run(tc.chType, func(t *testing.T) {
 			write := func(d date) (*bytes.Buffer, error) {

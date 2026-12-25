@@ -1,0 +1,41 @@
+package column
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vahid-sohrabloo/chconn/v3/types"
+)
+
+func TestVariantOrder(t *testing.T) {
+	for _, tc := range []struct {
+		chType  string
+		columns []ColumnCore
+		refused bool
+	}{
+		{"Variant(DateTime64(3), Decimal(18, 2))", []ColumnCore{New[types.Decimal64](), New[int64]()}, true},
+		{"Variant(DateTime64(3), Int64)", []ColumnCore{New[int64](), New[int64]()}, false},
+		{"Variant(DateTime64(3), Int64)", []ColumnCore{New[types.DateTime64](), New[int64]()}, false},
+		{"Variant(DateTime64(3), UInt64)", []ColumnCore{New[int64](), New[uint64]()}, false},
+		{"Variant(Decimal(18, 2), Int64)", []ColumnCore{New[types.Decimal64](), New[int64]()}, false},
+		{"Variant(Enum8('a' = 1), Int8)", []ColumnCore{New[int8](), New[int8]()}, false},
+		{"Variant(Enum8('a' = 1), String)", []ColumnCore{New[int8](), NewString()}, false},
+		{"Variant(FixedString(16), UUID)", []ColumnCore{New[types.UUID](), New[[16]byte]()}, false},
+		{"Variant(FixedString(2), String)", []ColumnCore{NewFixedString(2), NewString()}, false},
+		{"Variant(IPv4, Int32)", []ColumnCore{New[uint32](), New[int32]()}, true},
+		{"Variant(Array(DateTime), Array(Int32))", []ColumnCore{New[uint32]().Array(), New[int32]().Array()}, true},
+		{"Variant(Array(Int32), Map(String, String))", []ColumnCore{
+			NewMap[string, string](NewString(), NewString()), New[int32]().Array(),
+		}, false},
+		{"Variant(LowCardinality(String), Tuple(Int32, String))", []ColumnCore{NewString().LC(), NewTuple(New[int32](), NewString())}, false},
+	} {
+		v := NewVariant(tc.columns...)
+		_ = v.SetColumnHeader(ColumnHeader{ChType: []byte(tc.chType)})
+		if tc.refused {
+			require.Error(t, v.ValidateInsert(), tc.chType)
+		} else {
+			require.NoError(t, v.ValidateInsert(), tc.chType)
+		}
+	}
+}
