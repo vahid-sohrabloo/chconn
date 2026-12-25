@@ -1387,8 +1387,8 @@ func TestInvalidType(t *testing.T) {
 			chType:         "Variant(String, UInt64)",
 			goToChType:     "Variant(Int32, String)",
 			goType:         "column.Variant(column.Base[int32], column.StringBase[string])",
-			fullErr: "Variant: set column header index 1: the chconn type 'column.Base[int32]' is mapped to ClickHouse type 'Int32', " +
-				"which does not match the expected ClickHouse type 'UInt64'",
+			fullErr: "Variant: set column header index 0: the chconn type 'column.Base[int32]' is mapped to ClickHouse type 'Int32', " +
+				"which does not match the expected ClickHouse type 'String'",
 			column: column.NewVariant(column.NewString(), column.New[int32]()),
 			skip: func(c chconn.Conn) bool {
 				return c.ServerInfo().MajorVersion < 24

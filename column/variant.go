@@ -25,9 +25,7 @@ type Variant struct {
 	columns                []ColumnCore
 	// names has the server's name of each column's type, nil where it gave
 	// none; it is empty for columns made by hand.
-	names [][]byte
-	// made has the names of columns made by hand from before they had a header.
-	made                []string
+	names               [][]byte
 	totalNils           int
 	discriminatorCounts [256]int
 	// batchSubRow[i] is the row of parent row i inside its member column, during a batch delete.
@@ -56,12 +54,6 @@ func newVariant(columns []ColumnCore, names [][]byte) *Variant {
 	if len(columns) <= maxVariantMembers {
 		v.reorderColumn()
 	}
-	if len(names) == 0 {
-		v.made = make([]string, len(columns))
-		for i := range v.made {
-			v.made[i] = v.memberName(i)
-		}
-	}
 
 	return v
 }
@@ -88,14 +80,10 @@ func (c *Variant) reorderColumn() {
 // setOrder puts the column order[i] at i.
 func (c *Variant) setOrder(order []int) {
 	columns, names, counts := slices.Clone(c.columns), slices.Clone(c.names), c.discriminatorCounts
-	made := slices.Clone(c.made)
 	for i, from := range order {
 		c.columns[i] = columns[from]
 		if len(names) > 0 {
 			c.names[i] = names[from]
-		}
-		if len(made) == len(order) {
-			c.made[i] = made[from]
 		}
 		c.discriminatorCounts[i] = counts[from]
 		c.columns[i].setLocationInParent(i)
@@ -788,23 +776,14 @@ func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 		)
 	}
 
-	if slices.ContainsFunc(columnsVariant, func(t helper.ColumnData) bool { return helper.TypeNames(t.ChType) != nil }) {
-		c.followHeader(columnsVariant, c.memberName)
-	}
-	err = c.setMemberHeaders(columnsVariant)
-	if err != nil && len(c.made) == len(c.columns) {
-		// The order by Go type is not that of the header.
-		left := c.followHeader(columnsVariant, func(i int) string { return c.made[i] })
-		err = c.setMemberHeaders(columnsVariant)
-		var otherType *ErrInvalidType
-		if left > 1 && errors.As(err, &otherType) {
-			//nolint:err113
-			return fmt.Errorf("Variant: cannot tell which member is which type of %s, the members are %s: "+
-				"give them in the order of the type or with its Go types", c.columnHeader.ChType, c.structType())
+	c.followHeader(columnsVariant)
+	for i, col := range c.columns {
+		if err := col.SetColumnHeader(ColumnHeader{
+			ChType: columnsVariant[i].ChType,
+			Name:   columnsVariant[i].Name,
+		}); err != nil {
+			return fmt.Errorf("Variant: set column header index %d: %w", i, err)
 		}
-	}
-	if err != nil {
-		return err
 	}
 	if len(c.names) == 0 { // made by hand
 		return nil
@@ -825,22 +804,12 @@ func memberType(t helper.ColumnData) []byte {
 	return []byte(helper.QuoteName(string(t.Name)) + " " + string(t.ChType))
 }
 
-func (c *Variant) setMemberHeaders(header []helper.ColumnData) error {
-	for i, col := range c.columns {
-		if err := col.SetColumnHeader(ColumnHeader{
-			ChType: header[i].ChType,
-			Name:   header[i].Name,
-		}); err != nil {
-			return fmt.Errorf("Variant: set column header index %d: %w", i, err)
-		}
-	}
-	return nil
-}
-
 // followHeader puts the columns in the order of the types of a header, when the
-// one of the names they have is another. It returns how many have no type of
-// their name.
-func (c *Variant) followHeader(header []helper.ColumnData, nameOf func(i int) string) int {
+// one of the names they have is of another server version.
+func (c *Variant) followHeader(header []helper.ColumnData) {
+	if !slices.ContainsFunc(header, func(t helper.ColumnData) bool { return helper.TypeNames(t.ChType) != nil }) {
+		return
+	}
 	oneName := func(chType []byte) string { // the same for all versions
 		if names := helper.TypeNames(chType); names != nil {
 			return string(names[0])
@@ -849,7 +818,7 @@ func (c *Variant) followHeader(header []helper.ColumnData, nameOf func(i int) st
 	}
 	byName := make(map[string][]int, len(c.columns))
 	for i := range c.columns {
-		name := oneName([]byte(nameOf(i)))
+		name := oneName([]byte(c.memberName(i)))
 		byName[name] = append(byName[name], i)
 	}
 	// What a column makes of its type can be another name: that of an Enum, or
@@ -877,7 +846,6 @@ func (c *Variant) followHeader(header []helper.ColumnData, nameOf func(i int) st
 		}
 		return pair(i)
 	})
-	unnamed := len(left)
 	slices.SortStableFunc(left, func(a, b int) int { return strings.Compare(names[a], names[b]) })
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		for _, from := range byName[name] {
@@ -890,7 +858,6 @@ func (c *Variant) followHeader(header []helper.ColumnData, nameOf func(i int) st
 		c.setOrder(order)
 		c.moveDiscriminators(oldColumns)
 	}
-	return unnamed
 }
 
 // Validate is validate the column  for insert and select.
