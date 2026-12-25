@@ -42,7 +42,7 @@ var (
 	// Code: 60. DB::Exception:
 	errorStart = regexp.MustCompile(`Code: (\d+)\. (DB::[\w:]+): `)
 	// . (UNKNOWN_TABLE) (version 26.8.47.5 (official build))
-	errorEnd = regexp.MustCompile(`\.? \([A-Z0-9_]+\)(?: \(version [^\n]*\))?\s*$`)
+	errorEnd = regexp.MustCompile(`\.? \([A-Z0-9_]+\)( \(version [^\n]*\))?\s*$`)
 )
 
 // serverError returns the error that text starts with, as it is over TCP, or nil.
@@ -67,7 +67,7 @@ func serverError(text []byte) error {
 }
 
 // responseError returns the error of a response that is not a result.
-func responseError(resp *http.Response, body []byte) error {
+func responseError(status int, body []byte) error {
 	if err := serverError(body); err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func responseError(resp *http.Response, body []byte) error {
 	if len(text) > 1024 {
 		text = append(text[:1024:1024], "..."...)
 	}
-	return &StatusError{StatusCode: resp.StatusCode, Body: strings.ToValidUTF8(string(text), "?")}
+	return &StatusError{StatusCode: status, Body: strings.ToValidUTF8(string(text), "?")}
 }
 
 // requestError leaves the address out of err, as it has the parameters of the query.
@@ -100,12 +100,15 @@ type bodyReader struct {
 	held   []byte // read, and maybe the start of the marker
 	tail   []byte
 	err    error // of the server
+	status int   // of an answer that can be from a proxy
 }
 
 func newBodyReader(resp *http.Response) *bodyReader {
 	b := &bodyReader{r: resp.Body, tag: resp.Header.Get("X-ClickHouse-Exception-Tag")}
 	if b.tag != "" {
 		b.marker = []byte("\r\n__exception__\r\n" + b.tag + "\r\n")
+	} else if resp.Header.Get("X-ClickHouse-Query-Id") == "" {
+		b.status = resp.StatusCode
 	}
 	return b
 }
@@ -193,9 +196,16 @@ func (b *bodyReader) keep(p []byte) {
 
 // appended returns the error at the end of a body that has no marker, once it was read.
 func (b *bodyReader) appended() error {
-	starts := errorStart.FindAllIndex(b.tail, -1)
-	if starts == nil || !errorEnd.Match(b.tail) {
+	end := errorEnd.FindSubmatchIndex(b.tail)
+	if end == nil {
 		return nil
+	}
+	starts := errorStart.FindAllIndex(b.tail, -1)
+	if starts == nil {
+		if end[2] < 0 { // without the version, the text can be data
+			return nil
+		}
+		return fmt.Errorf("chhttp: the result ends with an error: ...%s", bytes.TrimSpace(b.tail[max(0, end[0]-1024):]))
 	}
 	return serverError(b.tail[starts[len(starts)-1][0]:])
 }
@@ -220,6 +230,9 @@ func (b *bodyReader) explain(ctx context.Context, err error) error {
 	}
 	if _, ok := errors.AsType[*chconn.ColumnNotFoundError](err); ok {
 		return err
+	}
+	if b.status != 0 {
+		return responseError(b.status, b.tail)
 	}
 	if errors.Is(err, io.EOF) {
 		err = io.ErrUnexpectedEOF

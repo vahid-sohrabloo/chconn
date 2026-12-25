@@ -23,6 +23,7 @@ type Config struct {
 	Settings chconn.Settings
 	// HTTPClient sends the requests, for a TLS config, a proxy or a transport of your
 	// own. Its Timeout ends a query that takes longer, also while its result is read.
+	// Redirects are never followed, as the other host would get the password.
 	HTTPClient *http.Client
 }
 

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"strings"
 	"sync"
@@ -263,7 +264,39 @@ func TestCancel(t *testing.T) {
 		stmt.Close()
 		require.NoError(t, stmt.Err())
 		require.False(t, stmt.Next())
+
+		stmt, err = client.Select(t.Context(), "SELECT 1")
+		require.NoError(t, err)
+		stmt.Close()
+		require.False(t, stmt.Next())
+
+		var n uint64
+		require.NoError(t, client.QueryRow(t.Context(), "SELECT number FROM system.numbers").Scan(&n))
+		rows, err := client.Query(t.Context(), "SELECT number FROM system.numbers")
+		require.NoError(t, err)
+		require.True(t, rows.Next())
+		rows.Close()
+		require.False(t, rows.Next())
+		require.NoError(t, rows.Err())
 	}
+}
+
+// The next query gets the connection of a QueryRow.
+func TestReuse(t *testing.T) {
+	client, _ := connect(t)
+	var fresh int
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) {
+		if !c.Reused {
+			fresh++
+		}
+	}})
+	for range 10 {
+		var n uint8
+		require.NoError(t, client.QueryRow(ctx, "SELECT 1").Scan(&n))
+		require.NoError(t, client.Exec(ctx, "SELECT 1 FORMAT CSV"))
+		require.NoError(t, client.Ping(ctx))
+	}
+	require.LessOrEqual(t, fresh, 3)
 }
 
 func TestConcurrent(t *testing.T) {
@@ -356,6 +389,7 @@ func TestCutResult(t *testing.T) {
 			require.ErrorAs(t, err, &chErr, at)
 			require.Equal(t, chconn.ChErrorType(395), chErr.Code)
 			require.Equal(t, "Value: 'ü'", chErr.Message)
+			require.ErrorAs(t, server(t, 200, text.header, append(body[:at:at], text.text...), false).Exec(t.Context(), ""), &chErr, at)
 		}
 	}
 
@@ -368,6 +402,13 @@ func TestCutResult(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 200, rows)
 	}
+	data := native(t, "SELECT '"+strings.ReplaceAll(strings.TrimSpace(message), "'", `\'`)+"'")
+	require.NoError(t, server(t, 200, nil, data, false).Exec(t.Context(), ""))
+
+	// An error longer than what is kept of the data.
+	long := "Code: 1. DB::Exception: " + strings.Repeat("x", 100000) + " (NAME) (version 24.8)\n"
+	csv := map[string]string{"X-ClickHouse-Format": "CSV", "X-ClickHouse-Query-Id": "x"}
+	require.ErrorContains(t, server(t, 200, csv, []byte(long), false).Exec(t.Context(), ""), "ends with an error")
 }
 
 func TestForeignAnswers(t *testing.T) {
@@ -381,13 +422,15 @@ func TestForeignAnswers(t *testing.T) {
 		require.ErrorAs(t, client.Ping(t.Context()), &status)
 	}
 	client := server(t, 200, nil, page, false)
+	var status *chhttp.StatusError
 	_, err := client.Select(t.Context(), "SELECT 1")
-	require.Error(t, err)
+	require.ErrorAs(t, err, &status)
+	require.True(t, strings.HasPrefix(status.Body, "<html>Bad"))
+	require.ErrorAs(t, client.Exec(t.Context(), "SELECT 1"), &status)
 	require.Error(t, client.Ping(t.Context()))
 
 	// A redirect is not followed: the other host would get the password.
 	err = server(t, 307, map[string]string{"Location": "http://127.0.0.1:1/"}, nil, false).Exec(t.Context(), "SELECT 1")
-	var status *chhttp.StatusError
 	require.ErrorAs(t, err, &status)
 	require.Equal(t, 307, status.StatusCode)
 }

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -35,6 +36,9 @@ var ErrClosed = errors.New("chhttp: the client is closed")
 
 // Client sends queries over HTTP. It is safe for concurrent use, and keeps its connections
 // open for the next queries.
+//
+// The parameters and the settings of a query are in its address, which servers and proxies
+// may write to their logs. The query and the password are not.
 //
 // The queries don't share a session, so a temporary table or a SET is gone after its query.
 type Client struct {
@@ -66,6 +70,7 @@ func NewWithConfig(config *Config) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{config: *config, url: u}
+	c.config.Settings = slices.Clone(config.Settings)
 	if config.HTTPClient != nil {
 		client := *config.HTTPClient
 		c.http = &client
@@ -78,10 +83,8 @@ func NewWithConfig(config *Config) (*Client, error) {
 		transport.ReadBufferSize = bufferSize
 		c.http = &http.Client{Transport: transport}
 	}
-	if c.http.CheckRedirect == nil {
-		// Another host would get the password.
-		c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	}
+	// Another host would get the password.
+	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return c, nil
 }
 
@@ -113,7 +116,7 @@ func (c *Client) Ping(ctx context.Context) error {
 		return requestError(err)
 	}
 	if resp.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != "Ok." {
-		return responseError(resp, body)
+		return responseError(resp.StatusCode, body)
 	}
 	return nil
 }
@@ -125,18 +128,10 @@ func (c *Client) Exec(ctx context.Context, query string) error {
 
 // ExecWithOption is Exec with options.
 func (c *Client) ExecWithOption(ctx context.Context, query string, options *chconn.QueryOptions) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	resp, err := c.send(ctx, query, options)
-	if err != nil {
-		return err
+	s := c.selectStmt(ctx, query, options, nil, true)
+	for s.Next() {
 	}
-	defer resp.Body.Close()
-	body := newBodyReader(resp)
-	if _, err := io.CopyBuffer(struct{ io.Writer }{io.Discard}, body, make([]byte, bufferSize)); err != nil {
-		return body.explain(ctx, err)
-	}
-	return body.appended()
+	return s.err
 }
 
 // Select runs a query and reads its result into columns, or into new ones for its types
@@ -154,7 +149,7 @@ func (c *Client) Select(ctx context.Context, query string, columns ...column.Col
 func (c *Client) SelectWithOption(
 	ctx context.Context, query string, options *chconn.QueryOptions, columns ...column.ColumnCore,
 ) (chconn.SelectStmt, error) {
-	s := c.selectStmt(ctx, query, options, columns)
+	s := c.selectStmt(ctx, query, options, columns, false)
 	return s, s.err
 }
 
@@ -167,7 +162,7 @@ func (c *Client) Query(ctx context.Context, query string, args ...chconn.Paramet
 func (c *Client) QueryWithOption(
 	ctx context.Context, query string, options *chconn.QueryOptions, args ...chconn.Parameter,
 ) (chconn.Rows, error) {
-	s := c.selectStmt(ctx, query, withArgs(options, args), nil)
+	s := c.selectStmt(ctx, query, withArgs(options, args), nil, false)
 	return s.Rows(), s.err
 }
 
@@ -181,7 +176,7 @@ func (c *Client) QueryRow(ctx context.Context, query string, args ...chconn.Para
 func (c *Client) QueryRowWithOption(
 	ctx context.Context, query string, options *chconn.QueryOptions, args ...chconn.Parameter,
 ) chconn.Row {
-	return rowshook.NewRow(c.selectStmt(ctx, query, withArgs(options, args), nil)).(chconn.Row)
+	return rowshook.NewRow(c.selectStmt(ctx, query, withArgs(options, args), nil, false)).(chconn.Row)
 }
 
 func withArgs(options *chconn.QueryOptions, args []chconn.Parameter) *chconn.QueryOptions {
@@ -225,7 +220,7 @@ func (c *Client) send(ctx context.Context, query string, options *chconn.QueryOp
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorText)) // what came of it says enough
-		return nil, responseError(resp, body)
+		return nil, responseError(resp.StatusCode, body)
 	}
 	if options.OnProgress != nil {
 		options.OnProgress(progress(resp))

@@ -9,6 +9,7 @@ import (
 	"iter"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
@@ -18,11 +19,17 @@ import (
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
 )
 
+// The most that Close reads of a result that is not wanted, to keep the connection.
+const (
+	drainTime = 20 * time.Millisecond
+	drainSize = 64 << 10
+)
+
 // selectStmt reads the result of a query. It is a chconn.SelectStmt.
 type selectStmt struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
-	close   func() error // of the body
+	raw     io.ReadCloser
 	body    *bodyReader
 	buffer  *bufio.Reader
 	server  *shared.ServerInfo
@@ -31,12 +38,13 @@ type selectStmt struct {
 	byName  bool // the columns have names to find them by
 	started bool // the columns are those of the result
 	ahead   bool // a block was read that Next did not return
+	ended   bool // all of the result was read
 	closed  bool
 	err     error
 }
 
 func (c *Client) selectStmt(
-	ctx context.Context, query string, options *chconn.QueryOptions, columns []column.ColumnCore,
+	ctx context.Context, query string, options *chconn.QueryOptions, columns []column.ColumnCore, anyFormat bool,
 ) *selectStmt {
 	s := &selectStmt{ctx: ctx, columns: slices.Clone(columns)}
 	ctx, s.cancel = context.WithCancel(ctx)
@@ -46,11 +54,15 @@ func (c *Client) selectStmt(
 		s.Close()
 		return s
 	}
-	s.close = resp.Body.Close
+	s.raw = resp.Body
 	s.body = newBodyReader(resp)
 	s.buffer = bufio.NewReader(s.body) // the data of a column passes it by
 	// The server gives what it returns nothing for, such as a CREATE, no format or its own.
 	if format := resp.Header.Get("X-ClickHouse-Format"); format != "" && !strings.EqualFold(format, "Native") {
+		if anyFormat {
+			s.discard()
+			return s
+		}
 		if _, err := s.buffer.Peek(1); err != io.EOF {
 			s.err = fmt.Errorf("chhttp: the result is %s, not Native: the query can't have a FORMAT", format)
 			s.Close()
@@ -65,7 +77,21 @@ func (c *Client) selectStmt(
 	return s
 }
 
+// discard reads a result that is not Native to its end.
+func (s *selectStmt) discard() {
+	if _, err := io.Copy(io.Discard, s.buffer); err != nil {
+		s.err = s.body.explain(s.ctx, err)
+	} else {
+		s.ended = true
+		s.err = s.body.appended()
+	}
+	s.Close()
+}
+
 func (s *selectStmt) Next() bool {
+	if s.closed {
+		return false
+	}
 	if s.ahead {
 		s.ahead = false
 		return true
@@ -76,12 +102,17 @@ func (s *selectStmt) Next() bool {
 // read reads the next block that has rows.
 func (s *selectStmt) read() bool {
 	for {
-		if _, err := s.buffer.Peek(1); err == io.EOF {
+		s.block.Reset()
+		_, err := s.buffer.Peek(1)
+		if err == io.EOF {
+			s.ended = true
 			s.Close()
 			return false
 		}
-		s.block.Reset()
-		if err := s.readBlock(); err != nil {
+		if err == nil {
+			err = s.readBlock()
+		}
+		if err != nil {
 			s.err = s.body.explain(s.ctx, err)
 			s.Close()
 			return false
@@ -147,16 +178,24 @@ func (s *selectStmt) RowsInBlock() int {
 func (s *selectStmt) Columns() []column.ColumnCore { return s.columns }
 
 // Close ends the request, and with that the query if the server has the setting
-// cancel_http_readonly_queries_on_client_close.
+// cancel_http_readonly_queries_on_client_close. The connection is kept when little is left
+// of the result.
 func (s *selectStmt) Close() {
 	if s.closed {
 		return
 	}
 	s.closed = true
-	s.cancel()
-	if s.close != nil {
-		s.close() //nolint:errcheck // nothing is left to read
+	if s.raw == nil {
+		s.cancel()
+		return
 	}
+	if s.err == nil && !s.ended {
+		timer := time.AfterFunc(drainTime, s.cancel)
+		io.CopyN(io.Discard, s.raw, drainSize) //nolint:errcheck // the result is not wanted
+		timer.Stop()
+	}
+	s.cancel()
+	s.raw.Close()
 }
 
 func (s *selectStmt) Rows() chconn.Rows { return rowshook.New(s).(chconn.Rows) }
