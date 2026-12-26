@@ -766,7 +766,7 @@ func directiveName(doc *ast.CommentGroup, key string) (string, error) {
 }
 
 // checkRowType checks that name is a non-generic struct with every column field of s, with the same type.
-func (r *resolver) checkRowType(s *Struct, name string) error {
+func (r *resolver) checkRowType(s *Struct, st *ast.StructType, name string) error {
 	switch name {
 	case "t", "row", "stmt", "yield", "n", "err": // names in Read and Iter that would hide the type
 		return fmt.Errorf("%s: chgen:row %s is a name the generated code uses", s.Name, name)
@@ -782,7 +782,7 @@ func (r *resolver) checkRowType(s *Struct, name string) error {
 	if !ok {
 		return fmt.Errorf("%s: chgen:row %s is not a struct", s.Name, name)
 	}
-	row := r.pkg.Types.Scope().Lookup(s.Name).Type().Underlying().(*types.Struct)
+	row := r.pkg.TypesInfo.TypeOf(st).(*types.Struct)
 	for _, f := range s.Fields {
 		got := structField(other, f.Name)
 		if got == nil || !got.Exported() && got.Pkg() != r.pkg.Types {
@@ -1023,7 +1023,7 @@ func collectStructs(r *resolver, file *ast.File) ([]*Struct, error) {
 				continue
 			}
 			if rowType != "" {
-				if err := r.checkRowType(s, rowType); err != nil {
+				if err := r.checkRowType(s, st, rowType); err != nil {
 					return nil, err
 				}
 				s.RowType = rowType
