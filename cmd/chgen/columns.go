@@ -82,6 +82,7 @@ type File struct {
 type Struct struct {
 	Name     string // Go row struct name
 	ColsName string // generated columns struct name
+	RowType  string // type Write takes and Read returns: Name, or the //chgen:row type
 	Fields   []*Field
 
 	handWritten map[string]bool // methods the package already declares on ColsName
@@ -742,21 +743,67 @@ func (r *resolver) resolveSubColumns(f *Field) error {
 // columnsName returns the name a //chgen:name directive in doc gives the
 // generated columns struct, or "" when doc has none.
 func columnsName(doc *ast.CommentGroup) (string, error) {
+	return directiveName(doc, "chgen:name")
+}
+
+// directiveName returns the name after a //key line in doc, or "" when there is none.
+func directiveName(doc *ast.CommentGroup, key string) (string, error) {
 	if doc == nil {
 		return "", nil
 	}
 	for _, c := range doc.List {
-		rest, ok := strings.CutPrefix(c.Text, "//chgen:name")
+		rest, ok := strings.CutPrefix(c.Text, "//"+key)
 		if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t') {
 			continue
 		}
 		name := strings.TrimSpace(rest)
 		if !token.IsIdentifier(name) || name == "_" || name == "init" {
-			return "", fmt.Errorf("chgen:name %q cannot name a type", name)
+			return "", fmt.Errorf("%s %q cannot name a type", key, name)
 		}
 		return name, nil
 	}
 	return "", nil
+}
+
+// checkRowType checks that name is a non-generic struct with every column field of s, with the same type.
+func (r *resolver) checkRowType(s *Struct, st *ast.StructType, name string) error {
+	switch name {
+	case "t", "row", "stmt", "yield", "n", "err": // names in Read and Iter that would hide the type
+		return fmt.Errorf("%s: chgen:row %s is a name the generated code uses", s.Name, name)
+	}
+	tn, ok := r.pkg.Types.Scope().Lookup(name).(*types.TypeName)
+	if !ok {
+		return fmt.Errorf("%s: chgen:row %s is not a type in the package", s.Name, name)
+	}
+	if g, ok := tn.Type().(interface{ TypeParams() *types.TypeParamList }); ok && g.TypeParams().Len() > 0 {
+		return fmt.Errorf("%s: chgen:row %s is generic", s.Name, name)
+	}
+	other, ok := tn.Type().Underlying().(*types.Struct)
+	if !ok {
+		return fmt.Errorf("%s: chgen:row %s is not a struct", s.Name, name)
+	}
+	row := r.pkg.TypesInfo.TypeOf(st).(*types.Struct)
+	for _, f := range s.Fields {
+		got := structField(other, f.Name)
+		if got == nil || !got.Exported() && got.Pkg() != r.pkg.Types {
+			return fmt.Errorf("%s.%s: chgen:row %s has no field %s", s.Name, f.Name, name, f.Name)
+		}
+		want := structField(row, f.Name)
+		if !types.Identical(got.Type(), want.Type()) {
+			return fmt.Errorf("%s.%s: chgen:row %s.%s is %s, not %s", s.Name, f.Name, name, f.Name,
+				types.TypeString(got.Type(), r.qual), types.TypeString(want.Type(), r.qual))
+		}
+	}
+	return nil
+}
+
+func structField(st *types.Struct, name string) *types.Var {
+	for f := range st.Fields() {
+		if f.Name() == name {
+			return f
+		}
+	}
+	return nil
 }
 
 // handWrittenMethods returns the methods declared in the package per
@@ -799,7 +846,7 @@ func (r *resolver) buildStruct(name, colsName string, st *ast.StructType) (*Stru
 	if colsName == name {
 		return nil, fmt.Errorf("%s: chgen:name cannot be the row struct's own name", name)
 	}
-	s := &Struct{Name: name, ColsName: colsName}
+	s := &Struct{Name: name, ColsName: colsName, RowType: name}
 	dbNames := make(map[string]string)
 	for _, field := range st.Fields.List {
 		tags, ok := columnTags(field)
@@ -961,12 +1008,25 @@ func collectStructs(r *resolver, file *ast.File) ([]*Struct, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", ts.Name.Name, err)
 			}
+			rowType, err := directiveName(doc, "chgen:row")
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", ts.Name.Name, err)
+			}
 			s, err := r.buildStruct(ts.Name.Name, colsName, st)
 			if err != nil {
 				return nil, err
 			}
 			if s == nil {
+				if rowType != "" {
+					return nil, fmt.Errorf("%s: chgen:row needs a struct with columns", ts.Name.Name)
+				}
 				continue
+			}
+			if rowType != "" {
+				if err := r.checkRowType(s, st, rowType); err != nil {
+					return nil, err
+				}
+				s.RowType = rowType
 			}
 			if prev, ok := usedBy[s.ColsName]; ok {
 				return nil, fmt.Errorf("%s: columns struct %s is already generated for %s", s.Name, s.ColsName, prev)

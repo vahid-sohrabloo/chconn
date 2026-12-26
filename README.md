@@ -491,6 +491,22 @@ func (t *EventColumns) Write(e *Event) {
 }
 ```
 
+A `//chgen:row Event` line makes the generated `Write` take an `*Event`, and
+`Read` and `Iter` return an `Event`, in place of the row struct. Use it when
+another table stores the same rows with other column types: the row struct then
+only carries the tags, and `Event` must have every column field of it, with the
+same type.
+
+```go
+//chgen:name EventShardColumns
+//chgen:row Event
+//go:generate go tool chgen columns
+type EventShardRow struct {
+	ID    uint64  `db:"id" chtype:"UInt64"`
+	Score float32 `db:"score" chtype:"Int32" chconv:"int32"`
+}
+```
+
 Methods in generated files (with a `// Code generated` header) do not count as
 hand-written. `Iter` (`--with-iter`) calls the generated `Read`, so it is not
 generated when `Read` is written by hand. The name and its `New...`
