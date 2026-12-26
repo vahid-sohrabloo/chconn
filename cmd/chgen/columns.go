@@ -767,6 +767,10 @@ func directiveName(doc *ast.CommentGroup, key string) (string, error) {
 
 // checkRowType checks that name is a non-generic struct with every column field of s, with the same type.
 func (r *resolver) checkRowType(s *Struct, name string) error {
+	switch name {
+	case "t", "row", "stmt", "yield", "n", "err": // names in Read and Iter that would hide the type
+		return fmt.Errorf("%s: chgen:row %s is a name the generated code uses", s.Name, name)
+	}
 	tn, ok := r.pkg.Types.Scope().Lookup(name).(*types.TypeName)
 	if !ok {
 		return fmt.Errorf("%s: chgen:row %s is not a type in the package", s.Name, name)
