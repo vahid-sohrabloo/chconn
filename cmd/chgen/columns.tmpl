@@ -18,7 +18,7 @@ package {{.Package}}
 {{- end}}
 
 {{define "struct" -}}
-// {{.ColsName}} holds the columns for reading/writing {{.Name}} rows.
+// {{.ColsName}} holds the columns for reading/writing {{.RowType}} rows.
 type {{.ColsName}} struct {
 {{- range .Fields}}
 {{- range .SubColumns}}
@@ -73,8 +73,8 @@ func (t *{{.ColsName}}) Columns() []column.ColumnCore {
 {{- end}}
 
 {{define "write" -}}
-// Write appends a single {{.Name}} row to all columns.
-func (t *{{.ColsName}}) Write(m *{{.Name}}) {
+// Write appends a single {{.RowType}} row to all columns.
+func (t *{{.ColsName}}) Write(m *{{.RowType}}) {
 {{- range .Fields}}
 {{- if .IsTuple}}
 {{- range .SubColumns}}
@@ -96,8 +96,8 @@ func (t *{{.ColsName}}) Write(m *{{.Name}}) {
 
 {{define "read" -}}
 // Read reads a single row at index row from all columns.
-func (t *{{.ColsName}}) Read(row int) {{.Name}} {
-	return {{.Name}}{
+func (t *{{.ColsName}}) Read(row int) {{.RowType}} {
+	return {{.RowType}}{
 {{- range .Fields}}
 {{- if .IsTuple}}
 		{{.Name}}: {{.TupleType}}{
@@ -157,13 +157,13 @@ func (t *{{.ColsName}}) InsertQuery(table string) string {
 {{- end}}
 
 {{define "iter" -}}
-// Iter returns an iterator over {{.Name}} rows from a SelectStmt.
-func (t *{{.ColsName}}) Iter(stmt chconn.SelectStmt) iter.Seq2[{{.Name}}, error] {
-	return func(yield func({{.Name}}, error) bool) {
+// Iter returns an iterator over {{.RowType}} rows from a SelectStmt.
+func (t *{{.ColsName}}) Iter(stmt chconn.SelectStmt) iter.Seq2[{{.RowType}}, error] {
+	return func(yield func({{.RowType}}, error) bool) {
 		defer stmt.Close()
 		for n, err := range stmt.Iter() {
 			if err != nil {
-				yield({{.Name}}{}, err)
+				yield({{.RowType}}{}, err)
 				return
 			}
 			for i := range n {
