@@ -1,4 +1,4 @@
-package chhttp
+package chconn
 
 import (
 	"bufio"
@@ -14,13 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 )
 
 const (
-	// bufferSize is the size of the buffers a response is read through.
-	bufferSize = 32 << 10
 	// maxErrorText is the most that is read of the text of an error.
 	maxErrorText = 1 << 20
 	// tailSize is how much is kept of a response from a server that doesn't mark its errors.
@@ -31,18 +28,18 @@ const (
 	explainTime = time.Second
 )
 
-// StatusError is an answer that is not from ClickHouse, such as the page of a proxy.
-type StatusError struct {
+// HTTPStatusError is an answer that is not from ClickHouse, such as the page of a proxy.
+type HTTPStatusError struct {
 	StatusCode int
 	// Body is the start of the answer.
 	Body string
 }
 
-func (e *StatusError) Error() string {
+func (e *HTTPStatusError) Error() string {
 	if e.Body == "" {
-		return fmt.Sprintf("chhttp: the answer is not from ClickHouse: HTTP status %d", e.StatusCode)
+		return fmt.Sprintf("http: the answer is not from ClickHouse: HTTP status %d", e.StatusCode)
 	}
-	return fmt.Sprintf("chhttp: the answer is not from ClickHouse: HTTP status %d: %s", e.StatusCode, e.Body)
+	return fmt.Sprintf("http: the answer is not from ClickHouse: HTTP status %d: %s", e.StatusCode, e.Body)
 }
 
 var (
@@ -66,15 +63,15 @@ func serverError(text []byte) error {
 	if end := errorEnd.FindIndex(message); end != nil {
 		message = message[:end[0]]
 	}
-	return &chconn.ChError{
-		Code:    chconn.ChErrorType(code),
+	return &ChError{
+		Code:    ChErrorType(code),
 		Name:    string(text[m[4]:m[5]]),
 		Message: strings.TrimSpace(string(message)),
 	}
 }
 
 // responseError returns the error of a response that is not a result.
-func responseError(status int, body []byte) error {
+func (c *httpClient) responseError(status int, body []byte) error {
 	if err := serverError(body); err != nil {
 		return err
 	}
@@ -82,15 +79,15 @@ func responseError(status int, body []byte) error {
 	if len(text) >= maxForeignText {
 		text = append(text[:maxForeignText:maxForeignText], "..."...)
 	}
-	return &StatusError{StatusCode: status, Body: strings.ToValidUTF8(string(text), "?")}
+	return c.config.StatusError(status, strings.ToValidUTF8(string(text), "?"))
 }
 
 // requestError leaves the address out of err, as it has the parameters of the query.
-func requestError(err error) error {
+func (c *httpClient) requestError(err error) error {
 	if e, ok := errors.AsType[*url.Error](err); ok {
 		err = e.Err
 	}
-	return fmt.Errorf("chhttp: %w", err)
+	return c.errorf("%w", err)
 }
 
 // bodyReader reads the body of a response up to an error of the server in it. An error
@@ -101,6 +98,7 @@ func requestError(err error) error {
 // where a header has the tag. Servers before 25.11 only add the message, so for them the
 // end of the body is kept, to find it there when the data can't be read.
 type bodyReader struct {
+	client *httpClient
 	r      io.Reader
 	cancel context.CancelFunc // of the request
 	tag    string
@@ -112,15 +110,15 @@ type bodyReader struct {
 	head   []byte // the start of such an answer
 }
 
-func (c *Client) newBodyReader(resp *http.Response, cancel context.CancelFunc) *bodyReader {
-	b := &bodyReader{r: resp.Body, cancel: cancel, tag: resp.Header.Get("X-ClickHouse-Exception-Tag")}
+func (c *httpClient) newBodyReader(resp *http.Response, cancel context.CancelFunc) *bodyReader {
+	b := &bodyReader{client: c, r: resp.Body, cancel: cancel, tag: resp.Header.Get("X-ClickHouse-Exception-Tag")}
 	if b.tag != "" {
 		b.marker = []byte("\r\n__exception__\r\n" + b.tag + "\r\n")
 	} else if resp.Header.Get("X-ClickHouse-Query-Id") == "" {
 		b.status = resp.StatusCode
 		b.r = io.TeeReader(b.r, (*headWriter)(b))
 	}
-	if c.config.Compress != chconn.CompressNone {
+	if c.config.Compress != byte(CompressNone) {
 		b.r = uncompressed{readerwriter.NewCompressReader(bufio.NewReader(b.r))}
 	}
 	return b
@@ -214,7 +212,7 @@ func (b *bodyReader) readError(start []byte) error {
 	if err := serverError(text); err != nil {
 		return err
 	}
-	return fmt.Errorf("chhttp: the result ends with an error: %s", bytes.TrimSpace(text))
+	return b.client.errorf("the result ends with an error: %s", bytes.TrimSpace(text))
 }
 
 func (b *bodyReader) keep(p []byte) {
@@ -239,7 +237,7 @@ func (b *bodyReader) appended() error {
 		if end[2] < 0 { // without the version, the text can be data
 			return nil
 		}
-		return fmt.Errorf("chhttp: the result ends with an error: ...%s", bytes.TrimSpace(b.tail[max(0, end[0]-1024):]))
+		return b.client.errorf("the result ends with an error: ...%s", bytes.TrimSpace(b.tail[max(0, end[0]-1024):]))
 	}
 	return serverError(b.tail[starts[len(starts)-1][0]:])
 }
@@ -251,7 +249,7 @@ func (b *bodyReader) explain(ctx context.Context, err error) error {
 		return b.err
 	}
 	if ctx.Err() != nil {
-		return fmt.Errorf("chhttp: %w (%w)", ctx.Err(), err)
+		return b.client.errorf("%w (%w)", ctx.Err(), err)
 	}
 	if b.marker == nil {
 		timer := time.AfterFunc(explainTime, b.cancel)                                       // the query can still run
@@ -261,17 +259,17 @@ func (b *bodyReader) explain(ctx context.Context, err error) error {
 			return appended
 		}
 	}
-	if _, ok := errors.AsType[*chconn.ColumnNumberReadError](err); ok {
+	if _, ok := errors.AsType[*ColumnNumberReadError](err); ok {
 		return err
 	}
-	if _, ok := errors.AsType[*chconn.ColumnNotFoundError](err); ok {
+	if _, ok := errors.AsType[*ColumnNotFoundError](err); ok {
 		return err
 	}
 	if b.status != 0 {
-		return responseError(b.status, b.head)
+		return b.client.responseError(b.status, b.head)
 	}
 	if errors.Is(err, io.EOF) {
 		err = io.ErrUnexpectedEOF
 	}
-	return fmt.Errorf("chhttp: read the result: %w", err)
+	return b.client.errorf("read the result: %w", err)
 }

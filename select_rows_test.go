@@ -23,7 +23,7 @@ func (rs *testRowScanner) ScanRow(rows Rows) error {
 }
 
 func getConnection(t testing.TB) Conn {
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 	c, err := ConnectConfig(context.Background(), config)
 	require.NoError(t, err)

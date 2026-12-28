@@ -18,7 +18,7 @@ import (
 func TestExecReturnBlock(t *testing.T) {
 	t.Parallel()
 
-	connString := os.Getenv("CHX_TEST_TCP_CONN_STRING")
+	connString := testAddress(t)
 
 	config, err := ParseConfig(connString)
 	require.NoError(t, err)
@@ -148,7 +148,7 @@ func TestSelectProgress(t *testing.T) {
 func TestSelectParameters(t *testing.T) {
 	t.Parallel()
 
-	connString := os.Getenv("CHX_TEST_TCP_CONN_STRING")
+	connString := testAddress(t)
 
 	config, err := ParseConfig(connString)
 	require.NoError(t, err)

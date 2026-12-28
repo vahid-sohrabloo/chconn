@@ -339,7 +339,7 @@ func TestCompressInsert(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			connString := os.Getenv("CHX_TEST_TCP_CONN_STRING")
+			connString := testAddress(t)
 			parseConfig, err := ParseConfig(connString)
 			require.NoError(t, err)
 			parseConfig.Compress = tt.compressType
@@ -388,7 +388,7 @@ func TestCompressInsert(t *testing.T) {
 
 			selectStmt.Close()
 
-			conn.RawConn().Close()
+			conn.Close()
 		})
 	}
 }
@@ -646,7 +646,7 @@ func TestInsertColumnDataErrorValidate(t *testing.T) {
 func TestInsertIntoSelect(t *testing.T) {
 	t.Parallel()
 
-	connString := os.Getenv("CHX_TEST_TCP_CONN_STRING")
+	connString := testAddress(t)
 
 	conn, err := Connect(context.Background(), connString)
 	require.NoError(t, err)
@@ -670,7 +670,7 @@ func TestInsertEmptyColumns(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	conn, err := Connect(ctx, os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	conn, err := Connect(ctx, testAddress(t))
 	require.NoError(t, err)
 	defer conn.Close()
 	require.NoError(t, conn.Exec(ctx, "DROP TABLE IF EXISTS test_insert_empty"))
@@ -714,7 +714,7 @@ func TestInsertEmptyColumns(t *testing.T) {
 // connection cannot be used again.
 func TestInsertCancelBeforeFlush(t *testing.T) {
 	t.Parallel()
-	conn, err := Connect(context.Background(), os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	conn, err := Connect(context.Background(), testAddress(t))
 	require.NoError(t, err)
 	defer conn.Close()
 	require.NoError(t, conn.Exec(context.Background(), "DROP TABLE IF EXISTS test_insert_cancel_flush"))

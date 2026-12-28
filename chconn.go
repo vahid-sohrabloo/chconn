@@ -103,6 +103,7 @@ type WriterFunc func(io.Writer) io.Writer
 // Conn is a low-level Clickhouse connection handle. It is not safe for concurrent usage.
 type Conn interface {
 	// RawConn Get Raw Connection. Do not use unless you know what you want to do
+	// It is nil over HTTP.
 	RawConn() net.Conn
 	// Close the connection to database
 	Close() error
@@ -204,7 +205,7 @@ type conn struct {
 
 	config *Config
 
-	status byte // One of connStatus* constants
+	connState
 
 	writer           *readerwriter.Writer
 	writerTo         io.Writer
@@ -220,6 +221,45 @@ type conn struct {
 	block          *block
 
 	profileEvent *ProfileEvent
+}
+
+// connState is the status of a connection, which runs one query at a time.
+type connState struct {
+	status byte // One of connStatus* constants
+}
+
+// IsClosed reports if the connection has been closed.
+func (ch *connState) IsClosed() bool {
+	return ch.status < connStatusIdle
+}
+
+// IsBusy reports if the connection is busy.
+func (ch *connState) IsBusy() bool {
+	return ch.status == connStatusBusy
+}
+
+// lock locks the connection.
+func (ch *connState) lock() error {
+	switch ch.status {
+	case connStatusBusy:
+		return &connLockError{status: "conn busy"} // This only should be possible in case of an application bug.
+	case connStatusClosed:
+		return &connLockError{status: "conn closed"}
+	case connStatusUninitialized:
+		return &connLockError{status: "conn uninitialized"}
+	}
+	ch.status = connStatusBusy
+	return nil
+}
+
+func (ch *connState) unlock() {
+	switch ch.status {
+	case connStatusBusy:
+		ch.status = connStatusIdle
+	case connStatusClosed:
+	default:
+		panic("BUG: cannot unlock unlocked connection") // This should only be possible if there is a bug in this package.
+	}
 }
 
 // Connect establishes a connection to a ClickHouse server using the environment and connString (in URL or DSN format)
@@ -253,6 +293,7 @@ func ConnectConfig(octx context.Context, config *Config) (c Conn, err error) {
 			Host:      config.Host,
 			Port:      config.Port,
 			TLSConfig: config.TLSConfig,
+			HTTP:      config.HTTP,
 		},
 	}
 	fallbackConfigs = append(fallbackConfigs, config.Fallbacks...)
@@ -302,7 +343,7 @@ func ConnectConfig(octx context.Context, config *Config) (c Conn, err error) {
 	if config.AfterConnect != nil {
 		err := config.AfterConnect(ctx, c)
 		if err != nil {
-			c.RawConn().Close()
+			c.Close()
 			return nil, &connectError{config: config, msg: "AfterConnect error", err: err}
 		}
 	}
@@ -323,6 +364,10 @@ func expandWithIPs(ctx context.Context, lookupFn LookupFunc, fallbacks []*Fallba
 			continue
 		}
 
+		var address string
+		if fb.HTTP {
+			_, address = NetworkAddress(fb.Host, fb.Port)
+		}
 		for _, ip := range ips {
 			splitIP, splitPort, err := net.SplitHostPort(ip)
 			if err == nil {
@@ -335,12 +380,16 @@ func expandWithIPs(ctx context.Context, lookupFn LookupFunc, fallbacks []*Fallba
 					Host:      splitIP,
 					Port:      uint16(port),
 					TLSConfig: fb.TLSConfig,
+					HTTP:      fb.HTTP,
+					address:   address,
 				})
 			} else {
 				configs = append(configs, &FallbackConfig{
 					Host:      ip,
 					Port:      fb.Port,
 					TLSConfig: fb.TLSConfig,
+					HTTP:      fb.HTTP,
+					address:   address,
 				})
 			}
 		}
@@ -350,6 +399,10 @@ func expandWithIPs(ctx context.Context, lookupFn LookupFunc, fallbacks []*Fallba
 }
 
 func connect(ctx context.Context, config *Config, fallbackConfig *FallbackConfig) (Conn, error) {
+	if fallbackConfig.HTTP {
+		return connectHTTP(ctx, config, fallbackConfig)
+	}
+
 	c := new(conn)
 	c.config = config
 
@@ -474,40 +527,6 @@ func (ch *conn) hello() error {
 		return &unexpectedPacket{expected: "serverHello", actual: res}
 	}
 	return nil
-}
-
-// IsClosed reports if the connection has been closed.
-func (ch *conn) IsClosed() bool {
-	return ch.status < connStatusIdle
-}
-
-// IsBusy reports if the connection is busy.
-func (ch *conn) IsBusy() bool {
-	return ch.status == connStatusBusy
-}
-
-// lock locks the connection.
-func (ch *conn) lock() error {
-	switch ch.status {
-	case connStatusBusy:
-		return &connLockError{status: "conn busy"} // This only should be possible in case of an application bug.
-	case connStatusClosed:
-		return &connLockError{status: "conn closed"}
-	case connStatusUninitialized:
-		return &connLockError{status: "conn uninitialized"}
-	}
-	ch.status = connStatusBusy
-	return nil
-}
-
-func (ch *conn) unlock() {
-	switch ch.status {
-	case connStatusBusy:
-		ch.status = connStatusIdle
-	case connStatusClosed:
-	default:
-		panic("BUG: cannot unlock unlocked connection") // This should only be possible if there is a bug in this package.
-	}
 }
 
 func (ch *conn) sendQueryWithOption(

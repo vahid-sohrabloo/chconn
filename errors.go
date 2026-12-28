@@ -259,7 +259,7 @@ var (
 )
 
 func redactPW(connString string) string {
-	if strings.HasPrefix(connString, "clickhouse://") {
+	if urlScheme(connString) != "" {
 		if u, err := url.Parse(connString); err == nil {
 			return redactURL(u)
 		}

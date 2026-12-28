@@ -20,6 +20,8 @@ import (
 const defaultUsername = "default"
 const defaultDatabase = "default"
 const defaultDBPort = "9000"
+const defaultHTTPPort = "8123"
+const defaultHTTPSPort = "8443"
 const defaultClientName = "chx"
 
 // Method is compression codec.
@@ -65,7 +67,16 @@ type Config struct {
 	QuotaKey          string
 	WriterFunc        WriterFunc
 	MinReadBufferSize int
-	// Run-time parameters to set on connection as session default values
+
+	// HTTP is whether the host is reached over HTTP, or HTTPS with a TLSConfig, and not over
+	// the native protocol. ParseConfig sets it by the address.
+	HTTP bool
+	// HTTPPath is where ClickHouse is on the server, such as /clickhouse behind a proxy. It
+	// is only for HTTP.
+	HTTPPath string
+
+	// Run-time parameters to set on connection as session default values.
+	// Over HTTP they are settings that are sent with every query.
 	RuntimeParams map[string]string
 
 	Fallbacks []*FallbackConfig
@@ -133,6 +144,9 @@ type FallbackConfig struct {
 	Host      string // host (e.g. localhost)
 	Port      uint16
 	TLSConfig *tls.Config // nil disables TLS
+	HTTP      bool        // as in Config
+
+	address string // for HTTP: the host and the port before the lookup of the host
 }
 
 // NetworkAddress converts a ClickHouse host and port into network and address suitable for use with
@@ -156,6 +170,15 @@ func NetworkAddress(host string, port uint16) (network, address string) {
 //
 //	# Example URL
 //	clickhouse://vahid:secret@foo.example.com:9000,bar.example.com:9000/mydb
+//
+// The address says whether a host is reached over HTTP:
+//
+//   - http:// and https:// use HTTP and HTTPS. The port is 8123 or 8443 when the address has none.
+//   - Otherwise the port 8123 is that of HTTP, and 8443 that of HTTPS. Config.HTTP can be set to
+//     false for a server that has the native protocol on such a port, and Config.TLSConfig to nil
+//     if that is without TLS.
+//
+// HTTPS checks the certificate of the server as sslmode=verify-full, if there is no other sslmode.
 //
 // ParseConfig currently recognizes the following environment variable and their parameter key word equivalents passed
 // via database URL or DSN:
@@ -186,6 +209,9 @@ func NetworkAddress(host string, port uint16) (network, address string) {
 //	     in the "checksum" chconn checks the checksum and not use any compress method.
 //		quota_key
 //			the quota key.
+//		http_path
+//			the path of ClickHouse on an HTTP server, such as /clickhouse behind a proxy.
+//			The path of the address is the database.
 func ParseConfig(connString string) (*Config, error) {
 	var parseConfigOptions ParseConfigOptions
 	return ParseConfigWithOptions(connString, parseConfigOptions)
@@ -199,11 +225,12 @@ func ParseConfigWithOptions(connString string, options ParseConfigOptions) (*Con
 	envSettings := parseEnvSettings()
 
 	connStringSettings := make(map[string]string)
+	scheme := urlScheme(connString)
 	if connString != "" {
 		var err error
 		// connString may be a database URL or a DSN
-		if strings.HasPrefix(connString, "clickhouse://") {
-			connStringSettings, err = parseURLSettings(connString)
+		if scheme != "" {
+			connStringSettings, err = parseURLSettings(scheme, connString)
 			if err != nil {
 				return nil, &parseConfigError{connString: connString, msg: "failed to parse as URL", err: err}
 			}
@@ -232,16 +259,10 @@ func ParseConfigWithOptions(connString string, options ParseConfigOptions) (*Con
 		connString:           connString,
 	}
 
-	switch settings["compress"] {
-	case "checksum":
-		config.Compress = CompressChecksum
-	case "lz4":
-		config.Compress = CompressLZ4
-	case "zstd":
-		config.Compress = CompressZSTD
-	}
-
+	compress, knownCompress := parseCompress(settings["compress"])
+	config.Compress = compress
 	config.QuotaKey = settings["quota_key"]
+	config.HTTPPath = settings["http_path"]
 
 	if connectTimeoutSetting, present := settings["connect_timeout"]; present {
 		connectTimeout, err := parseConnectTimeoutSetting(connectTimeoutSetting)
@@ -274,6 +295,7 @@ func ParseConfigWithOptions(connString string, options ParseConfigOptions) (*Con
 		"sslsni":               {},
 		"compress":             {},
 		"quota_key":            {},
+		"http_path":            {},
 	}
 
 	for k, v := range settings {
@@ -287,6 +309,7 @@ func ParseConfigWithOptions(connString string, options ParseConfigOptions) (*Con
 
 	hosts := strings.Split(settings["host"], ",")
 	ports := strings.Split(settings["port"], ",")
+	sslmode := settings["sslmode"]
 
 	for i, host := range hosts {
 		var portStr string
@@ -301,6 +324,12 @@ func ParseConfigWithOptions(connString string, options ParseConfigOptions) (*Con
 			return nil, &parseConfigError{connString: connString, msg: "invalid port", err: err}
 		}
 
+		isHTTP, hostSSLMode := httpByAddress(scheme, portStr, sslmode)
+		if isHTTP && !knownCompress {
+			return nil, &parseConfigError{connString: connString, msg: "unknown compression method"}
+		}
+
+		settings["sslmode"] = hostSSLMode
 		tlsConfig, err := configTLS(settings, host, options)
 		if err != nil {
 			return nil, &parseConfigError{connString: connString, msg: "failed to configure TLS", err: err}
@@ -310,11 +339,13 @@ func ParseConfigWithOptions(connString string, options ParseConfigOptions) (*Con
 			Host:      host,
 			Port:      port,
 			TLSConfig: tlsConfig,
+			HTTP:      isHTTP,
 		})
 	}
 	config.Host = fallbacks[0].Host
 	config.Port = fallbacks[0].Port
 	config.TLSConfig = fallbacks[0].TLSConfig
+	config.HTTP = fallbacks[0].HTTP
 	config.Fallbacks = fallbacks[1:]
 
 	return config, nil
@@ -372,11 +403,81 @@ func parseEnvSettings() map[string]string {
 	return settings
 }
 
-func parseURLSettings(connString string) (map[string]string, error) {
+func parseCompress(s string) (method CompressMethod, ok bool) {
+	switch s {
+	case "", "none":
+		return CompressNone, true
+	case "checksum":
+		return CompressChecksum, true
+	case "lz4":
+		return CompressLZ4, true
+	case "zstd":
+		return CompressZSTD, true
+	}
+	return CompressNone, false
+}
+
+// The schemes of an address.
+const (
+	schemeTCP   = "clickhouse"
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
+)
+
+const sslModeDisable = "disable"
+
+// urlScheme returns the scheme of an address, or "" for a DSN.
+func urlScheme(connString string) string {
+	scheme, _, _ := strings.Cut(connString, "://")
+	switch scheme {
+	case schemeTCP, schemeHTTP, schemeHTTPS:
+		return scheme
+	}
+	return ""
+}
+
+// httpByAddress returns whether a host is reached over HTTP, and its sslmode.
+func httpByAddress(scheme, port, sslmode string) (isHTTP bool, hostSSLMode string) {
+	switch {
+	case scheme == schemeHTTPS && (sslmode == "" || sslmode == sslModeDisable), port == defaultHTTPSPort && sslmode == "":
+		return true, "verify-full"
+	case scheme == schemeHTTP, scheme == schemeHTTPS, port == defaultHTTPPort, port == defaultHTTPSPort:
+		return true, sslmode
+	}
+	return false, sslmode
+}
+
+// setHTTPSettings sets what an address with the scheme http or https says, over the environment.
+func setHTTPSettings(scheme, database string, settings map[string]string) error {
+	sslmode := settings["sslmode"]
+	switch {
+	case scheme == schemeHTTPS && sslmode == sslModeDisable:
+		return errors.New("an https address can't have sslmode=disable")
+	case scheme == schemeHTTP && sslmode != "" && sslmode != sslModeDisable:
+		return fmt.Errorf("an http address can't have sslmode=%s: use https", sslmode)
+	case strings.Contains(database, "/"):
+		return errors.New("the path of the address is the database: use http_path for a server behind a path")
+	}
+	port := defaultHTTPSPort
+	if scheme == schemeHTTP {
+		port = defaultHTTPPort
+		settings["sslmode"] = sslModeDisable
+	}
+	if settings["port"] == "" {
+		settings["port"] = port
+	}
+	return nil
+}
+
+func parseURLSettings(scheme, connString string) (map[string]string, error) {
 	settings := make(map[string]string)
 
-	urlConn, err := url.Parse(connString)
+	// An http URL can't have many hosts for url.Parse.
+	urlConn, err := url.Parse(strings.Replace(connString, scheme, schemeTCP, 1))
 	if err != nil {
+		if urlErr, ok := errors.AsType[*url.Error](err); ok && scheme != schemeTCP {
+			err = urlErr.Err // without the other scheme
+		}
 		return nil, err
 	}
 
@@ -417,6 +518,9 @@ func parseURLSettings(connString string) (map[string]string, error) {
 	}
 
 	database := strings.TrimLeft(urlConn.Path, "/")
+	if scheme != schemeTCP {
+		database = strings.TrimRight(database, "/")
+	}
 	if database != "" {
 		settings["database"] = database
 	}
@@ -433,6 +537,9 @@ func parseURLSettings(connString string) (map[string]string, error) {
 		settings[k] = v[0]
 	}
 
+	if scheme != schemeTCP {
+		return settings, setHTTPSettings(scheme, database, settings)
+	}
 	return settings, nil
 }
 
@@ -557,7 +664,7 @@ func configTLS(settings map[string]string, thisHost string, parseConfigOptions P
 	sslpassword := settings["sslpassword"]
 	sslsni := settings["sslsni"]
 
-	if sslmode == "" || sslmode == "disable" {
+	if sslmode == "" || sslmode == sslModeDisable {
 		return nil, nil
 	}
 	if sslsni == "" {

@@ -1,4 +1,4 @@
-package chhttp
+package chconn
 
 import (
 	"errors"
@@ -22,7 +22,7 @@ type insertQuery struct {
 func parseInsert(query string) (*insertQuery, error) {
 	s := &scanner{query: query}
 	if !s.word("INSERT") {
-		return nil, errors.New("chhttp: the query is not an INSERT")
+		return nil, errors.New("the query is not an INSERT")
 	}
 	s.word("INTO")
 	s.word("TABLE")
@@ -34,7 +34,7 @@ func parseInsert(query string) (*insertQuery, error) {
 		end = s.parentheses()
 	}
 	if end == start {
-		return nil, errors.New("chhttp: the INSERT has no table")
+		return nil, errors.New("the INSERT has no table")
 	}
 	insert.table = query[start:end]
 	if s.token == "(" {
@@ -57,14 +57,14 @@ func parseInsert(query string) (*insertQuery, error) {
 		case s.word("VALUES"), s.word("FORMAT") && s.word("NATIVE"):
 			s.word(";")
 			if s.token != "" {
-				return nil, errors.New("chhttp: the INSERT has data in its query: use Exec")
+				return nil, errors.New("the INSERT has data in its query: use Exec")
 			}
 			continue
 		case slices.ContainsFunc([]string{"FORMAT", "SELECT", "WITH", "FROM", "WATCH"}, s.is), strings.EqualFold(s.last, "FORMAT"):
-			return nil, fmt.Errorf("chhttp: the INSERT can't have %s %s", s.last, s.token)
+			return nil, fmt.Errorf("the INSERT can't have %s %s", s.last, s.token)
 		case s.word(";"):
 			if s.token != "" {
-				return nil, errors.New("chhttp: there is more than one query")
+				return nil, errors.New("there is more than one query")
 			}
 			continue
 		}
@@ -192,10 +192,10 @@ func (s *scanner) columns() ([]string, error) {
 			}
 		}
 		if s.token == "{" {
-			return nil, errors.New("chhttp: a parameter can't be in the columns of an INSERT")
+			return nil, errors.New("a parameter can't be in the columns of an INSERT")
 		}
 		if s.name() == start {
-			return nil, fmt.Errorf("chhttp: the columns of the INSERT have to be names: %q is not", s.token)
+			return nil, fmt.Errorf("the columns of the INSERT have to be names: %q is not", s.token)
 		}
 		name, err := unquoteName(s.query[start:s.start])
 		if err != nil {
@@ -207,7 +207,7 @@ func (s *scanner) columns() ([]string, error) {
 			return columns, nil
 		case ",":
 		default:
-			return nil, fmt.Errorf("chhttp: the columns of the INSERT have to be names: %q is not", s.token)
+			return nil, fmt.Errorf("the columns of the INSERT have to be names: %q is not", s.token)
 		}
 	}
 }
@@ -224,7 +224,7 @@ func unquoteName(quoted string) (string, error) {
 		}
 		text := strings.ReplaceAll(strings.TrimSuffix(s.token[1:], q), q+q, q)
 		if strings.Contains(text, `\`) {
-			return "", fmt.Errorf("chhttp: a name with a backslash can't be in the columns of an INSERT: %s", s.token)
+			return "", fmt.Errorf("a name with a backslash can't be in the columns of an INSERT: %s", s.token)
 		}
 		name.WriteString(text)
 	}

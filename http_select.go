@@ -1,21 +1,18 @@
-package chhttp
+package chconn
 
 import (
 	"bufio"
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"iter"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/blockio"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/rowshook"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
 )
 
@@ -25,8 +22,9 @@ const (
 	drainSize = 64 << 10
 )
 
-// selectStmt reads the result of a query. It is a chconn.SelectStmt.
-type selectStmt struct {
+// httpSelectStmt reads the result of a query. It is a SelectStmt.
+type httpSelectStmt struct {
+	conn    *httpConn // to give back at the end, or nil
 	ctx     context.Context
 	cancel  context.CancelFunc
 	raw     io.ReadCloser
@@ -43,16 +41,28 @@ type selectStmt struct {
 	err     error
 }
 
-func (c *Client) selectStmt(
-	ctx context.Context, query string, options *chconn.QueryOptions, columns []column.ColumnCore, anyFormat bool,
-) *selectStmt {
-	s := &selectStmt{ctx: ctx, columns: slices.Clone(columns)}
+func (c *httpClient) selectStmt(
+	ctx context.Context, query string, options *QueryOptions, columns []column.ColumnCore, anyFormat bool,
+) *httpSelectStmt {
+	s := &httpSelectStmt{ctx: ctx, columns: slices.Clone(columns)}
 	ctx, s.cancel = context.WithCancel(ctx)
+	if err := c.conn.acquire(s.cancel); err != nil {
+		s.err = err
+		s.Close()
+		return s
+	}
+	s.conn = c.conn
+	c.startSelect(ctx, s, query, options, anyFormat)
+	return s
+}
+
+// startSelect sends the query of s, and reads the first block of its result.
+func (c *httpClient) startSelect(ctx context.Context, s *httpSelectStmt, query string, options *QueryOptions, anyFormat bool) {
 	resp, err := c.send(ctx, query, options)
 	if err != nil {
 		s.err = err
 		s.Close()
-		return s
+		return
 	}
 	s.raw = resp.Body
 	s.body = c.newBodyReader(resp, s.cancel)
@@ -61,24 +71,23 @@ func (c *Client) selectStmt(
 	if format := resp.Header.Get("X-ClickHouse-Format"); format != "" && !strings.EqualFold(format, "Native") {
 		if anyFormat {
 			s.discard()
-			return s
+			return
 		}
 		if _, err := s.buffer.Peek(1); err != io.EOF {
-			s.err = fmt.Errorf("chhttp: the result is %s, not Native: the query can't have a FORMAT", format)
+			s.err = c.errorf("the result is %s, not Native: the query can't have a FORMAT", format)
 			s.Close()
-			return s
+			return
 		}
 	}
 	reader := readerwriter.NewReader(s.buffer)
-	reader.SetRevision(revision)
-	s.server = &shared.ServerInfo{Revision: revision, Timezone: resp.Header.Get("X-ClickHouse-Timezone")}
+	reader.SetRevision(httpRevision)
+	s.server = &shared.ServerInfo{Revision: httpRevision, Timezone: resp.Header.Get("X-ClickHouse-Timezone")}
 	s.block = blockio.New(reader, s.server)
 	s.ahead = s.read()
-	return s
 }
 
 // discard reads a result that is not Native to its end.
-func (s *selectStmt) discard() {
+func (s *httpSelectStmt) discard() {
 	if _, err := io.Copy(io.Discard, s.buffer); err != nil {
 		s.err = s.body.explain(s.ctx, err)
 	} else {
@@ -88,7 +97,7 @@ func (s *selectStmt) discard() {
 	s.Close()
 }
 
-func (s *selectStmt) Next() bool {
+func (s *httpSelectStmt) Next() bool {
 	if s.closed {
 		return false
 	}
@@ -100,7 +109,7 @@ func (s *selectStmt) Next() bool {
 }
 
 // read reads the next block that has rows.
-func (s *selectStmt) read() bool {
+func (s *httpSelectStmt) read() bool {
 	for {
 		s.block.Reset()
 		_, err := s.buffer.Peek(1)
@@ -123,12 +132,12 @@ func (s *selectStmt) read() bool {
 	}
 }
 
-func (s *selectStmt) readBlock() error {
+func (s *httpSelectStmt) readBlock() error {
 	if err := s.block.ReadInfo(); err != nil {
 		return err
 	}
 	if n := len(s.columns); n != 0 && uint64(n) != s.block.NumColumns {
-		return &chconn.ColumnNumberReadError{Read: n, Available: s.block.NumColumns}
+		return &ColumnNumberReadError{Read: n, Available: s.block.NumColumns}
 	}
 	if s.block.NumRows == 0 {
 		return s.block.ReadColumnsHeader()
@@ -146,7 +155,7 @@ func (s *selectStmt) readBlock() error {
 
 // pick returns the column for the header at i of the first block. Columns that have names
 // are found by them, as over TCP.
-func (s *selectStmt) pick(i int, header *column.ColumnHeader) (column.ColumnCore, error) {
+func (s *httpSelectStmt) pick(i int, header *column.ColumnHeader) (column.ColumnCore, error) {
 	if len(s.columns) == 0 {
 		return column.ColumnByType(header.ChType, 0, false, false, s.server.Timezone)
 	}
@@ -156,35 +165,36 @@ func (s *selectStmt) pick(i int, header *column.ColumnHeader) (column.ColumnCore
 	if s.byName {
 		at := slices.IndexFunc(s.columns[i:], func(c column.ColumnCore) bool { return bytes.Equal(c.Name(), header.Name) })
 		if at < 0 {
-			return nil, &chconn.ColumnNotFoundError{Column: string(header.Name)}
+			return nil, &ColumnNotFoundError{Column: string(header.Name)}
 		}
 		s.columns[i], s.columns[i+at] = s.columns[i+at], s.columns[i]
 	}
 	return s.columns[i], nil
 }
 
-func (s *selectStmt) Err() error { return s.err }
+func (s *httpSelectStmt) Err() error { return s.err }
 
 // Fail ends the statement with an error, for its Rows.
-func (s *selectStmt) Fail(err error) { s.err = err }
+func (s *httpSelectStmt) Fail(err error) { s.err = err }
 
-func (s *selectStmt) RowsInBlock() int {
+func (s *httpSelectStmt) RowsInBlock() int {
 	if s.block == nil {
 		return 0
 	}
 	return int(s.block.NumRows)
 }
 
-func (s *selectStmt) Columns() []column.ColumnCore { return s.columns }
+func (s *httpSelectStmt) Columns() []column.ColumnCore { return s.columns }
 
 // Close ends the request, and with that the query if the server has the setting
 // cancel_http_readonly_queries_on_client_close. The connection is kept when little is left
 // of the result.
-func (s *selectStmt) Close() {
+func (s *httpSelectStmt) Close() {
 	if s.closed {
 		return
 	}
 	s.closed = true
+	defer func() { s.conn.release(s.err) }()
 	if s.raw == nil {
 		s.cancel()
 		return
@@ -199,8 +209,15 @@ func (s *selectStmt) Close() {
 	s.raw.Close()
 }
 
-func (s *selectStmt) Rows() chconn.Rows { return rowshook.New(s).(chconn.Rows) }
+func (s *httpSelectStmt) Rows() Rows { return s.rows() }
 
-func (s *selectStmt) Iter() iter.Seq2[int, error] { return blockio.Iter(s) }
+func (s *httpSelectStmt) rows() *baseRows {
+	if s.conn == nil {
+		return newRows(s, nil)
+	}
+	return newRows(s, s.conn)
+}
 
-func (s *selectStmt) RowIter() iter.Seq2[int, error] { return blockio.RowIter(s) }
+func (s *httpSelectStmt) Iter() iter.Seq2[int, error] { return blockio.Iter(s) }
+
+func (s *httpSelectStmt) RowIter() iter.Seq2[int, error] { return blockio.RowIter(s) }

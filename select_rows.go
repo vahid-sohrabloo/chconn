@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/vahid-sohrabloo/chconn/v3/column"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/rowshook"
 )
 
 // Query sends a select query to the server and returns a Rows to read the results. Only errors encountered sending the query
@@ -137,7 +136,7 @@ type rowsStmt interface {
 
 type baseRows struct {
 	selectStmt rowsStmt
-	conn       Conn // nil for a client without one
+	conn       Conn // nil for a chhttp.Client
 	failed     bool
 	columns    []column.ColumnCore // of the current block, not to ask selectStmt for each row
 	totalRow   int
@@ -146,11 +145,6 @@ type baseRows struct {
 
 func newRows(stmt rowsStmt, conn Conn) *baseRows {
 	return &baseRows{selectStmt: stmt, conn: conn, failed: stmt.Err() != nil}
-}
-
-func init() { //nolint:gochecknoinits // only this package can make the types
-	rowshook.New = func(stmt any) any { return newRows(stmt.(rowsStmt), nil) }
-	rowshook.NewRow = func(stmt any) any { return (*connRow)(newRows(stmt.(rowsStmt), nil)) }
 }
 
 func (r *baseRows) Next() bool {
@@ -257,7 +251,7 @@ func (r *baseRows) Err() error {
 }
 
 func (r *baseRows) Close() {
-	if r.conn != nil { // it can't be used before the rows are read
+	if _, ok := r.conn.(*conn); ok { // it can't be used before the rows are read
 		for r.Next() {
 			// drain remaining rows
 		}

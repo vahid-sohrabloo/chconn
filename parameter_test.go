@@ -1,14 +1,13 @@
 package chconn
 
 import (
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
 func TestStringParameterText(t *testing.T) {
-	conn, err := Connect(t.Context(), os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	conn, err := Connect(t.Context(), testAddress(t))
 	require.NoError(t, err)
 	defer conn.Close()
 	for _, text := range []string{

@@ -16,7 +16,7 @@ import (
 func TestConnect(t *testing.T) {
 	t.Parallel()
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 	config.ConnectTimeout = 10 * time.Second
 
@@ -106,7 +106,7 @@ func TestConnectError(t *testing.T) {
 func TestEndOfStream(t *testing.T) {
 	t.Parallel()
 
-	connString := os.Getenv("CHX_TEST_TCP_CONN_STRING")
+	connString := testAddress(t)
 
 	conn, err := Connect(context.Background(), connString)
 	require.NoError(t, err)
@@ -126,7 +126,7 @@ func TestEndOfStream(t *testing.T) {
 func TestException(t *testing.T) {
 	t.Parallel()
 
-	connString := os.Getenv("CHX_TEST_TCP_CONN_STRING")
+	connString := testAddress(t)
 
 	conn, err := Connect(context.Background(), connString)
 	require.NoError(t, err)
