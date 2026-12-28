@@ -228,9 +228,6 @@ func (ch *conn) InsertWithOption(
 	}
 
 	if stmt == nil {
-		ch.reader.SetCompress(false)
-		ch.contextWatcher.Unwatch()
-		ch.unlock()
 		return nil
 	}
 	defer stmt.Close()
@@ -273,6 +270,7 @@ func (ch *conn) InsertStreamWithOption(
 	if ctx != context.Background() {
 		select {
 		case <-ctx.Done():
+			ch.unlock()
 			return nil, newContextAlreadyDoneError(ctx)
 		default:
 		}
@@ -298,6 +296,8 @@ func (ch *conn) InsertStreamWithOption(
 	}
 
 	if res == nil {
+		ch.reader.SetCompress(false)
+		ch.unlock()
 		return nil, nil
 	}
 

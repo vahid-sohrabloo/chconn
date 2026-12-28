@@ -59,6 +59,8 @@ func (ch *conn) SelectWithOption(
 		select {
 		case <-ctx.Done():
 			s.lastErr = newContextAlreadyDoneError(ctx)
+			s.closed = true
+			ch.unlock()
 			return s, s.lastErr
 		default:
 		}
