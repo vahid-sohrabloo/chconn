@@ -2,7 +2,10 @@ package chconn
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
+	"time"
 
 	"github.com/vahid-sohrabloo/chconn/v3/column"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/blockio"
@@ -68,10 +71,7 @@ func (s *insertStmt) Flush(ctx context.Context) error {
 
 	if err != nil {
 		s.hasError = true
-		return &InsertError{
-			err:        err,
-			remoteAddr: s.conn.RawConn().RemoteAddr(),
-		}
+		return s.writeError(ctx, err)
 	}
 
 	var res any
@@ -103,6 +103,26 @@ func (s *insertStmt) Close() {
 		if s.hasError || !s.finishInsert {
 			s.conn.Close()
 		}
+	}
+}
+
+// reasonTimeout is how long a write that failed waits for what the server has sent.
+const reasonTimeout = time.Second
+
+// writeError returns the error of a write that failed. A server that refuses a block sends its
+// exception and closes the connection, and a failed write can be the first sign of it.
+func (s *insertStmt) writeError(ctx context.Context, err error) error {
+	var netErr net.Error
+	if errors.As(err, &netErr) && !netErr.Timeout() && ctx.Err() == nil &&
+		s.conn.conn.SetReadDeadline(time.Now().Add(reasonTimeout)) == nil {
+		var chErr *ChError
+		if _, errRead := s.conn.receiveAndProcessData(emptyQueryOptions); errors.As(errRead, &chErr) {
+			return chErr
+		}
+	}
+	return &InsertError{
+		err:        err,
+		remoteAddr: s.conn.RawConn().RemoteAddr(),
 	}
 }
 
@@ -168,19 +188,13 @@ func (s *insertStmt) Write(ctx context.Context, columns ...column.ColumnCore) er
 	err = s.conn.sendData(s.block, columns[0].NumRow())
 	if err != nil {
 		s.hasError = true
-		return &InsertError{
-			err:        err,
-			remoteAddr: s.conn.RawConn().RemoteAddr(),
-		}
+		return s.writeError(ctx, err)
 	}
 
 	err = s.block.writeColumnsBuffer(columns...)
 	if err != nil {
 		s.hasError = true
-		return &InsertError{
-			err:        err,
-			remoteAddr: s.conn.RawConn().RemoteAddr(),
-		}
+		return s.writeError(ctx, err)
 	}
 	return nil
 }
