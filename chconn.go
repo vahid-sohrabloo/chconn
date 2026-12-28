@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"time"
 
@@ -360,6 +361,9 @@ func connect(ctx context.Context, config *Config, fallbackConfig *FallbackConfig
 	c := new(conn)
 	c.config = config
 	for name, value := range config.RuntimeParams {
+		if name == "" { // which ends the settings of a query
+			return nil, &connectError{config: config, msg: "invalid config", err: errors.New("a setting has no name")}
+		}
 		c.settings = append(c.settings, Setting{Name: name, Value: value})
 	}
 
@@ -543,7 +547,11 @@ func (ch *conn) sendQueryWithOption(
 
 	// setting
 	if ch.serverInfo.Revision >= helper.DbmsMinRevisionWithSettingsSerializedAsStrings {
-		ch.settings.write(ch.writer) // before those of the query, as the last one counts
+		for _, st := range ch.settings {
+			if !slices.ContainsFunc(settings, func(own Setting) bool { return own.Name == st.Name }) {
+				st.write(ch.writer)
+			}
+		}
 		settings.write(ch.writer)
 	}
 

@@ -26,6 +26,16 @@ func TestRuntimeParams(t *testing.T) {
 		require.Equal(t, uint64(3-len(own)), threads)
 		require.Equal(t, uint64(1234), size)
 	}
+
+	// A wrong one doesn't matter to a query that has its own, and one without a name is refused.
+	config.RuntimeParams["max_threads"] = "many"
+	wrong, err := ConnectConfig(t.Context(), config)
+	require.NoError(t, err)
+	defer wrong.Close()
+	require.NoError(t, wrong.ExecWithOption(t.Context(), "SELECT 1", &QueryOptions{Settings: Settings{{Name: "max_threads", Value: "2"}}}))
+	config.RuntimeParams = map[string]string{"": "1"}
+	_, err = ConnectConfig(t.Context(), config)
+	require.ErrorContains(t, err, "no name")
 }
 
 // A connect that fails closes its socket.
@@ -71,6 +81,11 @@ func TestValidateConnect(t *testing.T) {
 	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
 	require.NoError(t, err)
 	config.Fallbacks = []*FallbackConfig{{Host: config.Host, Port: config.Port, TLSConfig: config.TLSConfig}}
+	lookup := config.LookupFunc
+	config.LookupFunc = func(ctx context.Context, host string) ([]string, error) { // one for each host
+		ips, err := lookup(ctx, host)
+		return ips[:min(len(ips), 1)], err
+	}
 	errRefused := errors.New("refused")
 	var asked []Conn
 	config.ValidateConnect = func(ctx context.Context, c Conn) error {
