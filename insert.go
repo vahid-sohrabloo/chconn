@@ -113,8 +113,9 @@ const reasonTimeout = time.Second
 // exception and closes the connection, and a failed write can be the first sign of it.
 func (s *insertStmt) writeError(ctx context.Context, err error) error {
 	var netErr net.Error
-	if errors.As(err, &netErr) && !netErr.Timeout() && ctx.Err() == nil &&
-		s.conn.conn.SetReadDeadline(time.Now().Add(reasonTimeout)) == nil {
+	// The context is checked after the deadline is set, as its end sets one that has passed.
+	if errors.As(err, &netErr) && !netErr.Timeout() &&
+		s.conn.conn.SetReadDeadline(time.Now().Add(reasonTimeout)) == nil && ctx.Err() == nil {
 		var chErr *ChError
 		if _, errRead := s.conn.receiveAndProcessData(emptyQueryOptions); errors.As(errRead, &chErr) {
 			return chErr
