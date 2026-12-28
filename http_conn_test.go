@@ -487,6 +487,37 @@ func TestHTTPEmptyForeignAnswer(t *testing.T) {
 	require.Equal(t, 1, n.NumRow())
 }
 
+// A body that ends with the connection can be cut without a sign of it.
+func TestHTTPBodyWithoutLength(t *testing.T) {
+	conn := answers(t, func(w http.ResponseWriter, _ *http.Request) {
+		c, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		io.WriteString(c, "HTTP/1.1 200 OK\r\nX-ClickHouse-Query-Id: x\r\nConnection: close\r\n\r\n\x01\x01\x01n\x05UInt8\x07")
+		c.Close()
+	})
+	require.ErrorContains(t, conn.Exec(t.Context(), "SELECT 1"), "can be cut")
+}
+
+// An insert has no result, so whatever is in its answer is an error.
+func TestHTTPInsertUnknownError(t *testing.T) {
+	config, _ := httpConfig(t)
+	target := &url.URL{Scheme: "http", Host: net.JoinHostPort(config.Host, fmt.Sprint(config.Port))}
+	n := column.New[uint8]()
+	n.Append(1)
+	err := answers(t, func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.Query().Has("query") {
+			httputil.NewSingleHostReverseProxy(target).ServeHTTP(w, r)
+			return
+		}
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("X-ClickHouse-Query-Id", "x")
+		io.WriteString(w, "std::exception. Code: 1001, type: std::bad_alloc")
+	}).Insert(t.Context(), "INSERT INTO FUNCTION null('n UInt8') VALUES", n)
+	require.ErrorContains(t, err, "std::bad_alloc")
+}
+
 // A Close that comes before the end of the result still gives an error that has come already,
 // also from a server that doesn't mark it.
 func TestHTTPCloseAfterError(t *testing.T) {

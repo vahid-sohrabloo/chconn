@@ -2,6 +2,7 @@ package chconn
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -231,6 +232,9 @@ func (c *httpClient) insert(ctx context.Context, cancel context.CancelFunc, req 
 		result.err = c.responseError(body.status, body.head)
 	default:
 		result.err = body.appended()
+		if result.err == nil && n > 0 { // an insert has no result
+			result.err = c.errorf("the insert was answered with %q", bytes.TrimSpace(body.tail))
+		}
 	}
 	return result
 }

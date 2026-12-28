@@ -242,6 +242,10 @@ func (c *httpClient) do(req *http.Request) (*http.Response, error) {
 		}
 		return nil, c.responseError(resp.StatusCode, body)
 	}
+	if resp.ProtoMajor == 1 && resp.ContentLength < 0 && len(resp.TransferEncoding) == 0 {
+		resp.Body.Close()
+		return nil, c.errorf("the answer has no length and is not chunked, so it can be cut without a sign of it")
+	}
 	return resp, nil
 }
 
