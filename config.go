@@ -65,7 +65,7 @@ type Config struct {
 	QuotaKey          string
 	WriterFunc        WriterFunc
 	MinReadBufferSize int
-	// Run-time parameters to set on connection as session default values
+	// Settings that are sent with every query, before those of the query.
 	RuntimeParams map[string]string
 
 	Fallbacks []*FallbackConfig
