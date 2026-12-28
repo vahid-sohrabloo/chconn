@@ -201,9 +201,12 @@ func (s *httpSelectStmt) Close() {
 	}
 	if s.err == nil && !s.ended {
 		timer := time.AfterFunc(drainTime, s.cancel)
-		io.CopyN(io.Discard, s.body, drainSize) //nolint:errcheck // the result is not wanted
+		_, err := io.CopyN(io.Discard, s.body, drainSize) // the result is not wanted
 		timer.Stop()
 		s.err = s.body.err // of the server, when it has come already
+		if s.err == nil && err == io.EOF {
+			s.err = s.body.appended()
+		}
 	}
 	s.cancel()
 	s.raw.Close()

@@ -108,6 +108,7 @@ type bodyReader struct {
 	err    error  // of the server
 	status int    // of an answer that can be from a proxy
 	head   []byte // the start of such an answer
+	silent bool   // it has no header of ClickHouse, so it is not an empty result either
 }
 
 func (c *httpClient) newBodyReader(resp *http.Response, cancel context.CancelFunc) *bodyReader {
@@ -115,7 +116,10 @@ func (c *httpClient) newBodyReader(resp *http.Response, cancel context.CancelFun
 	if b.tag != "" {
 		b.marker = []byte("\r\n__exception__\r\n" + b.tag + "\r\n")
 	} else if resp.Header.Get("X-ClickHouse-Query-Id") == "" {
-		b.status = resp.StatusCode
+		b.status, b.silent = resp.StatusCode, true
+		for name := range resp.Header {
+			b.silent = b.silent && !strings.HasPrefix(name, "X-Clickhouse-")
+		}
 		b.r = io.TeeReader(b.r, (*headWriter)(b))
 	}
 	if c.config.Compress != byte(CompressNone) {
@@ -153,6 +157,10 @@ func (b *bodyReader) Read(p []byte) (int, error) {
 	if b.marker == nil {
 		n, err := b.r.Read(p)
 		b.keep(p[:n])
+		if err == io.EOF && b.silent && len(b.head) == 0 {
+			b.err = b.client.responseError(b.status, nil)
+			err = b.err
+		}
 		return n, err
 	}
 	if len(p) <= len(b.marker) {

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -324,7 +325,7 @@ func ParseConfigWithOptions(connString string, options ParseConfigOptions) (*Con
 			return nil, &parseConfigError{connString: connString, msg: "invalid port", err: err}
 		}
 
-		isHTTP, hostSSLMode := httpByAddress(scheme, portStr, sslmode)
+		isHTTP, hostSSLMode := httpByAddress(scheme, strconv.Itoa(int(port)), sslmode)
 		if isHTTP && !knownCompress {
 			return nil, &parseConfigError{connString: connString, msg: "unknown compression method"}
 		}
@@ -458,13 +459,11 @@ func setHTTPSettings(scheme, database string, settings map[string]string) error 
 	case strings.Contains(database, "/"):
 		return errors.New("the path of the address is the database: use http_path for a server behind a path")
 	}
-	port := defaultHTTPSPort
 	if scheme == schemeHTTP {
-		port = defaultHTTPPort
 		settings["sslmode"] = sslModeDisable
 	}
 	if settings["port"] == "" {
-		settings["port"] = port
+		settings["port"] = defaultPort(scheme)
 	}
 	return nil
 }
@@ -496,7 +495,7 @@ func parseURLSettings(scheme, connString string) (map[string]string, error) {
 			continue
 		}
 		if isIPOnly(host) {
-			hosts = append(hosts, strings.Trim(host, "[]"))
+			hosts, ports = append(hosts, strings.Trim(host, "[]")), append(ports, "")
 			continue
 		}
 		h, p, err := net.SplitHostPort(host)
@@ -506,15 +505,13 @@ func parseURLSettings(scheme, connString string) (map[string]string, error) {
 		if h != "" {
 			hosts = append(hosts, h)
 		}
-		if p != "" {
-			ports = append(ports, p)
-		}
+		ports = append(ports, p)
 	}
 	if len(hosts) > 0 {
 		settings["host"] = strings.Join(hosts, ",")
 	}
-	if len(ports) > 0 {
-		settings["port"] = strings.Join(ports, ",")
+	if port := joinPorts(scheme, ports); port != "" {
+		settings["port"] = port
 	}
 
 	database := strings.TrimLeft(urlConn.Path, "/")
@@ -541,6 +538,32 @@ func parseURLSettings(scheme, connString string) (map[string]string, error) {
 		return settings, setHTTPSettings(scheme, database, settings)
 	}
 	return settings, nil
+}
+
+// joinPorts returns the ports of the hosts of a URL, which are empty where there is none. One
+// port is that of every host.
+func joinPorts(scheme string, ports []string) string {
+	given := slices.DeleteFunc(slices.Clone(ports), func(p string) bool { return p == "" })
+	if len(given) < 2 {
+		return strings.Join(given, "")
+	}
+	ports = slices.Clone(ports)
+	for i, p := range ports {
+		if p == "" {
+			ports[i] = defaultPort(scheme)
+		}
+	}
+	return strings.Join(ports, ",")
+}
+
+func defaultPort(scheme string) string {
+	switch scheme {
+	case schemeHTTP:
+		return defaultHTTPPort
+	case schemeHTTPS:
+		return defaultHTTPSPort
+	}
+	return defaultDBPort
 }
 
 func isIPOnly(host string) bool {

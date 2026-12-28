@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -418,4 +420,101 @@ func TestHTTPBehindProxy(t *testing.T) {
 	var status *HTTPStatusError
 	require.ErrorAs(t, err, &status)
 	require.Equal(t, http.StatusNotFound, status.StatusCode)
+}
+
+// A port that is left out is the default one of its host, and not that of the next host.
+func TestURLPortsOfHosts(t *testing.T) {
+	for address, want := range map[string][]string{
+		"clickhouse://a,b:8123,c:9001": {"a:9000 false", "b:8123 true", "c:9001 false"},
+		"clickhouse://a,b:9001":        {"a:9001 false", "b:9001 false"},
+		"clickhouse://a,b":             {"a:9000 false", "b:9000 false"},
+		"http://a:80,b,c:81":           {"a:80 true", "b:8123 true", "c:81 true"},
+		"clickhouse://a:08123":         {"a:8123 true"},
+	} {
+		config, err := ParseConfig(address)
+		require.NoError(t, err)
+		got := []string{fmt.Sprintf("%s:%d %t", config.Host, config.Port, config.HTTP)}
+		for _, h := range config.Fallbacks {
+			got = append(got, fmt.Sprintf("%s:%d %t", h.Host, h.Port, h.HTTP))
+		}
+		require.Equal(t, want, got, address)
+	}
+}
+
+// answers returns a Conn to a server that answers with these after the query of the connect.
+func answers(t *testing.T, answer http.HandlerFunc) Conn {
+	t.Helper()
+	config, _ := httpConfig(t)
+	target := &url.URL{Scheme: "http", Host: net.JoinHostPort(config.Host, fmt.Sprint(config.Port))}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var requests atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		answer(w, r)
+	}))
+	t.Cleanup(s.Close)
+	u, err := url.Parse(s.URL)
+	require.NoError(t, err)
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	require.NoError(t, err)
+	config.Host, config.Port = u.Hostname(), uint16(port)
+	return connectTo(t, config)
+}
+
+// An empty answer without a header of ClickHouse is not an empty result, or an insert that is stored.
+func TestHTTPEmptyForeignAnswer(t *testing.T) {
+	var status *HTTPStatusError
+	empty := func(w http.ResponseWriter, r *http.Request) { io.Copy(io.Discard, r.Body) }
+	require.ErrorAs(t, answers(t, empty).Exec(t.Context(), "SELECT 1"), &status)
+	_, err := answers(t, empty).Select(t.Context(), "SELECT 1", column.New[uint8]())
+	require.ErrorAs(t, err, &status)
+
+	config, _ := httpConfig(t)
+	target := &url.URL{Scheme: "http", Host: net.JoinHostPort(config.Host, fmt.Sprint(config.Port))}
+	n := column.New[uint8]()
+	n.Append(1)
+	err = answers(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("query") {
+			empty(w, r)
+			return
+		}
+		httputil.NewSingleHostReverseProxy(target).ServeHTTP(w, r)
+	}).Insert(t.Context(), "INSERT INTO FUNCTION null('n UInt8') VALUES", n)
+	require.ErrorAs(t, err, &status)
+	require.Equal(t, 1, n.NumRow())
+}
+
+// A Close that comes before the end of the result still gives an error that has come already,
+// also from a server that doesn't mark it.
+func TestHTTPCloseAfterError(t *testing.T) {
+	block := []byte("\x01\x01\x01n\x05UInt8\x00\x07")
+	conn := answers(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-ClickHouse-Query-Id", "x")
+		w.Write(append(block, "Code: 395. DB::Exception: late. (SOME_NAME) (version 24.8.14.39 (official build))\n"...))
+	})
+	var n uint8
+	var chErr *ChError
+	require.ErrorAs(t, conn.QueryRow(t.Context(), "SELECT 1").Scan(&n), &chErr)
+}
+
+// Closing a Conn ends an insert that waits for more data.
+func TestHTTPCloseDuringInsert(t *testing.T) {
+	config, _ := httpConfig(t)
+	conn := connectTo(t, config)
+	stmt, err := conn.InsertStream(t.Context(), "INSERT INTO FUNCTION null('n UInt64') VALUES")
+	require.NoError(t, err)
+	n := column.New[uint64]()
+	n.Append(1)
+	require.NoError(t, stmt.Write(t.Context(), n))
+	insert := stmt.(*httpInsertStmt)
+	require.NoError(t, insert.out.Flush()) // so that the request waits for the next block
+	require.NoError(t, conn.Close())
+	select {
+	case <-insert.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request still runs")
+	}
 }

@@ -199,6 +199,8 @@ func (s *httpInsertStmt) begin() error {
 	} else {
 		s.out = bufio.NewWriterSize(w, httphook.BufferSize)
 	}
+	// The transport waits for a read of the body, also when the request is canceled.
+	context.AfterFunc(s.ctx, func() { body.CloseWithError(errAborted) })
 	go func() {
 		s.result = s.client.insert(s.ctx, s.cancel, req)
 		if s.result.err == nil && !data.ended.Load() {
