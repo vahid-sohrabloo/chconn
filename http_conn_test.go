@@ -523,6 +523,38 @@ func TestHTTPBodyWithoutLength(t *testing.T) {
 	require.ErrorContains(t, conn.Exec(t.Context(), "SELECT 1"), "can be cut")
 }
 
+// The limits of the results are for those of the user, not for the columns that an insert asks for.
+func TestHTTPInsertWithResultLimits(t *testing.T) {
+	config, _ := httpConfig(t)
+	insert := func(settings ...Setting) {
+		a, b := column.New[uint8](), column.New[uint8]()
+		a.Append(1)
+		b.Append(2)
+		require.NoError(t, connectTo(t, config).InsertWithOption(t.Context(),
+			"INSERT INTO FUNCTION null('a UInt8, b UInt8') VALUES", &QueryOptions{Settings: settings}, a, b), settings)
+	}
+	insert(Setting{Name: "max_result_bytes", Value: "1"})
+	insert(Setting{Name: "max_result_rows", Value: "1"})
+	insert(Setting{Name: "limit", Value: "1"})
+	insert(Setting{Name: "offset", Value: "2"})
+	config.RuntimeParams["max_result_rows"] = "1"
+	insert()
+
+	// Those of the profile of the user do not come back.
+	var described url.Values
+	proxy := proxyTo(t, config)
+	err := answers(t, func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.Query().Has("query") {
+			described = r.URL.Query()
+		}
+		proxy.ServeHTTP(w, r)
+	}).InsertWithOption(t.Context(), "INSERT INTO FUNCTION null('a UInt8') VALUES",
+		&QueryOptions{Settings: Settings{{Name: "max_result_rows", Value: "100"}}}, column.New[uint8]())
+	require.NoError(t, err)
+	require.Equal(t, []string{"0"}, described["max_result_rows"])
+	require.NotContains(t, described, "limit")
+}
+
 // An insert has no result, so whatever is in its answer is an error.
 func TestHTTPInsertUnknownError(t *testing.T) {
 	config, _ := httpConfig(t)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"sync/atomic"
@@ -109,8 +110,24 @@ func (c *httpClient) describe(
 	s := &httpSelectStmt{ctx: ctx, columns: columns}
 	ctx, s.cancel = context.WithCancel(ctx)
 	defer s.Close()
-	c.startSelect(ctx, s, "DESCRIBE TABLE "+insert.table, &QueryOptions{
-		Settings: append(slices.Clone(options.Settings),
+	// The limits of results are not for the columns of the table. Without them those of the
+	// profile of the user would count, so they are 0.
+	unlimited := &httpClient{config: c.config, conn: c.conn}
+	unlimited.closed.Store(c.closed.Load())
+	unlimited.config.Settings = maps.Clone(c.config.Settings)
+	settings := slices.Clone(options.Settings)
+	for _, name := range []string{"max_result_rows", "max_result_bytes", "limit", "offset"} {
+		if _, ok := unlimited.config.Settings[name]; ok {
+			unlimited.config.Settings[name] = "0"
+		}
+		for i := range settings {
+			if settings[i].Name == name {
+				settings[i].Value = "0"
+			}
+		}
+	}
+	unlimited.startSelect(ctx, s, "DESCRIBE TABLE "+insert.table, &QueryOptions{
+		Settings: append(settings,
 			Setting{Name: "describe_compact_output", Value: "0"},
 			Setting{Name: "print_pretty_type_names", Value: "0"},
 			Setting{Name: "describe_include_subcolumns", Value: "0"}),
