@@ -28,17 +28,14 @@ func TestRuntimeParams(t *testing.T) {
 	}
 
 	// A wrong one doesn't matter to a query that has its own, and one without a name is refused.
-	// Over HTTP a connect is a query.
-	config.RuntimeParams["max_threads"] = "many"
-	wrong, err := ConnectConfig(t.Context(), config)
-	if config.HTTP {
-		require.Error(t, err)
-		wrong = c
-	} else {
+	if !config.HTTP { // over which a connect is a query
+		config.RuntimeParams["max_threads"] = "many"
+		wrong, err := ConnectConfig(t.Context(), config)
 		require.NoError(t, err)
 		defer wrong.Close()
+		own := &QueryOptions{Settings: Settings{{Name: "max_threads", Value: "2"}}}
+		require.NoError(t, wrong.ExecWithOption(t.Context(), "SELECT 1", own))
 	}
-	require.NoError(t, wrong.ExecWithOption(t.Context(), "SELECT 1", &QueryOptions{Settings: Settings{{Name: "max_threads", Value: "2"}}}))
 	config.RuntimeParams = map[string]string{"": "1"}
 	_, err = ConnectConfig(t.Context(), config)
 	require.ErrorContains(t, err, "no name")

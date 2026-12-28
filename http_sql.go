@@ -75,23 +75,21 @@ func parseInsert(query string) (*insertQuery, error) {
 	return insert, nil
 }
 
-// inserts tells if a query is an INSERT, also after a WITH: its first INSERT or SELECT outside
-// parentheses is INSERT.
+// inserts tells if a query is an INSERT, also after a WITH, in which insert alone can be a name.
 func inserts(query string) bool {
 	s := scanner{query: query}
 	s.next()
-	if !s.is("INSERT") && !s.is("WITH") {
-		return false
+	if !s.is("WITH") {
+		return s.is("INSERT")
 	}
-	for s.token != "" && !s.is("SELECT") {
-		switch {
-		case s.is("INSERT") && !strings.EqualFold(s.last, "WITH") && !strings.EqualFold(s.last, "AS") &&
-			(s.last == "" || s.last == ")" || isWord(s.last) || helper.SQLQuoted(s.last) > 0): // or it is a name
-			return true
-		case s.token == "(":
+	for s.token != "" {
+		if s.token == "(" {
 			s.parentheses()
-		default:
-			s.next()
+			continue
+		}
+		s.next()
+		if strings.EqualFold(s.last, "INSERT") && s.is("INTO") {
+			return true
 		}
 	}
 	return false

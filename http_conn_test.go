@@ -541,11 +541,13 @@ func TestHTTPInsertUnknownError(t *testing.T) {
 	require.False(t, inserts("WITH 'INSERT' AS x SELECT x"))
 	for _, query := range []string{
 		"SELECT 'INSERT'", "WITH 1 AS insert SELECT insert", "WITH insert AS (SELECT 1) SELECT 1", "WITH 1 AS a, insert AS b SELECT 1",
+		"WITH {insert:UInt64} AS n SELECT n", "WITH 1 AS insert, NOT insert AS x SELECT x",
 	} {
 		require.False(t, inserts(query), query)
 	}
 	for _, query := range []string{
 		"/* a /* b */ c */ insert into t select 1", "WITH a AS (SELECT 1) INSERT INTO t SELECT 1", "WITH 1 AS `a` INSERT INTO t",
+		"WITH 1 AS with INSERT INTO t SELECT 1",
 	} {
 		require.True(t, inserts(query), query)
 	}
