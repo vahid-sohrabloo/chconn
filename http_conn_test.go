@@ -527,6 +527,17 @@ func TestHTTPInsertUnknownError(t *testing.T) {
 		io.WriteString(w, "std::exception. Code: 1001, type: std::bad_alloc")
 	}).Insert(t.Context(), "INSERT INTO FUNCTION null('n UInt8') VALUES", n)
 	require.ErrorContains(t, err, "std::bad_alloc")
+
+	for _, format := range []string{"Native", "TabSeparated"} {
+		conn := answers(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-ClickHouse-Format", format)
+			io.WriteString(w, "std::exception. Code: 1001, type: std::bad_alloc")
+		})
+		require.Error(t, conn.Exec(t.Context(), "INSERT INTO t SELECT 1"), format)
+		require.Error(t, conn.Exec(t.Context(), "WITH (SELECT 1) AS x INSERT INTO t SELECT x"), format)
+	}
+	require.False(t, inserts("WITH 'INSERT' AS x SELECT x"))
+	require.False(t, inserts("SELECT 'INSERT'"))
 }
 
 // blockStart is the start of a block of one column and one row.

@@ -38,6 +38,7 @@ type httpSelectStmt struct {
 	ahead   bool // a block was read that Next did not return
 	ended   bool // all of the result was read
 	closed  bool
+	foreign bool // there was a result that is not Native
 	err     error
 }
 
@@ -88,12 +89,14 @@ func (c *httpClient) startSelect(ctx context.Context, s *httpSelectStmt, query s
 
 // discard reads a result that is not Native to its end.
 func (s *httpSelectStmt) discard() {
-	if _, err := io.Copy(io.Discard, s.buffer); err != nil {
+	n, err := io.Copy(io.Discard, s.buffer)
+	if err != nil {
 		s.err = s.body.explain(s.ctx, err)
 	} else {
 		s.ended = true
 		s.err = s.body.appended()
 	}
+	s.foreign = n > 0
 	s.Close()
 }
 

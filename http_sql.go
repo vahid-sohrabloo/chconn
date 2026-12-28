@@ -75,6 +75,27 @@ func parseInsert(query string) (*insertQuery, error) {
 	return insert, nil
 }
 
+// inserts tells if a query is an INSERT, also after a WITH: its first INSERT or SELECT outside
+// parentheses is INSERT.
+func inserts(query string) bool {
+	s := scanner{query: query}
+	s.next()
+	if !s.is("INSERT") && !s.is("WITH") {
+		return false
+	}
+	for s.token != "" && !s.is("SELECT") {
+		switch {
+		case s.is("INSERT"):
+			return true
+		case s.token == "(":
+			s.parentheses()
+		default:
+			s.next()
+		}
+	}
+	return false
+}
+
 // scanner reads the tokens of a query: words, names and strings with their quotes, and
 // single characters.
 type scanner struct {

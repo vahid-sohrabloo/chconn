@@ -107,6 +107,9 @@ func (c *httpClient) ExecWithOption(ctx context.Context, query string, options *
 	s := c.selectStmt(ctx, query, options, nil, true)
 	for s.Next() {
 	}
+	if s.err == nil && s.foreign && inserts(query) { // an insert has no result
+		return c.errorf("the insert was answered with %q", bytes.TrimSpace(s.body.tail))
+	}
 	return s.err
 }
 
