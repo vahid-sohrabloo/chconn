@@ -259,7 +259,7 @@ var (
 )
 
 func redactPW(connString string) string {
-	if strings.HasPrefix(connString, "clickhouse://") {
+	if urlScheme(connString) != "" {
 		if u, err := url.Parse(connString); err == nil {
 			return redactURL(u)
 		}
@@ -283,6 +283,10 @@ func redactURL(u *url.URL) string {
 	}
 	if _, pwSet := u.User.Password(); pwSet {
 		u.User = url.UserPassword(u.User.Username(), "xxxxx")
+	}
+	if query := u.Query(); query.Has("password") {
+		query.Set("password", "xxxxx")
+		u.RawQuery = query.Encode()
 	}
 	return u.String()
 }

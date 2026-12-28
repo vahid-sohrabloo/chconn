@@ -1,7 +1,6 @@
 package chconn
 
 import (
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,7 +8,7 @@ import (
 
 // A row that a column refuses is in none of them, and the insert goes on.
 func TestAppendRefusedRow(t *testing.T) {
-	conn, err := Connect(t.Context(), os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	conn, err := Connect(t.Context(), testAddress(t))
 	require.NoError(t, err)
 	defer conn.Close()
 	require.NoError(t, conn.Exec(t.Context(), "DROP TABLE IF EXISTS test_append_refused_row"))

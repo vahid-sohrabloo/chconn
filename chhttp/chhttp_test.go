@@ -524,6 +524,7 @@ func TestConfig(t *testing.T) {
 	var path, user, key string
 	var basic bool
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-ClickHouse-Query-Id", "x")
 		path, user, key = r.URL.Path, r.Header.Get("X-ClickHouse-User"), r.Header.Get("X-ClickHouse-Key")
 		if !basic {
 			return

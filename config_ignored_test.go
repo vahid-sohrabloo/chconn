@@ -12,7 +12,7 @@ import (
 
 // The settings of the address are those of every query, unless the query has its own.
 func TestRuntimeParams(t *testing.T) {
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 	config.RuntimeParams["max_threads"] = "3"
 	config.RuntimeParams["max_block_size"] = "1234"
@@ -28,11 +28,14 @@ func TestRuntimeParams(t *testing.T) {
 	}
 
 	// A wrong one doesn't matter to a query that has its own, and one without a name is refused.
-	config.RuntimeParams["max_threads"] = "many"
-	wrong, err := ConnectConfig(t.Context(), config)
-	require.NoError(t, err)
-	defer wrong.Close()
-	require.NoError(t, wrong.ExecWithOption(t.Context(), "SELECT 1", &QueryOptions{Settings: Settings{{Name: "max_threads", Value: "2"}}}))
+	if !config.HTTP { // over which a connect is a query
+		config.RuntimeParams["max_threads"] = "many"
+		wrong, err := ConnectConfig(t.Context(), config)
+		require.NoError(t, err)
+		defer wrong.Close()
+		own := &QueryOptions{Settings: Settings{{Name: "max_threads", Value: "2"}}}
+		require.NoError(t, wrong.ExecWithOption(t.Context(), "SELECT 1", own))
+	}
 	config.RuntimeParams = map[string]string{"": "1"}
 	_, err = ConnectConfig(t.Context(), config)
 	require.ErrorContains(t, err, "no name")
@@ -84,9 +87,9 @@ func (c *closeRecorder) Close() error {
 
 // ValidateConnect is asked about each server, and the next one is tried when it refuses.
 func TestValidateConnect(t *testing.T) {
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
-	config.Fallbacks = []*FallbackConfig{{Host: config.Host, Port: config.Port, TLSConfig: config.TLSConfig}}
+	config.Fallbacks = []*FallbackConfig{{Host: config.Host, Port: config.Port, TLSConfig: config.TLSConfig, HTTP: config.HTTP}}
 	lookup := config.LookupFunc
 	config.LookupFunc = func(ctx context.Context, host string) ([]string, error) { // one for each host
 		ips, err := lookup(ctx, host)

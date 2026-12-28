@@ -279,42 +279,42 @@ The pool implements the same `Select`, `Insert`, `Query`, `Exec` methods as a si
 
 ### HTTP
 
-The package `chhttp` is for servers that can be reached only over HTTP or HTTPS, such as
-behind a proxy. It takes the same columns, rows and options:
+A server that can be reached only over HTTP or HTTPS, such as behind a proxy, needs only another
+address. The rest of the program is the same, with `chconn` and with `chpool`:
 
 ```go
-client, err := chhttp.New("https://user:password@host:8443/mydb?compress=lz4")
-if err != nil {
-    return err
-}
-defer client.Close()
+conn, err := chconn.Connect(ctx, "https://user:password@host:8443/mydb?compress=lz4")
 
-ids, names := column.New[uint64](), column.NewString()
-stmt, err := client.Select(ctx, "SELECT id, name FROM users", ids, names)
-if err != nil {
-    return err
-}
-defer stmt.Close()
-for stmt.Next() {
-    // ids and names have the rows of one block
-}
-if err := stmt.Err(); err != nil {
-    return err
-}
-
-err = client.Insert(ctx, "INSERT INTO users (id, name) VALUES", ids, names)
+pool, err := chpool.New("http://user:password@host:8123/mydb")
 ```
 
-It has `Select`, `Query`, `QueryRow`, `Exec`, `Insert`, `InsertStream` and `Ping`, and is safe
-for concurrent use. Where the TCP port can be reached, `chconn` and `chpool` are the better
-choice. What differs over HTTP:
+- `http://` and `https://` use HTTP and HTTPS. The ports are 8123 and 8443 if there are none.
+- `clickhouse://` and `host=... port=...` use HTTP with port 8123, HTTPS with port 8443, and the
+  native protocol with any other port.
+- `Config.HTTP` says which one it is. Set it to `false` for a server that has the native protocol on
+  port 8123 or 8443, and `Config.TLSConfig` to `nil` if that is without TLS.
+- HTTPS checks the certificate, as `sslmode=verify-full`, unless there is another `sslmode`.
+- The path is the database. For a server behind a path, add `http_path`:
+  `https://host/mydb?http_path=/clickhouse`.
 
-- An insert first asks the server for the columns of the table, so it is two requests.
-- Each query is on its own: there are no temporary tables, and `SET` has no effect on the
-  next query. Settings go in `Config.Settings` or in the options of a query.
-- `OnProgress` is called once, and there is no `OnProfile` and `OnProfileEvent`.
-- Parameters, settings and the query of an `Insert` are in the address of the request, so
-  they can get into the logs of a proxy.
+Where the native port can be reached, it is the better choice. What differs over HTTP:
+
+| | Native | HTTP |
+|---|---|---|
+| Insert | one request | two: the first asks for the columns of the table |
+| Temporary tables, `SET` | for the next queries | gone after the query: use `Config.RuntimeParams` or the options of a query |
+| `OnProgress` | during the query | once |
+| `OnProfile`, `OnProfileEvent` | yes | an error |
+| `ReaderFunc`, `WriterFunc` | yes | an error |
+| `RawConn` | the connection | `nil` |
+| A result closed before its end | closes the `Conn`, or is read to its end for `Rows` | the `Conn` can be used again |
+| A result without rows | has its columns | has no columns |
+
+Parameters, settings and the query of an `Insert` are in the address of the request, so they can get
+into the logs of a proxy. A proxy in `HTTP_PROXY` is not used: `Config.DialFunc` says how the server
+is reached.
+
+The package `chhttp` is an older client for HTTP. It still works, and is deprecated.
 
 ### Supported Types
 

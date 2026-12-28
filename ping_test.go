@@ -15,7 +15,7 @@ import (
 func TestPing(t *testing.T) {
 	t.Parallel()
 
-	connString := os.Getenv("CHX_TEST_TCP_CONN_STRING")
+	connString := testAddress(t)
 
 	conn, err := Connect(context.Background(), connString)
 	require.NoError(t, err)

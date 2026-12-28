@@ -11,6 +11,8 @@ import (
 )
 
 // Config is how a Client reaches the server.
+//
+// Deprecated: use [chconn.Config].
 type Config struct {
 	// URL is where requests go: http or https, a host, and a path if the server is behind
 	// one. It has no user, no password and no parameters.
@@ -36,6 +38,8 @@ type Config struct {
 //
 // compress is none, checksum, lz4 or zstd. The other parameters are settings that are sent with every query. The port is that of the
 // scheme, 80 or 443, when there is none; that of ClickHouse is 8123 or 8443.
+//
+// Deprecated: use [chconn.ParseConfig], where the port is 8123 or 8443 when there is none.
 func ParseConfig(dsn string) (*Config, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {

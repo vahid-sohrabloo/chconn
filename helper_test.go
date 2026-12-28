@@ -5,12 +5,22 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
 )
+
+// testAddress returns the address of the server for a test: that of HTTP when TestOverHTTP
+// runs it.
+func testAddress(t testing.TB) string {
+	if strings.HasPrefix(t.Name(), "TestOverHTTP/") {
+		return os.Getenv("CHX_TEST_HTTP_CONN_STRING")
+	}
+	return os.Getenv("CHX_TEST_TCP_CONN_STRING")
+}
 
 // helloReadsCount returns the number of reads needed to complete a successful
 // hello handshake. This is used by error injection tests to determine the
