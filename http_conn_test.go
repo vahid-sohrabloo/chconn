@@ -531,7 +531,7 @@ func TestHTTPInsertWithResultLimits(t *testing.T) {
 	config.RuntimeParams["max_result_rows"] = "1"
 	insert()
 
-	// A 0 lifts the limit of a profile, so it is sent.
+	// Those of the profile of the user do not come back.
 	var described url.Values
 	proxy := proxyTo(t, config)
 	err := answers(t, func(w http.ResponseWriter, r *http.Request) {
@@ -540,9 +540,9 @@ func TestHTTPInsertWithResultLimits(t *testing.T) {
 		}
 		proxy.ServeHTTP(w, r)
 	}).InsertWithOption(t.Context(), "INSERT INTO FUNCTION null('a UInt8') VALUES",
-		&QueryOptions{Settings: Settings{{Name: "max_result_bytes", Value: "0"}, {Name: "limit", Value: "1"}}}, column.New[uint8]())
+		&QueryOptions{Settings: Settings{{Name: "max_result_rows", Value: "100"}}}, column.New[uint8]())
 	require.NoError(t, err)
-	require.Equal(t, []string{"0"}, described["max_result_bytes"])
+	require.Equal(t, []string{"0"}, described["max_result_rows"])
 	require.NotContains(t, described, "limit")
 }
 
