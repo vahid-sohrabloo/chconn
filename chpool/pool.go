@@ -870,7 +870,7 @@ func (p *pool) InsertStreamWithOption(ctx context.Context, query string, queryOp
 	}
 
 	s, err := c.InsertStreamWithOption(ctx, query, queryOptions)
-	if err != nil {
+	if err != nil || s == nil {
 		c.Release()
 		return nil, err
 	}

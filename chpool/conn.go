@@ -185,7 +185,7 @@ func (ch *conn) InsertStreamWithOption(
 	queryOptions *chconn.QueryOptions,
 ) (chconn.InsertStmt, error) {
 	s, err := ch.Conn().InsertStreamWithOption(ctx, query, queryOptions)
-	if err != nil {
+	if err != nil || s == nil { // nil for a statement that takes no data
 		return nil, err
 	}
 	return &insertStmt{
