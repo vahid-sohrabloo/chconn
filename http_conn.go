@@ -61,12 +61,6 @@ func connectHTTP(ctx context.Context, config *Config, host *FallbackConfig) (Con
 		}
 		return nil, &connectError{config: config, msg: "request error", err: err}
 	}
-	if config.ValidateConnect != nil {
-		if err := config.ValidateConnect(ctx, c); err != nil {
-			c.Close()
-			return nil, &connectError{config: config, msg: "ValidateConnect error", err: err}
-		}
-	}
 	return c, nil
 }
 

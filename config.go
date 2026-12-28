@@ -76,8 +76,7 @@ type Config struct {
 	// is only for HTTP.
 	HTTPPath string
 
-	// Run-time parameters to set on connection as session default values.
-	// Over HTTP they are settings that are sent with every query.
+	// Settings that are sent with every query, before those of the query.
 	RuntimeParams map[string]string
 
 	Fallbacks []*FallbackConfig

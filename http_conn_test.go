@@ -39,6 +39,8 @@ func TestOverHTTP(t *testing.T) {
 		"TestInsertIntoSelect":                         TestInsertIntoSelect,
 		"TestInsertEmptyColumns":                       TestInsertEmptyColumns,
 		"TestInsertCancelBeforeFlush":                  TestInsertCancelBeforeFlush,
+		"TestRuntimeParams":                            TestRuntimeParams,
+		"TestValidateConnect":                          TestValidateConnect,
 		"TestExecReturnBlock":                          TestExecReturnBlock,
 		"TestSelectParameters":                         TestSelectParameters,
 		"TestQueryIterScalar":                          TestQueryIterScalar,
@@ -537,7 +539,16 @@ func TestHTTPInsertUnknownError(t *testing.T) {
 		require.Error(t, conn.Exec(t.Context(), "WITH (SELECT 1) AS x INSERT INTO t SELECT x"), format)
 	}
 	require.False(t, inserts("WITH 'INSERT' AS x SELECT x"))
-	require.False(t, inserts("SELECT 'INSERT'"))
+	for _, query := range []string{
+		"SELECT 'INSERT'", "WITH 1 AS insert SELECT insert", "WITH insert AS (SELECT 1) SELECT 1", "WITH 1 AS a, insert AS b SELECT 1",
+	} {
+		require.False(t, inserts(query), query)
+	}
+	for _, query := range []string{
+		"/* a /* b */ c */ insert into t select 1", "WITH a AS (SELECT 1) INSERT INTO t SELECT 1", "WITH 1 AS `a` INSERT INTO t",
+	} {
+		require.True(t, inserts(query), query)
+	}
 }
 
 // blockStart is the start of a block of one column and one row.

@@ -78,11 +78,11 @@ func (c *httpClient) Ping(ctx context.Context) error {
 	if c.closed.Load() {
 		return httphook.ErrClosed
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.config.URL.JoinPath("ping").String(), http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.config.URL.JoinPath("ping").String(), http.NoBody) //nolint:gosec // as in do
 	if err != nil {
 		return c.requestError(err)
 	}
-	resp, err := c.config.HTTP.Do(req)
+	resp, err := c.config.HTTP.Do(req) //nolint:gosec // as in do
 	if err != nil {
 		return c.requestError(err)
 	}

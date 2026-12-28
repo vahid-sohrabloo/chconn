@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"time"
 
@@ -203,7 +204,8 @@ type conn struct {
 	serverInfo        *shared.ServerInfo
 	clientInfo        *ClientInfo
 
-	config *Config
+	config   *Config
+	settings Settings // of every query
 
 	connState
 
@@ -321,6 +323,12 @@ func ConnectConfig(octx context.Context, config *Config) (c Conn, err error) {
 			ctx = octx
 		}
 		c, err = connect(ctx, config, fc)
+		if err == nil && config.ValidateConnect != nil {
+			if validateErr := config.ValidateConnect(ctx, c); validateErr != nil {
+				c.Close()
+				err = &connectError{config: config, msg: "ValidateConnect error", err: validateErr}
+			}
+		}
 		if err == nil {
 			foundBestServer = true
 			break
@@ -399,12 +407,18 @@ func expandWithIPs(ctx context.Context, lookupFn LookupFunc, fallbacks []*Fallba
 }
 
 func connect(ctx context.Context, config *Config, fallbackConfig *FallbackConfig) (Conn, error) {
+	if _, ok := config.RuntimeParams[""]; ok { // which would end the settings of a query
+		return nil, &connectError{config: config, msg: "invalid config", err: errors.New("a setting has no name")}
+	}
 	if fallbackConfig.HTTP {
 		return connectHTTP(ctx, config, fallbackConfig)
 	}
 
 	c := new(conn)
 	c.config = config
+	for name, value := range config.RuntimeParams {
+		c.settings = append(c.settings, Setting{Name: name, Value: value})
+	}
 
 	c.compress = config.Compress != CompressNone
 
@@ -437,6 +451,7 @@ func connect(ctx context.Context, config *Config, fallbackConfig *FallbackConfig
 	if ctx != context.Background() {
 		select {
 		case <-ctx.Done():
+			c.conn.Close()
 			return nil, newContextAlreadyDoneError(ctx)
 		default:
 		}
@@ -464,6 +479,7 @@ func connect(ctx context.Context, config *Config, fallbackConfig *FallbackConfig
 	c.serverInfo = &shared.ServerInfo{}
 	err = c.hello()
 	if err != nil {
+		c.conn.Close()
 		return nil, preferContextOverNetTimeoutError(ctx, err)
 	}
 
@@ -549,7 +565,12 @@ func (ch *conn) sendQueryWithOption(
 	}
 
 	// setting
-	if settings != nil && ch.serverInfo.Revision >= helper.DbmsMinRevisionWithSettingsSerializedAsStrings {
+	if ch.serverInfo.Revision >= helper.DbmsMinRevisionWithSettingsSerializedAsStrings {
+		for _, st := range ch.settings {
+			if !slices.ContainsFunc(settings, func(own Setting) bool { return own.Name == st.Name }) {
+				st.write(ch.writer)
+			}
+		}
 		settings.write(ch.writer)
 	}
 

@@ -85,7 +85,8 @@ func inserts(query string) bool {
 	}
 	for s.token != "" && !s.is("SELECT") {
 		switch {
-		case s.is("INSERT"):
+		case s.is("INSERT") && !strings.EqualFold(s.last, "WITH") && !strings.EqualFold(s.last, "AS") &&
+			(s.last == "" || s.last == ")" || isWord(s.last) || helper.SQLQuoted(s.last) > 0): // or it is a name
 			return true
 		case s.token == "(":
 			s.parentheses()
