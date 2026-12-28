@@ -2,6 +2,8 @@ package chpool
 
 import (
 	"context"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +18,15 @@ import (
 // This function wraps the sleep so there is more meaning for the callers.
 func waitForReleaseToComplete() {
 	time.Sleep(500 * time.Millisecond)
+}
+
+// testAddress returns the address of the server for a test: that of HTTP when TestOverHTTP
+// runs it.
+func testAddress(t *testing.T) string {
+	if strings.HasPrefix(t.Name(), "TestOverHTTP/") {
+		return os.Getenv("CHX_TEST_HTTP_CONN_STRING")
+	}
+	return os.Getenv("CHX_TEST_TCP_CONN_STRING")
 }
 
 type execer interface {

@@ -18,7 +18,7 @@ import (
 
 func TestNew(t *testing.T) {
 	t.Parallel()
-	connString := os.Getenv("CHX_TEST_TCP_CONN_STRING")
+	connString := testAddress(t)
 	pool, err := New(connString)
 	require.NoError(t, err)
 	assert.Equal(t, connString, pool.Config().ConnString())
@@ -27,7 +27,7 @@ func TestNew(t *testing.T) {
 
 func TestNewWithConfig(t *testing.T) {
 	t.Parallel()
-	connString := os.Getenv("CHX_TEST_TCP_CONN_STRING")
+	connString := testAddress(t)
 	config, err := ParseConfig(connString)
 	require.NoError(t, err)
 	pool, err := NewWithConfig(config)
@@ -61,7 +61,7 @@ func TestParseConfigExtractsPoolArguments(t *testing.T) {
 func TestConstructorIgnoresContext(t *testing.T) {
 	t.Parallel()
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	assert.NoError(t, err)
 	var cancel func()
 	config.BeforeConnect = func(context.Context, *chconn.Config) error {
@@ -122,7 +122,7 @@ func TestPoolAcquireAndConnRelease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -137,7 +137,7 @@ func TestPoolAcquireAndConnHijack(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -164,7 +164,7 @@ func TestPoolAcquireFunc(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -182,7 +182,7 @@ func TestPoolAcquireFuncReturnsFnError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -195,7 +195,7 @@ func TestPoolAcquireFuncReturnsFnError(t *testing.T) {
 func TestPoolBeforeConnect(t *testing.T) {
 	t.Parallel()
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 
 	config.BeforeConnect = func(_ context.Context, cfg *chconn.Config) error {
@@ -216,7 +216,7 @@ func TestPoolAfterConnect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 	var trigger bool
 	config.AfterConnect = func(_ context.Context, _ chconn.Conn) error {
@@ -240,7 +240,7 @@ func TestPoolBeforeAcquire(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 
 	acquireAttempts := 0
@@ -361,7 +361,7 @@ func TestPoolAcquireAllIdle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	db, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	db, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer db.Close()
 
@@ -392,7 +392,7 @@ func TestPoolReset(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	db, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	db, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer db.Close()
 
@@ -420,7 +420,7 @@ func TestConnReleaseChecksMaxConnLifetime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 
 	config.MaxConnLifetime = 250 * time.Millisecond
@@ -447,7 +447,7 @@ func TestConnReleaseClosesBusyConn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	db, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	db, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer db.Close()
 
@@ -478,7 +478,7 @@ func TestPoolBackgroundChecksMaxConnLifetime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 
 	config.MaxConnLifetime = 100 * time.Millisecond
@@ -506,7 +506,7 @@ func TestPoolBackgroundChecksMaxConnIdleTime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 
 	config.MaxConnLifetime = 1 * time.Minute
@@ -542,7 +542,7 @@ func TestPoolBackgroundChecksMinConns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 
 	config.HealthCheckPeriod = 100 * time.Millisecond
@@ -591,7 +591,7 @@ func TestPoolExec(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -604,7 +604,7 @@ func TestPoolExecError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 
 	testExec(t, ctx, pool)
@@ -623,7 +623,7 @@ func TestPoolSelect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -670,7 +670,7 @@ func TestPoolRow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -711,7 +711,7 @@ func (rs *testRowScanner) ScanRow(rows chconn.Rows) error {
 }
 func TestQueryRow(t *testing.T) {
 	t.Parallel()
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -728,7 +728,7 @@ func TestPoolSelectError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -780,7 +780,7 @@ func TestPoolInsert(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -823,7 +823,7 @@ func TestPoolInsertCompress(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	cfg, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	cfg, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 	cfg.ConnConfig.Compress = chconn.CompressLZ4
 	pool, err := NewWithConfig(cfg)
@@ -869,7 +869,7 @@ func TestPoolInsertError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 
 	err = pool.Insert(ctx, `INSERT INTO not_found_table (
@@ -896,7 +896,7 @@ func TestPoolInsertStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -974,7 +974,7 @@ func TestConnReleaseDestroysClosedConn(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -1003,7 +1003,7 @@ func TestConnReleaseDestroysClosedConn(t *testing.T) {
 func TestConnPoolQueryConcurrentLoad(t *testing.T) {
 	t.Parallel()
 
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 	defer pool.Close()
 
@@ -1096,7 +1096,7 @@ func TestNewError(t *testing.T) {
 	err = pool.Ping(ctx)
 	assert.Error(t, err)
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 	config.AfterConnect = func(ctx context.Context, c chconn.Conn) error {
 		return errors.New("afterConnect err")
@@ -1110,7 +1110,7 @@ func TestNewError(t *testing.T) {
 }
 
 func TestIdempotentPoolClose(t *testing.T) {
-	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	pool, err := New(testAddress(t))
 	require.NoError(t, err)
 
 	// Close the open pool.
@@ -1123,7 +1123,7 @@ func TestIdempotentPoolClose(t *testing.T) {
 func TestConnectEagerlyReachesMinPoolSize(t *testing.T) {
 	t.Parallel()
 
-	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	config, err := ParseConfig(testAddress(t))
 	require.NoError(t, err)
 
 	config.MinConns = int32(12)
