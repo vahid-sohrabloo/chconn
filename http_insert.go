@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"sync/atomic"
@@ -97,6 +98,15 @@ func (c *httpClient) startInsert(ctx context.Context, query string, options *Que
 	return &httpInsertStmt{client: c, ctx: ctx, sql: insert.sql, options: *options, block: block}, nil
 }
 
+// limitsResult reports whether a setting limits the rows of a result.
+func limitsResult(name string) bool {
+	switch name {
+	case "max_result_rows", "max_result_bytes", "limit", "offset":
+		return true
+	}
+	return false
+}
+
 // describe returns the columns that the insert is for.
 func (c *httpClient) describe(
 	ctx context.Context, insert *insertQuery, options *QueryOptions,
@@ -109,8 +119,14 @@ func (c *httpClient) describe(
 	s := &httpSelectStmt{ctx: ctx, columns: columns}
 	ctx, s.cancel = context.WithCancel(ctx)
 	defer s.Close()
-	c.startSelect(ctx, s, "DESCRIBE TABLE "+insert.table, &QueryOptions{
-		Settings: append(slices.Clone(options.Settings),
+	// The limits of results are not for the columns of the table.
+	unlimited := &httpClient{config: c.config, conn: c.conn}
+	unlimited.closed.Store(c.closed.Load())
+	unlimited.config.Settings = maps.Clone(c.config.Settings)
+	maps.DeleteFunc(unlimited.config.Settings, func(name, _ string) bool { return limitsResult(name) })
+	settings := slices.DeleteFunc(slices.Clone(options.Settings), func(s Setting) bool { return limitsResult(s.Name) })
+	unlimited.startSelect(ctx, s, "DESCRIBE TABLE "+insert.table, &QueryOptions{
+		Settings: append(settings,
 			Setting{Name: "describe_compact_output", Value: "0"},
 			Setting{Name: "print_pretty_type_names", Value: "0"},
 			Setting{Name: "describe_include_subcolumns", Value: "0"}),

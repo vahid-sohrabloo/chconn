@@ -514,6 +514,24 @@ func TestHTTPBodyWithoutLength(t *testing.T) {
 	require.ErrorContains(t, conn.Exec(t.Context(), "SELECT 1"), "can be cut")
 }
 
+// The limits of the results are for those of the user, not for the columns that an insert asks for.
+func TestHTTPInsertWithResultLimits(t *testing.T) {
+	config, _ := httpConfig(t)
+	insert := func(settings ...Setting) {
+		a, b := column.New[uint8](), column.New[uint8]()
+		a.Append(1)
+		b.Append(2)
+		require.NoError(t, connectTo(t, config).InsertWithOption(t.Context(),
+			"INSERT INTO FUNCTION null('a UInt8, b UInt8') VALUES", &QueryOptions{Settings: settings}, a, b), settings)
+	}
+	insert(Setting{Name: "max_result_bytes", Value: "1"})
+	insert(Setting{Name: "max_result_rows", Value: "1"})
+	insert(Setting{Name: "limit", Value: "1"})
+	insert(Setting{Name: "offset", Value: "2"})
+	config.RuntimeParams["max_result_rows"] = "1"
+	insert()
+}
+
 // An insert has no result, so whatever is in its answer is an error.
 func TestHTTPInsertUnknownError(t *testing.T) {
 	config, _ := httpConfig(t)
