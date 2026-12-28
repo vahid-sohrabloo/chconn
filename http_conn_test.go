@@ -441,12 +441,22 @@ func TestURLPortsOfHosts(t *testing.T) {
 	}
 }
 
+// proxyTo returns a proxy to the server. It has its own transport, as the Close of any
+// httptest.Server closes connections of the default one.
+func proxyTo(t *testing.T, config *Config) *httputil.ReverseProxy {
+	proxy := httputil.NewSingleHostReverseProxy(
+		&url.URL{Scheme: "http", Host: net.JoinHostPort(config.Host, fmt.Sprint(config.Port))})
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	proxy.Transport = transport
+	return proxy
+}
+
 // answers returns a Conn to a server that answers with these after the query of the connect.
 func answers(t *testing.T, answer http.HandlerFunc) Conn {
 	t.Helper()
 	config, _ := httpConfig(t)
-	target := &url.URL{Scheme: "http", Host: net.JoinHostPort(config.Host, fmt.Sprint(config.Port))}
-	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy := proxyTo(t, config)
 	var requests atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if requests.Add(1) == 1 {
@@ -473,7 +483,6 @@ func TestHTTPEmptyForeignAnswer(t *testing.T) {
 	require.ErrorAs(t, err, &status)
 
 	config, _ := httpConfig(t)
-	target := &url.URL{Scheme: "http", Host: net.JoinHostPort(config.Host, fmt.Sprint(config.Port))}
 	n := column.New[uint8]()
 	n.Append(1)
 	err = answers(t, func(w http.ResponseWriter, r *http.Request) {
@@ -481,7 +490,7 @@ func TestHTTPEmptyForeignAnswer(t *testing.T) {
 			empty(w, r)
 			return
 		}
-		httputil.NewSingleHostReverseProxy(target).ServeHTTP(w, r)
+		proxyTo(t, config).ServeHTTP(w, r)
 	}).Insert(t.Context(), "INSERT INTO FUNCTION null('n UInt8') VALUES", n)
 	require.ErrorAs(t, err, &status)
 	require.Equal(t, 1, n.NumRow())
@@ -503,12 +512,11 @@ func TestHTTPBodyWithoutLength(t *testing.T) {
 // An insert has no result, so whatever is in its answer is an error.
 func TestHTTPInsertUnknownError(t *testing.T) {
 	config, _ := httpConfig(t)
-	target := &url.URL{Scheme: "http", Host: net.JoinHostPort(config.Host, fmt.Sprint(config.Port))}
 	n := column.New[uint8]()
 	n.Append(1)
 	err := answers(t, func(w http.ResponseWriter, r *http.Request) {
 		if !r.URL.Query().Has("query") {
-			httputil.NewSingleHostReverseProxy(target).ServeHTTP(w, r)
+			proxyTo(t, config).ServeHTTP(w, r)
 			return
 		}
 		io.Copy(io.Discard, r.Body)
