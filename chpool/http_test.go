@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"net"
-	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -57,7 +56,7 @@ func TestOverHTTP(t *testing.T) {
 }
 
 func TestHTTPPool(t *testing.T) {
-	config, err := ParseConfig(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
+	config, err := ParseConfig(httpAddress(t))
 	require.NoError(t, err)
 	config.MaxConns = 4
 	config.ShouldPing = func(time.Duration) bool { return true }

@@ -178,6 +178,7 @@ func httpConfig(t *testing.T) (config *Config, dials *atomic.Int32) {
 	t.Helper()
 	config, err := ParseConfig(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
 	require.NoError(t, err)
+	require.True(t, config.HTTP, "CHX_TEST_HTTP_CONN_STRING")
 	dials = new(atomic.Int32)
 	dial := config.DialFunc
 	config.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
