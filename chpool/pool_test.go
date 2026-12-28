@@ -1160,3 +1160,17 @@ func TestConnectEagerlyReachesMinPoolSize(t *testing.T) {
 
 	t.Fatal("did not reach min pool size")
 }
+
+// An INSERT that takes no data gives no statement, as on a Conn, and its connection goes back.
+func TestPoolInsertStreamWithoutData(t *testing.T) {
+	t.Parallel()
+	pool, err := New(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	require.NoError(t, err)
+	defer pool.Close()
+	stmt, err := pool.InsertStream(context.Background(), "INSERT INTO FUNCTION null('n UInt8') SELECT 1")
+	require.NoError(t, err)
+	require.Nil(t, stmt)
+	waitForReleaseToComplete()
+	require.EqualValues(t, 0, pool.Stat().AcquiredConns())
+	require.EqualValues(t, 1, pool.Stat().IdleConns())
+}
