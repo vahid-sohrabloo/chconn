@@ -3,6 +3,7 @@ package chconn
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"testing"
 
@@ -25,6 +26,44 @@ func TestRuntimeParams(t *testing.T) {
 		require.Equal(t, uint64(3-len(own)), threads)
 		require.Equal(t, uint64(1234), size)
 	}
+}
+
+// A connect that fails closes its socket.
+func TestConnectErrorClosesSocket(t *testing.T) {
+	config, err := ParseConfig(os.Getenv("CHX_TEST_TCP_CONN_STRING"))
+	require.NoError(t, err)
+	dial := config.DialFunc
+	var socket *closeRecorder
+	ctx, cancel := context.WithCancel(t.Context())
+	config.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		socket = &closeRecorder{Conn: c}
+		return socket, err
+	}
+	config.User = "no_such_user"
+	_, err = ConnectConfig(ctx, config)
+	require.Error(t, err)
+	require.True(t, socket.closed)
+
+	config.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		socket = &closeRecorder{Conn: c}
+		cancel()
+		return socket, err
+	}
+	_, err = ConnectConfig(ctx, config)
+	require.ErrorIs(t, err, context.Canceled)
+	require.True(t, socket.closed)
+}
+
+type closeRecorder struct {
+	net.Conn
+	closed bool
+}
+
+func (c *closeRecorder) Close() error {
+	c.closed = true
+	return c.Conn.Close()
 }
 
 // ValidateConnect is asked about each server, and the next one is tried when it refuses.

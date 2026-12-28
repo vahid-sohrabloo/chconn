@@ -394,6 +394,7 @@ func connect(ctx context.Context, config *Config, fallbackConfig *FallbackConfig
 	if ctx != context.Background() {
 		select {
 		case <-ctx.Done():
+			c.conn.Close()
 			return nil, newContextAlreadyDoneError(ctx)
 		default:
 		}
@@ -421,6 +422,7 @@ func connect(ctx context.Context, config *Config, fallbackConfig *FallbackConfig
 	c.serverInfo = &shared.ServerInfo{}
 	err = c.hello()
 	if err != nil {
+		c.conn.Close()
 		return nil, preferContextOverNetTimeoutError(ctx, err)
 	}
 
