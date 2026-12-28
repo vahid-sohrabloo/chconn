@@ -1,6 +1,7 @@
 package chconn
 
 import (
+	"bytes"
 	"context"
 	"encoding/pem"
 	"errors"
@@ -371,8 +372,7 @@ func TestHTTPFallback(t *testing.T) {
 // A server behind a path of a proxy, with a certificate and a name of its own.
 func TestHTTPBehindProxy(t *testing.T) {
 	direct, _ := httpConfig(t)
-	_, address := NetworkAddress(direct.Host, direct.Port)
-	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: address})
+	proxy := proxyTo(t, direct)
 	var last atomic.Pointer[http.Request]
 	server := httptest.NewTLSServer(http.StripPrefix("/click/house", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		last.Store(r.Clone(context.Background()))
@@ -447,14 +447,23 @@ func TestURLPortsOfHosts(t *testing.T) {
 }
 
 // proxyTo returns a proxy to the server. It has its own transport, as the Close of any
-// httptest.Server closes connections of the default one.
-func proxyTo(t *testing.T, config *Config) *httputil.ReverseProxy {
+// httptest.Server closes connections of the default one. It reads the request before it sends it on:
+// a ReverseProxy that gets the answer while it still reads the request can cut the answer.
+func proxyTo(t *testing.T, config *Config) http.Handler {
 	proxy := httputil.NewSingleHostReverseProxy(
 		&url.URL{Scheme: "http", Host: net.JoinHostPort(config.Host, fmt.Sprint(config.Port))})
 	transport := &http.Transport{}
 	t.Cleanup(transport.CloseIdleConnections)
 	proxy.Transport = transport
-	return proxy
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		proxy.ServeHTTP(w, r)
+	})
 }
 
 // answers returns a Conn to a server that answers with these after the query of the connect.

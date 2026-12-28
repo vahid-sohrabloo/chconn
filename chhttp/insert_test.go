@@ -1,6 +1,7 @@
 package chhttp_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -341,11 +342,15 @@ func TestInsertForeignAnswer(t *testing.T) {
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	for _, all := range []bool{true, false} { // the requests, or only the one with the data
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body) // before the proxy: it can cut an answer that comes while it still reads
+			if err != nil {
+				return
+			}
 			if !all && !r.URL.Query().Has("query") {
+				r.Body = io.NopCloser(bytes.NewReader(body))
 				proxy.ServeHTTP(w, r)
 				return
 			}
-			io.Copy(io.Discard, r.Body)
 			io.WriteString(w, "<html>login")
 		}))
 		config.URL = s.URL
