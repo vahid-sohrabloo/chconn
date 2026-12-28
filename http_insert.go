@@ -98,11 +98,11 @@ func (c *httpClient) startInsert(ctx context.Context, query string, options *Que
 	return &httpInsertStmt{client: c, ctx: ctx, sql: insert.sql, options: *options, block: block}, nil
 }
 
-// limitsResult reports whether a setting limits the rows of a result.
-func limitsResult(name string) bool {
+// limitsResult reports whether a setting limits the rows of a result. With 0 it lifts the limit of a profile.
+func limitsResult(name, value string) bool {
 	switch name {
 	case "max_result_rows", "max_result_bytes", "limit", "offset":
-		return true
+		return value != "0"
 	}
 	return false
 }
@@ -123,8 +123,8 @@ func (c *httpClient) describe(
 	unlimited := &httpClient{config: c.config, conn: c.conn}
 	unlimited.closed.Store(c.closed.Load())
 	unlimited.config.Settings = maps.Clone(c.config.Settings)
-	maps.DeleteFunc(unlimited.config.Settings, func(name, _ string) bool { return limitsResult(name) })
-	settings := slices.DeleteFunc(slices.Clone(options.Settings), func(s Setting) bool { return limitsResult(s.Name) })
+	maps.DeleteFunc(unlimited.config.Settings, limitsResult)
+	settings := slices.DeleteFunc(slices.Clone(options.Settings), func(s Setting) bool { return limitsResult(s.Name, s.Value) })
 	unlimited.startSelect(ctx, s, "DESCRIBE TABLE "+insert.table, &QueryOptions{
 		Settings: append(settings,
 			Setting{Name: "describe_compact_output", Value: "0"},

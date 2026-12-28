@@ -530,6 +530,20 @@ func TestHTTPInsertWithResultLimits(t *testing.T) {
 	insert(Setting{Name: "offset", Value: "2"})
 	config.RuntimeParams["max_result_rows"] = "1"
 	insert()
+
+	// A 0 lifts the limit of a profile, so it is sent.
+	var described url.Values
+	proxy := proxyTo(t, config)
+	err := answers(t, func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.Query().Has("query") {
+			described = r.URL.Query()
+		}
+		proxy.ServeHTTP(w, r)
+	}).InsertWithOption(t.Context(), "INSERT INTO FUNCTION null('a UInt8') VALUES",
+		&QueryOptions{Settings: Settings{{Name: "max_result_bytes", Value: "0"}, {Name: "limit", Value: "1"}}}, column.New[uint8]())
+	require.NoError(t, err)
+	require.Equal(t, []string{"0"}, described["max_result_bytes"])
+	require.NotContains(t, described, "limit")
 }
 
 // An insert has no result, so whatever is in its answer is an error.
