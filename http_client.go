@@ -64,6 +64,15 @@ func (c *httpClient) errorf(format string, args ...any) error {
 	return fmt.Errorf(c.config.Name+": "+format, args...)
 }
 
+// misuseError is an error of a query that was not sent, so its connection is as before.
+type misuseError struct{ error }
+
+func (e *misuseError) Unwrap() error { return e.error }
+
+func (c *httpClient) misuse(format string, args ...any) error {
+	return &misuseError{c.errorf(format, args...)}
+}
+
 // Close closes the idle connections. It doesn't stop the queries that are running, and
 // no new one can start.
 func (c *httpClient) Close() {
@@ -197,7 +206,7 @@ func (c *httpClient) request(
 		return nil, httphook.ErrClosed
 	}
 	if options.OnProfile != nil || options.OnProfileEvent != nil {
-		return nil, c.errorf("the server sends no profile over HTTP: OnProfile and OnProfileEvent can't be set")
+		return nil, c.misuse("the server sends no profile over HTTP: OnProfile and OnProfileEvent can't be set")
 	}
 	u := *c.config.URL
 	params, err := c.params(query, options)
@@ -311,10 +320,10 @@ func (c *httpClient) checkSetting(name string) error {
 	switch name {
 	case "", "user", "password", "query", databaseParam, "query_id", "compress", "decompress", "default_format",
 		"client_protocol_version", "quota_key", "session_id", "session_timeout", "session_check", "role":
-		return c.errorf("%q is not a setting", name)
+		return c.misuse("%q is not a setting", name)
 	}
 	if strings.HasPrefix(name, "param_") {
-		return c.errorf("%q is not a setting: use Parameters", name)
+		return c.misuse("%q is not a setting: use Parameters", name)
 	}
 	return nil
 }

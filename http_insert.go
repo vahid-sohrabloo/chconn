@@ -81,7 +81,7 @@ func (c *httpClient) InsertStreamWithOption(
 func (c *httpClient) startInsert(ctx context.Context, query string, options *QueryOptions) (*httpInsertStmt, error) {
 	insert, err := parseInsert(query)
 	if err != nil {
-		return nil, c.errorf("%w", err)
+		return nil, c.misuse("%w", err)
 	}
 	header, timezone, err := c.describe(ctx, insert, options)
 	if err != nil {

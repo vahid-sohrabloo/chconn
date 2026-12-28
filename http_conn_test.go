@@ -610,3 +610,15 @@ func TestHTTPCloseDuringInsert(t *testing.T) {
 		t.Fatal("the request still runs")
 	}
 }
+
+// A query that can't be sent leaves the connection as it is.
+func TestHTTPMisuseKeepsConn(t *testing.T) {
+	config, _ := httpConfig(t)
+	conn := connectTo(t, config)
+	require.Error(t, conn.ExecWithOption(t.Context(), "SELECT 1", &QueryOptions{OnProfile: func(*Profile) {}}))
+	require.Error(t, conn.ExecWithOption(t.Context(), "SELECT 1", &QueryOptions{Settings: Settings{{Name: "query", Value: "1"}}}))
+	_, err := conn.InsertStream(t.Context(), "SELECT 1")
+	require.Error(t, err)
+	require.False(t, conn.IsClosed())
+	require.NoError(t, conn.Exec(t.Context(), "SELECT 1"))
+}

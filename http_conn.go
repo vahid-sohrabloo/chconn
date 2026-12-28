@@ -114,13 +114,13 @@ func (ch *httpConn) acquire(cancel context.CancelFunc) error {
 }
 
 // release ends a query. As over TCP, one that ends with an error closes the connection,
-// except when OnError keeps it for an error of the server.
+// except when OnError keeps it for an error of the server, or when nothing was sent.
 func (ch *httpConn) release(err error) {
 	if ch == nil {
 		return
 	}
 	ch.cancel = nil
-	if err != nil {
+	if _, unsent := errors.AsType[*misuseError](err); err != nil && !unsent {
 		chErr, ok := errors.AsType[*ChError](err)
 		if !ok || ch.config.OnError == nil || ch.config.OnError(ch, chErr) {
 			ch.Close()
