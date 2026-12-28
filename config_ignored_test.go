@@ -47,8 +47,11 @@ func TestConnectErrorClosesSocket(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	config.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := dial(ctx, network, addr)
+		if err != nil { // such as for the next address of the host
+			return nil, err
+		}
 		socket = &closeRecorder{Conn: c}
-		return socket, err
+		return socket, nil
 	}
 	config.User = "no_such_user"
 	_, err = ConnectConfig(ctx, config)
@@ -57,9 +60,12 @@ func TestConnectErrorClosesSocket(t *testing.T) {
 
 	config.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := dial(ctx, network, addr)
+		if err != nil { // such as for the next address of the host
+			return nil, err
+		}
 		socket = &closeRecorder{Conn: c}
 		cancel()
-		return socket, err
+		return socket, nil
 	}
 	_, err = ConnectConfig(ctx, config)
 	require.ErrorIs(t, err, context.Canceled)
