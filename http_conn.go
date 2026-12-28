@@ -29,12 +29,9 @@ func connectHTTP(ctx context.Context, config *Config, host *FallbackConfig) (Con
 	if config.ReaderFunc != nil || config.WriterFunc != nil {
 		return nil, &connectError{config: config, msg: "ReaderFunc and WriterFunc can't be used over HTTP"}
 	}
-	address := &url.URL{Scheme: schemeHTTP, Host: host.address, Path: "/"}
+	address := &url.URL{Scheme: schemeHTTP, Host: host.address, Path: "/" + strings.TrimPrefix(config.HTTPPath, "/")}
 	if host.TLSConfig != nil {
 		address.Scheme = schemeHTTPS
-	}
-	if path := strings.Trim(config.HTTPPath, "/"); path != "" {
-		address.Path = "/" + path + "/"
 	}
 	client, err := newHTTPClient(&httphook.Config{
 		Name:      "http",

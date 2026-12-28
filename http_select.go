@@ -200,12 +200,19 @@ func (s *httpSelectStmt) Close() {
 		return
 	}
 	if s.err == nil && !s.ended {
+		// The result is not wanted, but the error of the server is, when it has come already.
 		timer := time.AfterFunc(drainTime, s.cancel)
-		_, err := io.CopyN(io.Discard, s.body, drainSize) // the result is not wanted
+		if s.body.marker == nil {
+			rest, _ := io.ReadAll(io.LimitReader(s.buffer, drainSize))
+			if start := errorStart.FindIndex(rest); len(start) != 0 && start[0] == 0 { // and not in the data
+				s.err = serverError(rest)
+			}
+		} else {
+			io.CopyN(io.Discard, s.body, drainSize) //nolint:errcheck // the body has the error of the server
+		}
 		timer.Stop()
-		s.err = s.body.err // of the server, when it has come already
-		if s.err == nil && err == io.EOF {
-			s.err = s.body.appended()
+		if s.body.err != nil {
+			s.err = s.body.err
 		}
 	}
 	s.cancel()

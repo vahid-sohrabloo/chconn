@@ -141,7 +141,8 @@ func TestHTTPAddress(t *testing.T) {
 
 	for _, address := range []string{
 		"http://u:secret@h/a/b", "http://u:secret@h?sslmode=require", "https://u:secret@h?sslmode=disable",
-		"http://u:secret@h?compress=gzip", "http://u:secret@h:port", "http://u:secret@h o",
+		"http://u:secret@h?compress=gzip", "http://h?password=secret&sslmode=require",
+		"http://h:port?password=secret", "http://u:secret@h:port", "http://u:secret@h o",
 	} {
 		_, err := ParseConfig(address)
 		require.Error(t, err, address)
@@ -397,6 +398,7 @@ func TestHTTPBehindProxy(t *testing.T) {
 	require.NoError(t, conn.QueryRow(t.Context(), "SELECT currentDatabase()").Scan(&database))
 	require.Equal(t, "system", database)
 	r := last.Load()
+	require.Empty(t, r.URL.Path) // as written, without a slash at the end
 	require.Equal(t, "example.com:"+port, r.Host)
 	require.Equal(t, "example.com", r.TLS.ServerName)
 	require.Equal(t, "q", r.Header.Get("X-ClickHouse-Quota"))
@@ -526,10 +528,13 @@ func TestHTTPInsertUnknownError(t *testing.T) {
 	require.ErrorContains(t, err, "std::bad_alloc")
 }
 
+// blockStart is the start of a block of one column and one row.
+const blockStart = "\x01\x00\x02\xff\xff\xff\xff\x00\x01\x01"
+
 // A Close that comes before the end of the result still gives an error that has come already,
 // also from a server that doesn't mark it.
 func TestHTTPCloseAfterError(t *testing.T) {
-	block := []byte("\x01\x01\x01n\x05UInt8\x00\x07")
+	block := []byte(blockStart + "\x01n\x05UInt8\x00\x07")
 	conn := answers(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-ClickHouse-Query-Id", "x")
 		w.Write(append(block, "Code: 395. DB::Exception: late. (SOME_NAME) (version 24.8.14.39 (official build))\n"...))
@@ -537,6 +542,29 @@ func TestHTTPCloseAfterError(t *testing.T) {
 	var n uint8
 	var chErr *ChError
 	require.ErrorAs(t, conn.QueryRow(t.Context(), "SELECT 1").Scan(&n), &chErr)
+}
+
+// A value that reads as an error of a server that doesn't mark them is a value.
+func TestHTTPCloseAfterErrorText(t *testing.T) {
+	text := "Code: 395. DB::Exception: stored. (SOME_NAME) (version 24.8.14.39 (official build))"
+	conn := answers(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-ClickHouse-Query-Id", "x")
+		io.WriteString(w, blockStart+"\x01s\x06String\x00"+string(rune(len(text)))+text)
+	})
+	for range 2 {
+		var s string
+		require.NoError(t, conn.QueryRow(t.Context(), "SELECT 1").Scan(&s))
+		require.Equal(t, text, s)
+	}
+}
+
+// A program can wrap the default transport of net/http, such as for tracing.
+func TestHTTPWrappedDefaultTransport(t *testing.T) {
+	config, _ := httpConfig(t)
+	transport := http.DefaultTransport
+	defer func() { http.DefaultTransport = transport }()
+	http.DefaultTransport = struct{ http.RoundTripper }{transport}
+	require.NoError(t, connectTo(t, config).Ping(t.Context()))
 }
 
 // Closing a Conn ends an insert that waits for more data.

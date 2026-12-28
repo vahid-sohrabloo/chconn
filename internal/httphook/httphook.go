@@ -41,7 +41,10 @@ var New func(config *Config) (any, error)
 
 // Transport returns a transport for the requests of a client.
 func Transport() *http.Transport {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second}
+	if t, ok := http.DefaultTransport.(*http.Transport); ok { // which a program can replace
+		transport = t.Clone()
+	}
 	transport.DisableCompression = true
 	transport.IdleConnTimeout = idleTimeout
 	transport.MaxIdleConns = 0
