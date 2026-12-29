@@ -610,6 +610,38 @@ exporter.ReadCompact(selectStmt) // JSON arrays (compact)
 exporter.ReadEachRow(selectStmt) // One JSON object per row
 ```
 
+### Native Files and chDB
+
+`format.OpenBytes` reads data in ClickHouse's `Native` format from memory, without a server: a file, or
+what `clickhouse-local` or [chDB](https://github.com/chdb-io/chdb-go), ClickHouse inside a Go program,
+give for a query. Number and string columns point into the data and copy nothing:
+
+```go
+result, err := chdb.Query("SELECT number AS id, toString(number) AS name FROM numbers(1000)", "Native")
+if err != nil {
+    log.Fatal(err)
+}
+defer result.Free() // the columns point into its memory
+
+blocks := format.OpenBytes(result.Buf())
+for {
+    rows, cols, err := blocks.ReadBlock()
+    if errors.Is(err, io.EOF) {
+        break
+    }
+    if err != nil {
+        log.Fatal(err)
+    }
+    ids := cols[0].(*column.Base[uint64]).Data()
+    names := cols[1].(*column.String)
+    for i := range rows {
+        fmt.Println(ids[i], names.Row(i))
+    }
+}
+```
+
+chDB is not a dependency of chconn. It needs its own library (`libchdb.so`), about 480 MB.
+
 ### Progress and Profile Callbacks
 
 Monitor query execution in real time:
