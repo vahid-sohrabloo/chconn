@@ -686,6 +686,9 @@ func (c *column) readSparseOffsets(num int) (rows []int, values int, err error) 
 }
 
 func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore, error) {
+	if rtype == reflect.TypeFor[types.Decimal32]() || rtype == reflect.TypeFor[types.Decimal64]() {
+		return nil, errNoScale(rtype) // not the integer that it is without its scale
+	}
 	switch rtype.Kind() {
 	case reflect.Bool:
 		return elemOfBase(New[bool](), arrayLevel, nullable, false), nil
@@ -739,24 +742,14 @@ func wideColumn(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore, 
 		return elemOfBase(New[types.Uint256](), arrayLevel, nullable, false), nil
 	case reflect.TypeFor[types.Decimal128](), reflect.TypeFor[types.Decimal256]():
 		return nil, errNoScale(rtype)
+	case reflect.TypeFor[types.Decimal]():
+		return nil, fmt.Errorf("a %s is only taken as a value of its own, not in a list", rtype)
 	}
 	return nil, fmt.Errorf("unsupported type: %s", rtype.Kind())
 }
 
-// checkSmallDecimal refuses a Decimal32 or Decimal64, or a list of them, which
-// type2Column takes for the integer that it is without its scale.
-func checkSmallDecimal(t reflect.Type) error {
-	for n := 0; (t.Kind() == reflect.Slice || t.Kind() == reflect.Pointer) && n < maxJSONPathDepth; n++ {
-		t = t.Elem()
-	}
-	if t == reflect.TypeFor[types.Decimal32]() || t == reflect.TypeFor[types.Decimal64]() {
-		return errNoScale(t)
-	}
-	return nil
-}
-
 func errNoScale(rtype reflect.Type) error {
-	return fmt.Errorf("a %s has no scale: only a Decimal type, as of a typed path, takes it", rtype)
+	return fmt.Errorf("a %s has no scale: use a types.Decimal, or a column or path with a Decimal type", rtype)
 }
 
 // geoColumn returns a column of Point in so many arrays. A Go type has at most

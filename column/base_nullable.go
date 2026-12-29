@@ -12,6 +12,7 @@ import (
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // BaseNullable is a column of Nullable(T) ClickHouse data type
@@ -104,6 +105,11 @@ func (c *BaseNullable[T]) Scan(row int, dest any) error {
 		}
 		*d = c.Row(row)
 		return nil
+	case *types.Decimal, **types.Decimal:
+		if c.RowIsNil(row) {
+			return scanNull(dest)
+		}
+		return c.dataColumn.Scan(row, dest)
 	case sql.Scanner:
 		if c.RowIsNil(row) {
 			return scanNull(dest)

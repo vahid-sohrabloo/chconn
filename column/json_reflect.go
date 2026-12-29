@@ -206,7 +206,7 @@ func isHiddenStruct(f *reflect.StructField) bool {
 }
 
 func isEmbedded(f *reflect.StructField) bool {
-	return f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType
+	return f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType && f.Type != scaledDecimalType
 }
 
 // collectFieldsOf adds the fields of t that want takes.
@@ -263,7 +263,7 @@ func collectFieldsOf(
 
 // isObjectType reports whether the fields of t are paths of their own.
 func isObjectType(t reflect.Type) bool {
-	return t.Kind() == reflect.Struct && t != reflect.TypeFor[time.Time]() && !isWideNumber(t) &&
+	return t.Kind() == reflect.Struct && t != reflect.TypeFor[time.Time]() && !isNumber(t) &&
 		!reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
 }
 
@@ -301,10 +301,15 @@ func isOnlyObject(t reflect.Type) bool {
 
 // isOneValue reports whether the struct t is one value, whatever fields it has.
 func isOneValue(t reflect.Type) bool {
-	return hasOwnValue(t) || isWideNumber(t) || isTupleN(t) && isTypesTuple(t)
+	return hasOwnValue(t) || isNumber(t) || isTupleN(t) && isTypesTuple(t)
 }
 
-// isWideNumber reports whether t is a struct that is one number.
+// isNumber reports whether t is a struct that is one number.
+func isNumber(t reflect.Type) bool {
+	return isWideNumber(t) || t == scaledDecimalType
+}
+
+// isWideNumber reports whether t is a number of 128 or 256 bits.
 func isWideNumber(t reflect.Type) bool {
 	switch t {
 	case reflect.TypeFor[types.Int128](), reflect.TypeFor[types.Uint128](),
@@ -349,7 +354,7 @@ func (c *JSON) takesZero(out map[string]any, path string, val any) bool {
 		return !has && hasDynamicColumn(storedValue(val))
 	}
 	col := c.typedColumns[i]
-	if val == nil { // that of a driver.Valuer
+	if val == nil || reflect.TypeOf(val) == scaledDecimalType { // nil is that of a driver.Valuer
 		return true
 	}
 	switch reflect.TypeOf(val).Kind() {
@@ -894,7 +899,7 @@ func storedType(t reflect.Type) reflect.Type {
 			return reflect.TypeFor[string]()
 		}
 	case reflect.Struct:
-		if isWideNumber(t) {
+		if isNumber(t) {
 			return t
 		}
 	}
@@ -1283,15 +1288,9 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 	}
 	vals := make(map[string]reflect.Value, len(obj))
 	for k, v := range obj {
-		val := reflect.Zero(elem)
-		if v != nil {
-			src := reflect.ValueOf(v)
-			if src.Type().AssignableTo(elem) {
-				val = src
-			} else if val = reflect.New(elem).Elem(); hasOwnMethods(elem) || !setStored(val, src) {
-				return fmt.Errorf("json: scan path %q: %w", prefix+k,
-					ErrScanType{destType: "*" + elem.String(), columnType: "*" + src.Type().String()})
-			}
+		val, err := c.mapValue(row, prefix+k, v, elem)
+		if err != nil {
+			return fmt.Errorf("json: scan path %q: %w", prefix+k, err)
 		}
 		vals[k] = val
 	}
@@ -1314,6 +1313,38 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 		dest.SetMapIndex(mapKey, val)
 	}
 	return nil
+}
+
+// mapValue returns v, the value of a path, as the value of a map with values of type elem.
+func (c *JSON) mapValue(row int, path string, v any, elem reflect.Type) (reflect.Value, error) {
+	if v == nil {
+		return reflect.Zero(elem), nil
+	}
+	src := reflect.ValueOf(v)
+	if src.Type().AssignableTo(elem) {
+		return src, nil
+	}
+	val := reflect.New(elem).Elem()
+	if pointedType(elem) == scaledDecimalType { // v has no scale
+		return val, c.scanPath(row, path, val)
+	}
+	if hasOwnMethods(elem) || !setStored(val, src) {
+		return val, ErrScanType{destType: "*" + elem.String(), columnType: "*" + src.Type().String()}
+	}
+	return val, nil
+}
+
+// scanPath scans the value of a path into dest.
+func (c *JSON) scanPath(row int, path string, dest reflect.Value) error {
+	if col, colRow, ok := c.findColumnForPath(row, path); ok {
+		return col.Scan(colRow, dest.Addr().Interface())
+	}
+	for p, data := range c.sharedPaths(row) {
+		if p == path {
+			return scanShared(dest, data, newJSONKeys(1), c.zone.loc)
+		}
+	}
+	return ErrScanType{destType: "*" + dest.Type().String(), columnType: "*map[string]any"} // it has paths below it
 }
 
 // mergeObject adds the values of src to dst, and those of an object that both have
@@ -1357,11 +1388,13 @@ func scanShared(dest reflect.Value, data []byte, keys *jsonKeys, zone *time.Loca
 	return assignShared(dest, v)
 }
 
-// plainShared returns v without the sharedDateTime64 values in it.
+// plainShared returns v without the sharedDateTime64 and sharedDecimal values in it.
 func plainShared(v any) any {
 	switch v := v.(type) {
 	case sharedDateTime64:
 		return v.time
+	case sharedDecimal:
+		return v.plain
 	case []any:
 		for i := range v {
 			v[i] = plainShared(v[i])
@@ -1391,6 +1424,9 @@ func assignShared(dest reflect.Value, v any) error {
 	if v == nil {
 		dest.SetZero()
 		return nil
+	}
+	if d, ok := v.(sharedDecimal); ok && dest.Kind() != reflect.Pointer {
+		v = d.valueFor(dest.Type())
 	}
 	src := reflect.ValueOf(v)
 	switch {
