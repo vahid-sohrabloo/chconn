@@ -3,6 +3,7 @@ package types
 import (
 	"math"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -218,4 +219,9 @@ func TestWideDecimalFloat64Powers(t *testing.T) {
 	low := Decimal256(Int256{Hi: Int128From64(-1), Lo: Uint128{Hi: math.MaxUint64}})
 	assert.InDelta(t, -math.Pow(2, 64), low.Float64(0), 0)
 	assert.InDelta(t, -math.Pow(2, 192), Decimal256(Int256{Hi: Int128{Hi: -1}}).Float64(0), 0)
+}
+
+func TestDecimal256SmallestValue(t *testing.T) {
+	assert.Equal(t, "0."+strings.Repeat("0", 75)+"1", Decimal256(Int256From64(1)).String(76))
+	assert.Equal(t, "-0."+strings.Repeat("0", 67)+"23", Decimal256(Int256From64(-23)).String(69))
 }

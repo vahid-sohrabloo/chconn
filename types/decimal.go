@@ -1,6 +1,7 @@
 package types
 
 import (
+	"bytes"
 	"math"
 	"math/big"
 	"strconv"
@@ -110,7 +111,8 @@ func (d Decimal64) String(scale int) string {
 
 // Append .
 
-var zeroStringBytes = []byte("00000000000000000000000000000000000000000000000000000000000000000000")
+// A Decimal256 has a scale of up to 76.
+var zeroStringBytes = bytes.Repeat([]byte("0"), 77)
 
 func (d Decimal64) Append(scale int, b []byte) []byte {
 	if d == 0 {
