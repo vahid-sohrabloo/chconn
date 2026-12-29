@@ -16,11 +16,14 @@ func TestJSONSmallDecimalWithoutType(t *testing.T) {
 	type d64 struct {
 		D types.Decimal64 `json:"d"`
 	}
+	type D64 d64
 	one := types.Decimal64(123)
 	rows := []any{
 		d32{123}, d32{}, d64{one}, struct{ P *types.Decimal64 }{&one}, struct{ In d64 }{d64{one}},
 		map[string]any{"d": types.Decimal32(123)}, map[string]any{"d": &one}, map[string]any{"d": []types.Decimal64{one}},
 		map[string]any{"d": [][]*types.Decimal32{{nil}}}, map[string]any{"d": []d64{{one}}},
+		map[string]any{"d": map[string]types.Decimal64{"x": one}},
+		struct{ D any }{one}, struct{ D64 }{D64{one}},
 	}
 	for _, chType := range []string{"JSON", "JSON(max_dynamic_paths=0)", "JSON(x Int64)"} {
 		src, col := typedJSON(t, chType), typedJSON(t, chType)
