@@ -1,6 +1,8 @@
 package types
 
 import (
+	"bytes"
+	"math"
 	"math/big"
 	"strconv"
 )
@@ -36,22 +38,42 @@ func (d Decimal64) Float64(scale int) float64 {
 
 // Float64 converts decimal number to float64.
 func (d Decimal128) Float64(scale int) float64 {
-	return float64(d.Lo) / factors10[scale]
+	return wideFloat64(d.Hi < 0, uint64(d.Hi), d.Lo) / math.Pow10(scale)
 }
 
 // Float64 converts decimal number to float64.
 func (d Decimal256) Float64(scale int) float64 {
-	return float64(d.Lo.Lo) / factors10[scale]
+	return wideFloat64(d.Hi.Hi < 0, uint64(d.Hi.Hi), d.Hi.Lo, d.Lo.Hi, d.Lo.Lo) / math.Pow10(scale)
 }
 
-// Decimal32FromFloat64 converts float64 to decimal32 number.
+// wideFloat64 returns the number of the two's complement words, the highest first.
+func wideFloat64(negative bool, words ...uint64) float64 {
+	// The words of a negative number are inverted, as the float64 of its lowest one alone
+	// would lose the digits of a small number.
+	var f float64
+	for i, word := range words {
+		if negative {
+			word = ^word
+			if i == len(words)-1 && word != math.MaxUint64 {
+				word++
+			}
+		}
+		f = f*(1<<64) + float64(word)
+	}
+	if negative {
+		return -f
+	}
+	return f
+}
+
+// Decimal32FromFloat64 converts float64 to the nearest decimal32 number.
 func Decimal32FromFloat64(f float64, scale int) Decimal32 {
-	return Decimal32(f * factors10[scale])
+	return Decimal32(math.Round(f * factors10[scale]))
 }
 
-// Decimal64FromFloat64 converts float64 to decimal64 number.
+// Decimal64FromFloat64 converts float64 to the nearest decimal64 number.
 func Decimal64FromFloat64(f float64, scale int) Decimal64 {
-	return Decimal64(f * factors10[scale])
+	return Decimal64(math.Round(f * factors10[scale]))
 }
 
 func (d Decimal32) String(scale int) string {
@@ -89,7 +111,8 @@ func (d Decimal64) String(scale int) string {
 
 // Append .
 
-var zeroStringBytes = []byte("00000000000000000000000000000000000000000000000000000000000000000000")
+// A Decimal256 has a scale of up to 76.
+var zeroStringBytes = bytes.Repeat([]byte("0"), 77)
 
 func (d Decimal64) Append(scale int, b []byte) []byte {
 	if d == 0 {
@@ -128,8 +151,8 @@ func fixDecimalPoint(b []byte, initialLen, scale int, isNegative bool) []byte {
 		numberLen-- // Adjust for negative sign
 	}
 
-	// Check if zeros need to be prepended
-	if scale > numberLen {
+	// Check if zeros need to be prepended, one of them before the point
+	if scale >= numberLen {
 		zeroesNeeded := scale - numberLen + 1
 		initialLenCopy := initialLen
 		if isNegative {
