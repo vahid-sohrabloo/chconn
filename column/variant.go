@@ -55,6 +55,9 @@ func newVariant(columns []ColumnCore, names [][]byte) *Variant {
 		names:          names,
 		discriminators: New[uint8](),
 	}
+	for _, col := range columns {
+		markInVariant(col)
+	}
 	v.membersErr = variantMembersErr(columns)
 	if len(columns) <= maxVariantMembers {
 		v.reorderColumn()

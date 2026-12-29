@@ -1,6 +1,7 @@
 package column
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"reflect"
@@ -54,6 +55,7 @@ type Base[T BaseType] struct {
 	aliased              bool // values is memory of the caller of ReadFromBytes
 	params               []any
 	decimalType          decimalType
+	inVariant            bool // see markInVariant
 	isEnum8              bool
 	isEnum16             bool
 	enumStringMap        map[int16]string
@@ -121,7 +123,56 @@ func (c *Base[T]) canAppend(value any) bool {
 		return true
 	}
 	v := reflect.ValueOf(value)
-	return v.Kind() == c.kind && v.Type().ConvertibleTo(c.rtype)
+	return v.Kind() == c.kind && v.Type().ConvertibleTo(c.rtype) && !c.losesScale(value)
+}
+
+// losesScale reports whether value is a Decimal and c a column of integers, which would
+// store its digits: 1.23 as 123. The type of a column is not known before it has a
+// header: it can be a Decimal, which takes integers.
+func (c *Base[T]) losesScale(value any) bool {
+	switch value.(type) {
+	case types.Decimal32, types.Decimal64, types.Decimal128, types.Decimal256:
+	default:
+		return false
+	}
+	chType := c.columnHeader.ChType
+	if len(chType) == 0 && c.inVariant {
+		chType = []byte(c.getChTypeFromKind()) // a type of the user can say that it is a Decimal
+	}
+	return len(chType) > 0 && !bytes.Contains(chType, []byte(helper.DecimalStr))
+}
+
+func (c *Base[T]) setInVariant() {
+	c.inVariant = true
+}
+
+func (c *BaseNullable[T]) setInVariant() {
+	c.dataColumn.setInVariant()
+}
+
+func (c *LowCardinality[T]) setInVariant() {
+	markInVariant(c.dictColumn)
+}
+
+// markInVariant tells the columns in col, a member of a Variant, that they are of the
+// type that their Go type stands for, as the Variant has no header to tell them.
+func markInVariant(col ColumnCore) {
+	switch c := col.(type) {
+	case interface{ setInVariant() }:
+		c.setInVariant()
+	case interface {
+		keyAndValue() (key, value ColumnCore)
+	}:
+		key, value := c.keyAndValue()
+		markInVariant(key)
+		markInVariant(value)
+	case interface{ Column() ColumnCore }: // an Array
+		markInVariant(c.Column())
+	case interface{ Columns() []ColumnCore }: // a tuple
+		for _, item := range c.Columns() {
+			markInVariant(item)
+		}
+	}
 }
 
 func (c *Base[T]) appendsExactly(value any) bool {
@@ -139,6 +190,9 @@ func (c *Base[T]) AppendAny(value any) error {
 
 	val := reflect.ValueOf(value)
 	if val.Kind() == c.kind && val.Type().ConvertibleTo(c.rtype) {
+		if c.losesScale(value) {
+			return fmt.Errorf("a %T has no scale in a column of type %s", value, c.FullType())
+		}
 		c.Append(val.Convert(c.rtype).Interface().(T))
 		return nil
 	}
