@@ -2,6 +2,7 @@ package column
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -38,21 +39,48 @@ func TestDecimalIntoInteger(t *testing.T) {
 	}
 }
 
-func TestDecimalIntoVariantOfLists(t *testing.T) {
-	ints, decimals := New[int64]().Array(), New[types.Decimal64]().Array()
-	maps := NewMap(NewString(), New[int64]())
-	list, one := []types.Decimal64{123}, types.Decimal64(1)
-	for _, col := range []ColumnCore{NewVariant(ints, maps), NewDynamic(New[int64]().Array(), NewMap(NewString(), New[int64]()))} {
-		for _, v := range []any{list, []*types.Decimal64{&one}, map[string]types.Decimal64{"a": 1}} {
-			require.False(t, col.canAppend(v), "%T", v)
-			require.Error(t, col.AppendAny(v), "%T", v)
+// Each value is for a column of its own, whatever is around it.
+func TestDecimalIntoVariantOfContainers(t *testing.T) {
+	type d64 = types.Decimal64
+	one := d64(1)
+	for _, tt := range []struct {
+		col   func() ColumnCore
+		value any
+	}{
+		{func() ColumnCore { return New[int64]().Array() }, []d64{1}},
+		{func() ColumnCore { return New[int64]().Array() }, []*d64{&one}},
+		{func() ColumnCore { return New[int64]().Array() }, []any{one}},
+		{func() ColumnCore { return New[int64]().Array().Array() }, [][]d64{{1}}},
+		{func() ColumnCore { return New[int64]().Nullable().Array() }, []*d64{&one}},
+		{func() ColumnCore { return New[int64]().Nullable() }, &one},
+		{func() ColumnCore { return New[int64]().LC() }, one},
+		{func() ColumnCore { return New[int64]().LC().Array() }, []d64{1}},
+		{func() ColumnCore { return NewMap(NewString(), New[int64]()) }, map[string]d64{"a": 1}},
+		{func() ColumnCore { return NewMap(New[int64](), New[d64]()) }, map[d64]d64{1: 1}},
+		{func() ColumnCore { return NewTuple(New[int64]()) }, []any{one}},
+		{func() ColumnCore { return NewTuple(New[d64](), New[int64]()) }, []d64{1, 2}},
+		{func() ColumnCore { return NewVariant(New[int64]()).Array() }, []d64{1}},
+	} {
+		for _, col := range []ColumnCore{NewVariant(tt.col()), NewDynamic(tt.col())} {
+			require.False(t, col.canAppend(tt.value), "%s %T", col.FullType(), tt.value)
+			require.Error(t, col.AppendAny(tt.value), "%s %T", col.FullType(), tt.value)
+			require.Zero(t, col.NumRow(), "%s %T", col.FullType(), tt.value)
 		}
-		require.Zero(t, col.NumRow())
-		require.NoError(t, col.AppendAny([]int64{1}))
 	}
-	both := NewVariant(New[int64]().Array(), decimals)
-	require.NoError(t, both.AppendAny(list))
-	require.Equal(t, 1, decimals.NumRow())
+	for _, tt := range []struct {
+		col   ColumnCore
+		value any
+	}{
+		{NewVariant(New[int64]().Array(), New[d64]().Array()), []d64{1}},
+		{NewVariant(NewTuple(New[d64](), New[int64]())), []any{one, int64(2)}},
+		{NewVariant(NewDynamic(New[d64]()).Array()), []d64{1}},
+		{NewVariant(New[d64]().Nullable().Array()), []*d64{&one, nil}},
+		{NewVariant(New[int64]().Array()), []int64{1}},
+		{NewVariant(New[int64]().Array()), []time.Duration{1}},
+	} {
+		require.NoError(t, tt.col.AppendAny(tt.value), "%s %T", tt.col.FullType(), tt.value)
+		require.Equal(t, 1, tt.col.NumRow())
+	}
 }
 
 // The integers of a Decimal column are its digits, and the type of a column that has

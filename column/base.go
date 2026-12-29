@@ -55,6 +55,7 @@ type Base[T BaseType] struct {
 	aliased              bool // values is memory of the caller of ReadFromBytes
 	params               []any
 	decimalType          decimalType
+	inVariant            bool // see markInVariant
 	isEnum8              bool
 	isEnum16             bool
 	enumStringMap        map[int16]string
@@ -127,27 +128,48 @@ func (c *Base[T]) canAppend(value any) bool {
 
 // losesScale reports whether value is a Decimal and c a column of integers, which would
 // store its digits: 1.23 as 123. The type of a column is not known before it has a
-// header: it can be a Decimal, which takes integers. For one in a Variant see keepsScale.
+// header: it can be a Decimal, which takes integers.
 func (c *Base[T]) losesScale(value any) bool {
-	chType := c.columnHeader.ChType
-	return len(chType) > 0 && holdsDecimal(value) && !bytes.Contains(chType, []byte(helper.DecimalStr))
-}
-
-// holdsDecimal reports whether value is a Decimal, or a list or map of them.
-func holdsDecimal(value any) bool {
-	t := reflect.TypeOf(value)
-	if t == nil {
+	switch value.(type) {
+	case types.Decimal32, types.Decimal64, types.Decimal128, types.Decimal256:
+	default:
 		return false
 	}
-	for n := 0; n < maxJSONPathDepth && (t.Kind() == reflect.Slice || t.Kind() == reflect.Pointer || t.Kind() == reflect.Map); n++ {
-		t = t.Elem()
+	chType := c.columnHeader.ChType
+	return (len(chType) > 0 || c.inVariant) && !bytes.Contains(chType, []byte(helper.DecimalStr))
+}
+
+func (c *Base[T]) setInVariant() {
+	c.inVariant = true
+}
+
+func (c *BaseNullable[T]) setInVariant() {
+	c.dataColumn.setInVariant()
+}
+
+func (c *LowCardinality[T]) setInVariant() {
+	markInVariant(c.dictColumn)
+}
+
+// markInVariant tells the columns in col, a member of a Variant, that they are of the
+// type that their Go type stands for, as the Variant has no header to tell them.
+func markInVariant(col ColumnCore) {
+	switch c := col.(type) {
+	case interface{ setInVariant() }:
+		c.setInVariant()
+	case interface {
+		keyAndValue() (key, value ColumnCore)
+	}:
+		key, value := c.keyAndValue()
+		markInVariant(key)
+		markInVariant(value)
+	case interface{ Column() ColumnCore }: // an Array
+		markInVariant(c.Column())
+	case interface{ Columns() []ColumnCore }: // a tuple
+		for _, item := range c.Columns() {
+			markInVariant(item)
+		}
 	}
-	switch t {
-	case reflect.TypeFor[types.Decimal32](), reflect.TypeFor[types.Decimal64](),
-		reflect.TypeFor[types.Decimal128](), reflect.TypeFor[types.Decimal256]():
-		return true
-	}
-	return false
 }
 
 func (c *Base[T]) appendsExactly(value any) bool {
