@@ -897,7 +897,7 @@ func (c *JSON) scanBelow(row int, field reflect.Value, path string, hasValue boo
 			}
 			field = reflect.ValueOf(object)
 		}
-		if c.isWhole(path) {
+		if c.isWhole(path) || isWideNumber(pointedType(field.Type())) {
 			return nil
 		}
 	}

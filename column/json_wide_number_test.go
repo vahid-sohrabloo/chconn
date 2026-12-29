@@ -154,3 +154,20 @@ func TestJSONWideNumberIsNoObject(t *testing.T) {
 	require.NoError(t, variant.AppendAny(n))
 	require.Equal(t, n, variant.Row(0))
 }
+
+// A typed path for a part, from when a struct stored the parts, does not change the number.
+func TestJSONWideNumberWithTypedPart(t *testing.T) {
+	type value struct {
+		A types.Uint128  `json:"a"`
+		B *types.Uint256 `json:"b"`
+	}
+	for _, chType := range []string{"JSON(a.Lo UInt64, b.Hi.Lo UInt64)", "JSON(a Nullable(UInt128), a.Lo UInt64)"} {
+		want := value{types.Uint128{Lo: 5, Hi: 9}, &types.Uint256{Hi: types.Uint128{Lo: 7}}}
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		require.NoError(t, src.AppendAny(want))
+		roundTripDynamicJSON(t, src, dst)
+		var got value
+		require.NoError(t, dst.Scan(0, &got))
+		require.Equal(t, want, got, chType)
+	}
+}
