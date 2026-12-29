@@ -119,7 +119,7 @@ type appendLoop struct {
 type (
 	ownJSON   struct{ N int64 }
 	ownValue  struct{ N int64 }
-	ownHidden struct{ X int64 }
+	ownHidden struct{ x int64 }
 	ownInner  struct{ ownHidden }
 	ownEmpty  struct{}
 	ownMap    map[string]int64

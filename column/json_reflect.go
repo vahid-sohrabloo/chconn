@@ -195,7 +195,7 @@ func collectFieldsOf(t reflect.Type, index []int, prefix string, embedded bool, 
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		isEmbedded := f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType
-		if !f.IsExported() || isEmbedded != embedded {
+		if !f.IsExported() && !isEmbedded || isEmbedded != embedded {
 			continue
 		}
 

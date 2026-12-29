@@ -94,3 +94,51 @@ func TestJSONEmbeddedObjectNextToOthers(t *testing.T) {
 	require.NoError(t, c.AppendAny(same))
 	require.JSONEq(t, `{"a":{"X":"1001","Y":"1002"}}`, string(c.ToJSON(2, false, nil)))
 }
+
+type embeddedLow struct {
+	X  int64             `json:"x"`
+	In struct{ B int64 } `json:"in"`
+	no int64
+}
+
+// The exported fields of an embedded struct count when its type is not exported too, as
+// in encoding/json.
+func TestJSONEmbeddedUnexported(t *testing.T) {
+	type low struct {
+		embeddedLow
+		Z *int64 `json:"z"`
+	}
+	type row struct {
+		low
+		Y int64 `json:"y"`
+	}
+	z := int64(4)
+	want := row{Y: 1, low: low{Z: &z, embeddedLow: embeddedLow{X: 2}}}
+	want.In.B = 3
+	for _, chType := range []string{"JSON", "JSON(x Int64, in.B Int64)", "JSON(max_dynamic_paths=0)"} {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		require.NoError(t, src.AppendAny(want))
+		require.NoError(t, src.AppendAny(map[string]any{"l": []row{want}, "x": int64(0), "in.B": int64(0)}))
+		roundTripDynamicJSON(t, src, dst)
+		require.JSONEq(t, `{"x":"2","y":"1","z":"4","in":{"B":"3"}}`, string(dst.ToJSON(0, false, nil)), chType)
+		got := row{low: low{embeddedLow: embeddedLow{no: 9}}}
+		require.NoError(t, dst.Scan(0, &got))
+		require.EqualValues(t, 9, got.no) // left alone
+		got.no = 0
+		require.Equal(t, want, got, chType)
+		var list struct {
+			L []row `json:"l"`
+		}
+		require.NoError(t, dst.Scan(1, &list))
+		require.Equal(t, []row{want}, list.L, chType)
+	}
+}
+
+// It is one below a path and in a list too.
+func TestJSONEmbeddedUnexportedInMap(t *testing.T) {
+	type visible struct{ X int64 }
+	type outer struct{ visible }
+	c := typedJSON(t, "JSON")
+	require.NoError(t, c.AppendAny(map[string]any{"o": outer{visible{7}}, "l": []outer{{visible{8}}}}))
+	require.JSONEq(t, `{"o":{"X":"7"},"l":[{"X":"8"}]}`, string(c.ToJSON(0, false, nil)))
+}
