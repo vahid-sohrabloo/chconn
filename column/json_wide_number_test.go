@@ -163,19 +163,29 @@ func TestJSONWideNumberWithTypedPart(t *testing.T) {
 		B *types.Uint256 `json:"b"`
 	}
 	want := value{types.Uint128{Lo: 5, Hi: 9}, &types.Uint256{Hi: types.Uint128{Lo: 7}}}
-	for _, chType := range []string{"JSON(a.Lo UInt64, b.Hi.Lo UInt64)", "JSON(a Nullable(UInt128), a.Lo UInt64, b.Hi.Lo UInt64)"} {
+	for _, chType := range []string{
+		"JSON(a.Lo UInt64, b.Hi.Lo UInt64)", "JSON(a Nullable(UInt128), a.Lo UInt64, b.Hi.Lo UInt64)",
+		"JSON(max_dynamic_paths=0, a.Lo UInt64, b.Hi.Lo UInt64)",
+	} {
 		src, dst := typedJSON(t, chType), typedJSON(t, chType)
 		require.NoError(t, src.AppendAny(map[string]any{"a": want.A, "a.Lo": uint64(0), "b": want.B, "b.Hi.Lo": uint64(0)}))
 		roundTripDynamicJSON(t, src, dst)
 		var got value
 		require.NoError(t, dst.Scan(0, &got))
 		require.Equal(t, want, got, chType)
+
+		src, dst = typedJSON(t, chType), typedJSON(t, chType) // the number is there, and 0
+		zero := map[string]any{"a": types.Uint128{}, "a.Lo": uint64(7), "b": types.Uint256{}, "b.Hi.Lo": uint64(7)}
+		require.NoError(t, src.AppendAny(zero))
+		roundTripDynamicJSON(t, src, dst)
+		require.NoError(t, dst.Scan(0, &got))
+		require.Equal(t, value{B: &types.Uint256{}}, got, chType)
 	}
-	col := typedJSON(t, "JSON(a.Lo UInt64)")
-	require.NoError(t, col.AppendAny(map[string]any{"a": types.Uint128{}, "a.Lo": uint64(7)}))
-	got := want
+	col := typedJSON(t, "JSON(a Map(String, UInt64), a.Lo UInt64)") // both have parts
+	require.NoError(t, col.AppendAny(map[string]any{"a": map[string]uint64{"Hi": 9}, "a.Lo": uint64(5)}))
+	var got value
 	require.NoError(t, col.Scan(0, &got))
-	require.Equal(t, value{}, got) // the number is there, and 0
+	require.Equal(t, value{A: want.A}, got)
 }
 
 // The parts could be in a Map at a typed path too.

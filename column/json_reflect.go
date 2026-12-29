@@ -739,7 +739,7 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string, add bo
 		if err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
-		if f.below && !isWholeNumber(col, colRow, fv) {
+		if f.below && !isWholeNumber(col, colRow, fv, scanned[path]) {
 			if err := c.scanBelow(row, fv, path, hasValue); err != nil {
 				return err
 			}
@@ -889,10 +889,17 @@ func setStored(dest, v reflect.Value) bool {
 	return true
 }
 
-// isWholeNumber reports whether col, which is nil for a path without a column, has the
-// number of a field: it is not in the paths of its parts then.
-func isWholeNumber(col ColumnCore, row int, field reflect.Value) bool {
-	return col != nil && isWideNumber(pointedType(field.Type())) && !isNullAt(col, row)
+// isWholeNumber reports whether the path of a field has a number, and not only the paths of
+// its parts: in col, which is nil for a path without a column, or in the shared data.
+func isWholeNumber(col ColumnCore, row int, field reflect.Value, shared bool) bool {
+	if !isWideNumber(pointedType(field.Type())) {
+		return false
+	}
+	if col == nil {
+		return shared
+	}
+	object, _, err := objectColumn(col, row) // such as a Map of the parts
+	return object == nil && err == nil && !isNullAt(col, row)
 }
 
 // scanBelow adds the paths below path to its field, which holdsBelow. With
