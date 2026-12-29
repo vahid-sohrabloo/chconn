@@ -33,7 +33,7 @@ var decimalKeys = func() (keys [19]reflect.Type) {
 func decimalKey(value any) (types.Decimal64, reflect.Type, error) {
 	d, ok := value.(types.Decimal)
 	if !ok {
-		d = *value.(*types.Decimal)
+		d = reflect.ValueOf(value).Elem().Interface().(types.Decimal)
 	}
 	const limit = 1_000_000_000_000_000_000 // 18 digits
 	if d.Scale < 0 || d.Scale >= len(decimalKeys) {
@@ -45,7 +45,8 @@ func decimalKey(value any) (types.Decimal64, reflect.Type, error) {
 	return d.Value, decimalKeys[d.Scale], nil
 }
 
+// isNilDecimal reports whether value, a types.Decimal or a pointer to one, is nil.
 func isNilDecimal(value any) bool {
-	p, ok := value.(*types.Decimal)
-	return ok && p == nil
+	v := reflect.ValueOf(value)
+	return v.Kind() == reflect.Pointer && v.IsNil()
 }

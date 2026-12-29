@@ -206,7 +206,7 @@ func isHiddenStruct(f *reflect.StructField) bool {
 }
 
 func isEmbedded(f *reflect.StructField) bool {
-	return f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType
+	return f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType && f.Type != scaledDecimalType
 }
 
 // collectFieldsOf adds the fields of t that want takes.
@@ -354,7 +354,7 @@ func (c *JSON) takesZero(out map[string]any, path string, val any) bool {
 		return !has && hasDynamicColumn(storedValue(val))
 	}
 	col := c.typedColumns[i]
-	if val == nil { // that of a driver.Valuer
+	if val == nil || reflect.TypeOf(val) == scaledDecimalType { // nil is that of a driver.Valuer
 		return true
 	}
 	switch reflect.TypeOf(val).Kind() {

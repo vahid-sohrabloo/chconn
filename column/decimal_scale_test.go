@@ -108,3 +108,41 @@ func TestJSONDecimal(t *testing.T) {
 	require.NoError(t, col.Scan(0, &got))
 	require.Equal(t, want.A, got.A)
 }
+
+func TestDynamicDecimalNamedPointer(t *testing.T) {
+	type price *types.Decimal
+	col := NewDynamic()
+	d := types.NewDecimal(123, 2)
+	require.NoError(t, col.AppendAny(price(&d)))
+	require.NoError(t, col.AppendAny(price(nil)))
+	var got types.Decimal
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, d, got)
+	require.True(t, col.RowIsNil(1))
+}
+
+func TestJSONDecimalField(t *testing.T) {
+	type embedded struct {
+		types.Decimal `json:"p"`
+	}
+	want := embedded{types.NewDecimal(123, 2)}
+	for _, chType := range []string{"JSON", "JSON(max_dynamic_paths=0)"} {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		require.NoError(t, src.AppendAny(want))
+		roundTripDynamicJSON(t, src, dst)
+		require.JSONEq(t, `{"p":"1.23"}`, string(dst.ToJSON(0, false, nil)))
+		var got embedded
+		require.NoError(t, dst.Scan(0, &got))
+		require.Equal(t, want, got)
+		var f struct {
+			P *float64 `json:"p"`
+		}
+		require.NoError(t, dst.Scan(0, &f), chType)
+		require.InDelta(t, 1.23, *f.P, 0)
+	}
+	// Not NULL for a zero, as another number is refused.
+	col := typedJSON(t, "JSON(p Nullable(Decimal(18, 2)))")
+	require.Error(t, col.AppendAny(want))
+	require.Error(t, col.AppendAny(embedded{}))
+	require.Zero(t, col.NumRow())
+}

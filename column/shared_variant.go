@@ -239,8 +239,11 @@ type sharedDecimal struct {
 
 // valueFor returns the value for a destination of type t.
 func (d sharedDecimal) valueFor(t reflect.Type) any {
-	if t == scaledDecimalType {
+	switch t {
+	case scaledDecimalType:
 		return d.Decimal
+	case reflect.TypeFor[float64]():
+		return d.Value.Float64(d.Scale)
 	}
 	return d.plain
 }
