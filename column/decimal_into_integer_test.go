@@ -29,11 +29,30 @@ func TestDecimalIntoInteger(t *testing.T) {
 			require.Zero(t, col.NumRow())
 		}
 	}
-	json := typedJSON(t, "JSON(a Int64, b Array(Int64), n Nullable(Int64))")
-	require.Error(t, json.AppendAny(map[string]any{"n": types.Decimal64(1)}))
-	require.Error(t, json.AppendAny(map[string]any{"a": types.Decimal64(1)}))
-	require.Error(t, json.AppendAny(map[string]any{"b": []types.Decimal64{1}}))
-	require.Zero(t, json.NumRow())
+	for chType, value := range map[string]any{
+		"JSON(a Int64)": types.Decimal64(1), "JSON(a Nullable(Int64))": types.Decimal64(1), "JSON(a Array(Int64))": []types.Decimal64{1},
+	} {
+		json := typedJSON(t, chType)
+		require.ErrorContains(t, json.AppendAny(map[string]any{"a": value}), "has no scale", chType)
+		require.Zero(t, json.NumRow())
+	}
+}
+
+func TestDecimalIntoVariantOfLists(t *testing.T) {
+	ints, decimals := New[int64]().Array(), New[types.Decimal64]().Array()
+	maps := NewMap(NewString(), New[int64]())
+	list, one := []types.Decimal64{123}, types.Decimal64(1)
+	for _, col := range []ColumnCore{NewVariant(ints, maps), NewDynamic(New[int64]().Array(), NewMap(NewString(), New[int64]()))} {
+		for _, v := range []any{list, []*types.Decimal64{&one}, map[string]types.Decimal64{"a": 1}} {
+			require.False(t, col.canAppend(v), "%T", v)
+			require.Error(t, col.AppendAny(v), "%T", v)
+		}
+		require.Zero(t, col.NumRow())
+		require.NoError(t, col.AppendAny([]int64{1}))
+	}
+	both := NewVariant(New[int64]().Array(), decimals)
+	require.NoError(t, both.AppendAny(list))
+	require.Equal(t, 1, decimals.NumRow())
 }
 
 // The integers of a Decimal column are its digits, and the type of a column that has

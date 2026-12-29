@@ -273,20 +273,28 @@ func (c *Variant) memberFor(value any) ColumnCore {
 	if col := c.exactMember(value); col != nil {
 		return col
 	}
+	isDecimal := holdsDecimal(value)
 	for _, col := range c.columns {
-		if col.canAppend(value) {
+		if col.canAppend(value) && keepsScale(col, isDecimal) {
 			return col
 		}
 	}
 	return nil
 }
 
+// keepsScale reports whether the member col can have value, which holds a Decimal or not.
+// One of integers would store its digits without the scale: 1.23 as 123.
+func keepsScale(col ColumnCore, isDecimal bool) bool {
+	return !isDecimal || strings.Contains(col.FullType(), helper.DecimalStr)
+}
+
 func (c *Variant) canAppend(value any) bool {
 	if value == nil {
 		return true
 	}
+	isDecimal := holdsDecimal(value)
 	for _, col := range c.columns {
-		if col.canAppend(value) {
+		if col.canAppend(value) && keepsScale(col, isDecimal) {
 			return true
 		}
 	}
@@ -560,8 +568,9 @@ func holdsSizes(col ColumnCore) bool {
 // fixedStringFor returns the member with the shortest FixedString that holds
 // the strings of value, or nil: no member takes such a value by canAppend.
 func (c *Variant) fixedStringFor(value any) (best ColumnCore, size int) {
+	isDecimal := holdsDecimal(value)
 	for _, col := range c.columns {
-		if n, ok := fixedStringSize(col, value); ok && (best == nil || n < size) {
+		if n, ok := fixedStringSize(col, value); ok && (best == nil || n < size) && keepsScale(col, isDecimal) {
 			best, size = col, n
 		}
 	}

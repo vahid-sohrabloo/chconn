@@ -127,15 +127,27 @@ func (c *Base[T]) canAppend(value any) bool {
 
 // losesScale reports whether value is a Decimal and c a column of integers, which would
 // store its digits: 1.23 as 123. The type of a column is not known before it has a
-// header, unless it is in a Variant. It can be a Decimal then, which takes integers.
+// header: it can be a Decimal, which takes integers. For one in a Variant see keepsScale.
 func (c *Base[T]) losesScale(value any) bool {
-	switch value.(type) {
-	case types.Decimal32, types.Decimal64, types.Decimal128, types.Decimal256:
-	default:
+	chType := c.columnHeader.ChType
+	return len(chType) > 0 && holdsDecimal(value) && !bytes.Contains(chType, []byte(helper.DecimalStr))
+}
+
+// holdsDecimal reports whether value is a Decimal, or a list or map of them.
+func holdsDecimal(value any) bool {
+	t := reflect.TypeOf(value)
+	if t == nil {
 		return false
 	}
-	chType := c.columnHeader.ChType
-	return (len(chType) > 0 || c.hasVariantParent) && !bytes.Contains(chType, []byte(helper.DecimalStr))
+	for n := 0; n < maxJSONPathDepth && (t.Kind() == reflect.Slice || t.Kind() == reflect.Pointer || t.Kind() == reflect.Map); n++ {
+		t = t.Elem()
+	}
+	switch t {
+	case reflect.TypeFor[types.Decimal32](), reflect.TypeFor[types.Decimal64](),
+		reflect.TypeFor[types.Decimal128](), reflect.TypeFor[types.Decimal256]():
+		return true
+	}
+	return false
 }
 
 func (c *Base[T]) appendsExactly(value any) bool {
