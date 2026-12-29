@@ -19,6 +19,14 @@ func dynamicMember(rtype reflect.Type) (ColumnCore, error) {
 
 var scaledDecimalType = reflect.TypeFor[types.Decimal]()
 
+// decimalKeys has the key of each scale: an array type of that length.
+var decimalKeys = func() (keys [19]reflect.Type) {
+	for scale := range keys {
+		keys[scale] = reflect.ArrayOf(scale, scaledDecimalType)
+	}
+	return keys
+}()
+
 // decimalKey returns what a Decimal member column takes for value, a types.Decimal or a
 // pointer to one that is not nil, and the key of that column in columnsAppend. The key
 // stands for the scale, as each scale has a column of its own.
@@ -28,13 +36,13 @@ func decimalKey(value any) (types.Decimal64, reflect.Type, error) {
 		d = *value.(*types.Decimal)
 	}
 	const limit = 1_000_000_000_000_000_000 // 18 digits
-	if d.Scale < 0 || d.Scale > 18 {
+	if d.Scale < 0 || d.Scale >= len(decimalKeys) {
 		return 0, nil, fmt.Errorf("a types.Decimal has a scale of 0 to 18, not %d", d.Scale)
 	}
 	if d.Value <= -limit || d.Value >= limit {
 		return 0, nil, fmt.Errorf("a types.Decimal has at most 18 digits: %d", int64(d.Value))
 	}
-	return d.Value, reflect.ArrayOf(d.Scale, scaledDecimalType), nil
+	return d.Value, decimalKeys[d.Scale], nil
 }
 
 func isNilDecimal(value any) bool {

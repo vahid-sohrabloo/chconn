@@ -363,7 +363,8 @@ func (c *Dynamic) AppendAny(value any) error {
 	if rtype.Kind() == reflect.Pointer {
 		rtype = rtype.Elem()
 	}
-	if rtype == scaledDecimalType {
+	column, ok := c.columnOf(rtype)
+	if !ok && rtype == scaledDecimalType { // it is never the key of a column
 		if isNilDecimal(value) {
 			return c.AppendAny(nil)
 		}
@@ -371,8 +372,8 @@ func (c *Dynamic) AppendAny(value any) error {
 		if value, rtype, err = decimalKey(value); err != nil {
 			return err
 		}
+		column, ok = c.columnOf(rtype)
 	}
-	column, ok := c.columnOf(rtype)
 	if !ok {
 		var err error
 		column, err = c.columnFor(rtype)
@@ -445,7 +446,8 @@ func (c *Dynamic) appendRead(value any) error {
 	if rtype.Kind() == reflect.Pointer {
 		rtype = rtype.Elem()
 	}
-	if rtype == scaledDecimalType {
+	col, ok := c.columnOf(rtype)
+	if !ok && rtype == scaledDecimalType { // it is never the key of a column
 		if isNilDecimal(value) {
 			return c.AppendAny(nil)
 		}
@@ -453,8 +455,8 @@ func (c *Dynamic) appendRead(value any) error {
 		if value, rtype, err = decimalKey(value); err != nil {
 			return err
 		}
+		col, ok = c.columnOf(rtype)
 	}
-	col, ok := c.columnOf(rtype)
 	if !ok {
 		var err error
 		col, err = c.columnFor(rtype)
