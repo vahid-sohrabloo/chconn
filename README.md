@@ -1,7 +1,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/vahid-sohrabloo/chconn/v3.svg)](https://pkg.go.dev/github.com/vahid-sohrabloo/chconn/v3)
 [![codecov](https://codecov.io/gh/vahid-sohrabloo/chconn/branch/master/graph/badge.svg?token=K3JN6XWFVV)](https://codecov.io/gh/vahid-sohrabloo/chconn)
 [![Go Report Card](https://goreportcard.com/badge/github.com/vahid-sohrabloo/chconn/v3)](https://goreportcard.com/report/github.com/vahid-sohrabloo/chconn/v3)
-[![Actions Status](https://github.com/vahid-sohrabloo/chconn/workflows/CI/badge.svg)](https://github.com/vahid-sohrabloo/chconn/actions)
+[![Actions Status](https://github.com/chconn-drivers/chconn/workflows/CI/badge.svg)](https://github.com/chconn-drivers/chconn/actions)
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fvahid-sohrabloo%2Fchconn.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2Fvahid-sohrabloo%2Fchconn?ref=badge_shield)
 
 # chconn - ClickHouse Native Protocol Driver for Go
@@ -36,6 +36,8 @@ TestInsert10M-16             26         80             224              50
 ```bash
 go get github.com/vahid-sohrabloo/chconn/v3
 ```
+
+The repository is at [chconn-drivers/chconn](https://github.com/chconn-drivers/chconn). The import path is still `github.com/vahid-sohrabloo/chconn/v3`.
 
 Requires Go 1.27 or newer.
 
@@ -693,7 +695,7 @@ Tested in CI against ClickHouse 24.3, 24.8, 25.3, 25.8, and 26.2.
 
 ## Documentation
 
-For more information, please see the [documentation](https://github.com/vahid-sohrabloo/chconn/wiki) and [Go package reference](https://pkg.go.dev/github.com/vahid-sohrabloo/chconn/v3).
+For more information, please see the [documentation](https://github.com/chconn-drivers/chconn/wiki) and [Go package reference](https://pkg.go.dev/github.com/vahid-sohrabloo/chconn/v3).
 
 ## License
 
