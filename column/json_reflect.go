@@ -739,8 +739,8 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string, add bo
 		if err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
-		if f.below {
-			if err := c.scanBelow(row, fv, path, hasValue && !fv.IsZero()); err != nil {
+		if f.below && !isWholeNumber(col, colRow, fv) {
+			if err := c.scanBelow(row, fv, path, hasValue); err != nil {
 				return err
 			}
 		}
@@ -792,10 +792,13 @@ func scanField(col ColumnCore, row int, dest reflect.Value) error {
 	if err == nil {
 		return nil
 	}
-	if dest.Kind() == reflect.Pointer && isObjectType(dest.Type().Elem()) {
+	if isWideNumber(dest.Type()) || dest.Kind() == reflect.Pointer && (isObjectType(dest.Type().Elem()) || isWideNumber(dest.Type().Elem())) {
 		object, objectRow, _ := objectColumn(col, row)
 		if _, ok := object.(interface{ base() *MapBase }); !ok {
 			return err
+		}
+		if dest.Kind() != reflect.Pointer {
+			return scanObject(object, objectRow, dest)
 		}
 		value := reflect.New(dest.Type().Elem())
 		if err := scanObject(object, objectRow, value.Elem()); err != nil {
@@ -886,9 +889,16 @@ func setStored(dest, v reflect.Value) bool {
 	return true
 }
 
+// isWholeNumber reports whether col, which is nil for a path without a column, has the
+// number of a field: it is not in the paths of its parts then.
+func isWholeNumber(col ColumnCore, row int, field reflect.Value) bool {
+	return col != nil && isWideNumber(pointedType(field.Type())) && !isNullAt(col, row)
+}
+
 // scanBelow adds the paths below path to its field, which holdsBelow. With
-// hasValue the field has the value of path itself.
+// hasValue the field has the value of path itself, if it is not zero.
 func (c *JSON) scanBelow(row int, field reflect.Value, path string, hasValue bool) error {
+	hasValue = hasValue && !field.IsZero()
 	if hasValue {
 		if field.Kind() == reflect.Interface {
 			object, ok := reflect.TypeAssert[map[string]any](field)
@@ -897,7 +907,7 @@ func (c *JSON) scanBelow(row int, field reflect.Value, path string, hasValue boo
 			}
 			field = reflect.ValueOf(object)
 		}
-		if c.isWhole(path) || isWideNumber(pointedType(field.Type())) {
+		if c.isWhole(path) {
 			return nil
 		}
 	}
@@ -1101,6 +1111,42 @@ func isTupleField(t reflect.Type, col ColumnCore) bool {
 	return ok && isTupleN(t)
 }
 
+// partOfWideNumber returns the part that key, such as a.Lo, names of a wide number in
+// dest, and the path of that number. A Map can have such keys from when it was an object.
+func partOfWideNumber(info *structFieldInfo, dest reflect.Value, key string) (part reflect.Value, number string) {
+	for dot := strings.LastIndexByte(key, '.'); dot > 0; dot = strings.LastIndexByte(key[:dot], '.') {
+		idx, ok := info.fields[key[:dot]]
+		if !ok {
+			continue
+		}
+		part = dest.FieldByIndex(idx)
+		for name := range strings.SplitSeq(key[dot+1:], ".") {
+			if !isWideNumber(part.Type()) {
+				return part, ""
+			}
+			if part = part.FieldByName(name); !part.IsValid() {
+				return part, ""
+			}
+		}
+		return part, key[:dot]
+	}
+	return part, ""
+}
+
+// scanWidePart scans the value of key when it is a part of a wide number in dest, and adds
+// that number to filled.
+func scanWidePart(col ColumnCore, row int, info *structFieldInfo, dest reflect.Value, key string, filled []string) ([]string, error) {
+	part, number := partOfWideNumber(info, dest, key)
+	if number == "" {
+		return filled, nil
+	}
+	if !slices.Contains(filled, number) {
+		filled = append(filled, number)
+		dest.FieldByIndex(info.fields[number]).SetZero()
+	}
+	return filled, scanField(col, row, part)
+}
+
 // scanObject fills the struct dest from a row of an objectColumn.
 func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 	m, ok := col.(interface{ base() *MapBase })
@@ -1146,6 +1192,8 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 				filled = append(filled, key)
 				err = scanObject(object, objectRow, dest.FieldByIndex(idx))
 			}
+		} else {
+			filled, err = scanWidePart(c.valueColumn, i, info, dest, key, filled)
 		}
 		if err != nil {
 			return fmt.Errorf("scan value of key %q: %w", key, err)

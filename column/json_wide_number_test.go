@@ -171,4 +171,36 @@ func TestJSONWideNumberWithTypedPart(t *testing.T) {
 		require.NoError(t, dst.Scan(0, &got))
 		require.Equal(t, want, got, chType)
 	}
+	col := typedJSON(t, "JSON(a.Lo UInt64)")
+	require.NoError(t, col.AppendAny(map[string]any{"a": types.Uint128{}, "a.Lo": uint64(7)}))
+	got := want
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, value{}, got) // the number is there, and 0
+}
+
+// The parts could be in a Map at a typed path too.
+func TestJSONWideNumberOfOldMap(t *testing.T) {
+	type numbers struct {
+		A types.Uint128 `json:"a"`
+		B types.Uint256 `json:"b"`
+		C types.Uint128 `json:"c"`
+	}
+	type value struct {
+		J numbers        `json:"j"`
+		N types.Uint128  `json:"n"`
+		P *types.Uint128 `json:"p"`
+	}
+	want := value{
+		J: numbers{A: types.Uint128{Lo: 5, Hi: 9}, B: types.Uint256{Hi: types.Uint128{Lo: 7}}},
+		N: types.Uint128{Lo: 1, Hi: 2}, P: &types.Uint128{Lo: 3},
+	}
+	col := typedJSON(t, "JSON(j Map(String, UInt64), n Map(String, UInt64), p Map(String, UInt64))")
+	type parts = map[string]uint64
+	require.NoError(t, col.AppendAny(map[string]any{
+		"j": parts{"a.Lo": 5, "a.Hi": 9, "b.Hi.Lo": 7, "b.Lo.x": 1, "x.Lo": 1}, "n": parts{"Lo": 1, "Hi": 2}, "p": parts{"Lo": 3},
+	}))
+	one := types.Uint128{Lo: 1, Hi: 1}
+	got := value{J: numbers{A: one, B: types.Uint256{Lo: one, Hi: one}, C: one}, N: one, P: &one}
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, want, got)
 }
