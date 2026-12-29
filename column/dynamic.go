@@ -402,6 +402,9 @@ func (c *Dynamic) columnFor(rtype reflect.Type) (ColumnCore, error) {
 		if levels := objectListLevels(rtype); levels > 0 {
 			return c.object.objectListColumn(levels)
 		}
+		if err := checkSmallDecimal(rtype); err != nil {
+			return nil, err
+		}
 	}
 	return type2Column(rtype, 0, false)
 }

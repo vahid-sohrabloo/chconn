@@ -120,7 +120,7 @@ func TestJSONZeroFieldOfOtherTypes(t *testing.T) {
 	col := typedJSON(t, "JSON")
 	for _, value := range []any{
 		struct{ A time.Time }{}, struct{ A time.Duration }{}, struct{ A types.Date }{}, struct{ A types.Date32 }{},
-		struct{ A types.DateTime }{}, struct{ A types.DateTime64 }{}, struct{ A types.Decimal32 }{}, struct{ A types.Decimal64 }{},
+		struct{ A types.DateTime }{}, struct{ A types.DateTime64 }{},
 		struct{ A types.BFloat16 }{}, struct{ A types.ChTime }{}, struct{ A types.ChTime64 }{}, struct{ A types.IPv4 }{},
 		struct{ A types.UUID }{}, struct{ A ownStatus }{}, struct{ A ownLabel }{}, struct{ A [2]byte }{}, struct{ A JSONValue }{},
 		struct{ A complex128 }{}, struct{ A uintptr }{},
