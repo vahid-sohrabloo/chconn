@@ -61,6 +61,9 @@ func TestDynamicDecimalRefused(t *testing.T) {
 			require.Equal(t, 2, col.NumRow())
 		}
 		require.NoError(t, col.AppendAny(types.NewDecimal(1e18-1, 18)))
+		require.False(t, col.canAppend(small))
+		require.Error(t, col.AppendAny(small)) // not with a Decimal member either
+		require.Equal(t, 3, col.NumRow())
 	}
 }
 
@@ -161,6 +164,11 @@ func TestJSONDecimalMap(t *testing.T) {
 			var got row
 			require.NoError(t, dst.Scan(i, &got), chType)
 			require.Equal(t, map[string]types.Decimal{"a": d}, got.M, chType)
+			var pointers struct {
+				M map[string]*types.Decimal `json:"m"`
+			}
+			require.NoError(t, dst.Scan(i, &pointers), chType)
+			require.Equal(t, map[string]*types.Decimal{"a": &d}, pointers.M, chType)
 		}
 	}
 	col := typedJSON(t, "JSON")

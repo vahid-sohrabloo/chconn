@@ -1325,7 +1325,7 @@ func (c *JSON) mapValue(row int, path string, v any, elem reflect.Type) (reflect
 		return src, nil
 	}
 	val := reflect.New(elem).Elem()
-	if elem == scaledDecimalType { // v has no scale
+	if pointedType(elem) == scaledDecimalType { // v has no scale
 		return val, c.scanPath(row, path, val)
 	}
 	if hasOwnMethods(elem) || !setStored(val, src) {
