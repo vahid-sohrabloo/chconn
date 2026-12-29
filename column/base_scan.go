@@ -48,6 +48,16 @@ func (c *Base[T]) Scan(row int, dest any) error {
 			**dest = (*types.Decimal64)(unsafe.Pointer(&v)).Float64(c.getDecimalScale())
 			return nil
 		}
+	case *types.Decimal:
+		if d, ok := c.decimalAt(row); ok {
+			*dest = d
+			return nil
+		}
+	case **types.Decimal:
+		if d, ok := c.decimalAt(row); ok {
+			*dest = &d
+			return nil
+		}
 	case *any:
 		val := c.Row(row)
 		if c.decimalType == decimal32Type {
@@ -68,6 +78,18 @@ func (c *Base[T]) Scan(row int, dest any) error {
 		destType:   reflect.TypeOf(dest).String(),
 		columnType: "*" + c.rtype.String(),
 	}
+}
+
+// decimalAt returns a row of a Decimal of at most 18 digits with its scale.
+func (c *Base[T]) decimalAt(row int) (types.Decimal, bool) {
+	v := c.Row(row)
+	switch c.decimalType {
+	case decimal32Type:
+		return types.NewDecimal(types.Decimal64(*(*types.Decimal32)(unsafe.Pointer(&v))), c.getDecimalScale()), true
+	case decimal64Type:
+		return types.NewDecimal(*(*types.Decimal64)(unsafe.Pointer(&v)), c.getDecimalScale()), true
+	}
+	return types.Decimal{}, false
 }
 
 func (c *Base[T]) getDecimalScale() int {

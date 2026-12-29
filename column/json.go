@@ -478,7 +478,7 @@ func (c *JSON) AppendAny(v any) error {
 			rv = rv.Elem()
 		}
 		if rv.Kind() == reflect.Struct {
-			if isWideNumber(rv.Type()) {
+			if isNumber(rv.Type()) {
 				return fmt.Errorf("json: a %T is a number, not an object", v)
 			}
 			if c.rows == 0 {
@@ -1460,7 +1460,7 @@ func isJSONObject(value any) bool {
 	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
 	}
-	return rv.Kind() == reflect.Struct && !isWideNumber(rv.Type())
+	return rv.Kind() == reflect.Struct && !isNumber(rv.Type())
 }
 
 func (c *JSON) canAppend(value any) bool {

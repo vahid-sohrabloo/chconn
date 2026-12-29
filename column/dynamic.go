@@ -329,6 +329,13 @@ func (c *Dynamic) canAppend(value any) bool {
 	if rtype.Kind() == reflect.Pointer {
 		rtype = rtype.Elem()
 	}
+	if rtype == scaledDecimalType {
+		if isNilDecimal(value) {
+			return true
+		}
+		_, _, err := decimalKey(value)
+		return err == nil
+	}
 	if col, ok := c.columnsAppend[rtype]; ok && col.canAppend(value) {
 		return true
 	}
@@ -355,6 +362,15 @@ func (c *Dynamic) AppendAny(value any) error {
 	rtype := reflect.TypeOf(value)
 	if rtype.Kind() == reflect.Pointer {
 		rtype = rtype.Elem()
+	}
+	if rtype == scaledDecimalType {
+		if isNilDecimal(value) {
+			return c.AppendAny(nil)
+		}
+		var err error
+		if value, rtype, err = decimalKey(value); err != nil {
+			return err
+		}
 	}
 	column, ok := c.columnOf(rtype)
 	if !ok {
@@ -402,11 +418,8 @@ func (c *Dynamic) columnFor(rtype reflect.Type) (ColumnCore, error) {
 		if levels := objectListLevels(rtype); levels > 0 {
 			return c.object.objectListColumn(levels)
 		}
-		if err := checkSmallDecimal(rtype); err != nil {
-			return nil, err
-		}
 	}
-	return type2Column(rtype, 0, false)
+	return dynamicMember(rtype)
 }
 
 // appendMembers returns the columns of the appended rows. Go types with the same
@@ -431,6 +444,15 @@ func (c *Dynamic) appendRead(value any) error {
 	rtype := reflect.TypeOf(value)
 	if rtype.Kind() == reflect.Pointer {
 		rtype = rtype.Elem()
+	}
+	if rtype == scaledDecimalType {
+		if isNilDecimal(value) {
+			return c.AppendAny(nil)
+		}
+		var err error
+		if value, rtype, err = decimalKey(value); err != nil {
+			return err
+		}
 	}
 	col, ok := c.columnOf(rtype)
 	if !ok {

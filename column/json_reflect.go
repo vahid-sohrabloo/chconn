@@ -263,7 +263,7 @@ func collectFieldsOf(
 
 // isObjectType reports whether the fields of t are paths of their own.
 func isObjectType(t reflect.Type) bool {
-	return t.Kind() == reflect.Struct && t != reflect.TypeFor[time.Time]() && !isWideNumber(t) &&
+	return t.Kind() == reflect.Struct && t != reflect.TypeFor[time.Time]() && !isNumber(t) &&
 		!reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
 }
 
@@ -301,10 +301,15 @@ func isOnlyObject(t reflect.Type) bool {
 
 // isOneValue reports whether the struct t is one value, whatever fields it has.
 func isOneValue(t reflect.Type) bool {
-	return hasOwnValue(t) || isWideNumber(t) || isTupleN(t) && isTypesTuple(t)
+	return hasOwnValue(t) || isNumber(t) || isTupleN(t) && isTypesTuple(t)
 }
 
-// isWideNumber reports whether t is a struct that is one number.
+// isNumber reports whether t is a struct that is one number.
+func isNumber(t reflect.Type) bool {
+	return isWideNumber(t) || t == scaledDecimalType
+}
+
+// isWideNumber reports whether t is a number of 128 or 256 bits.
 func isWideNumber(t reflect.Type) bool {
 	switch t {
 	case reflect.TypeFor[types.Int128](), reflect.TypeFor[types.Uint128](),
@@ -894,7 +899,7 @@ func storedType(t reflect.Type) reflect.Type {
 			return reflect.TypeFor[string]()
 		}
 	case reflect.Struct:
-		if isWideNumber(t) {
+		if isNumber(t) {
 			return t
 		}
 	}
@@ -1357,11 +1362,13 @@ func scanShared(dest reflect.Value, data []byte, keys *jsonKeys, zone *time.Loca
 	return assignShared(dest, v)
 }
 
-// plainShared returns v without the sharedDateTime64 values in it.
+// plainShared returns v without the sharedDateTime64 and sharedDecimal values in it.
 func plainShared(v any) any {
 	switch v := v.(type) {
 	case sharedDateTime64:
 		return v.time
+	case sharedDecimal:
+		return v.plain
 	case []any:
 		for i := range v {
 			v[i] = plainShared(v[i])
@@ -1391,6 +1398,9 @@ func assignShared(dest reflect.Value, v any) error {
 	if v == nil {
 		dest.SetZero()
 		return nil
+	}
+	if d, ok := v.(sharedDecimal); ok && dest.Kind() != reflect.Pointer {
+		v = d.valueFor(dest.Type())
 	}
 	src := reflect.ValueOf(v)
 	switch {

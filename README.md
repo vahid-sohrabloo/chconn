@@ -406,9 +406,16 @@ type has no `NULL`.
 A `types.Int128`, `Int256`, `Uint128` or `Uint256` is stored as one number. Until v3.7 a field of
 these types was stored as an object, such as `{"Lo": 5, "Hi": 0}`: `Scan` still reads those rows.
 
-A `types.Decimal32`, `Decimal64`, `Decimal128` or `Decimal256` has no scale of its own, so its path
-needs a type, as in `JSON(price Decimal(18, 2))`. Without one the row is refused. Until v3.7 a
-`Decimal32` or `Decimal64` was stored there as an integer without its scale: `1.23` as `123`.
+A `types.Decimal32`, `Decimal64`, `Decimal128` or `Decimal256` has no scale of its own. A path
+without a type, and a `Dynamic` column, refuse it: `1.23` would be stored as `123`, as it was until
+v3.7. A `types.Decimal` has its scale, and is stored there as a `Decimal(18, 2)` here:
+
+```go
+col.AppendAny(types.NewDecimal(123, 2)) // 1.23
+```
+
+`Scan` reads it back into a `types.Decimal`, or a `float64`. A path with a type, such as
+`JSON(price Decimal(18, 2))`, takes a `types.Decimal64`.
 
 ### Compression
 

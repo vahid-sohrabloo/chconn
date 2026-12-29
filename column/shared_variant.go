@@ -220,7 +220,8 @@ type sharedReader struct {
 	limitErr error
 	// zone is of the times whose type has none, nil for UTC.
 	zone *time.Location
-	// ticks makes a DateTime64 a sharedDateTime64, for assignShared.
+	// ticks makes a DateTime64 a sharedDateTime64, and a Decimal a sharedDecimal,
+	// for assignShared.
 	ticks bool
 }
 
@@ -228,6 +229,30 @@ type sharedReader struct {
 type sharedDateTime64 struct {
 	time  time.Time
 	ticks types.DateTime64
+}
+
+// sharedDecimal is a Decimal of at most 18 digits, and its value as plainShared has it.
+type sharedDecimal struct {
+	types.Decimal
+	plain any
+}
+
+// valueFor returns the value for a destination of type t.
+func (d sharedDecimal) valueFor(t reflect.Type) any {
+	if t == scaledDecimalType {
+		return d.Decimal
+	}
+	return d.plain
+}
+
+func sharedDecimalOf(v any, t *sharedType) (sharedDecimal, bool) {
+	switch d := v.(type) {
+	case types.Decimal32:
+		return sharedDecimal{types.NewDecimal(types.Decimal64(d), int(t.scale)), v}, true
+	case types.Decimal64:
+		return sharedDecimal{types.NewDecimal(d, int(t.scale)), v}, true
+	}
+	return sharedDecimal{}, false
 }
 
 func newSharedReader(data []byte, keys *jsonKeys, zone *time.Location) sharedReader {
@@ -705,6 +730,9 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 		v := fixedValue(t, d)
 		if r.ticks && (t.idx == helper.BinaryTypeIndexDateTime64UTC || t.idx == helper.BinaryTypeIndexDateTime64WithTimezone) {
 			return sharedDateTime64{time: v.(time.Time), ticks: types.DateTime64(binary.LittleEndian.Uint64(d))}, nil
+		}
+		if d, ok := sharedDecimalOf(v, t); ok && r.ticks {
+			return d, nil
 		}
 		return v, nil
 	}
