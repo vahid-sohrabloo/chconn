@@ -10,6 +10,27 @@ chconn is a pure Go driver for [ClickHouse](https://clickhouse.com/) using the n
 
 If you have any suggestion or comment, please feel free to open an issue.
 
+## Benchmarks
+
+For comparison with other Go ClickHouse drivers, see the [benchmark repository](https://github.com/vahid-sohrabloo/go-ch-benchmark) and [ch-bench results](https://github.com/go-faster/ch-bench#benchmarks).
+
+```
+name \ time/op            chconn       chgo       go-clickhouse     uptrace
+TestSelect100MUint64-16    150ms      154ms           8019ms         3045ms
+TestSelect10MString-16     271ms      447ms            969ms          822ms
+TestInsert10M-16           198ms      514ms            561ms          304ms
+
+name \ alloc/op           chconn       chgo       go-clickhouse     uptrace
+TestSelect100MUint64-16    111kB      262kB       3202443kB        800941kB
+TestSelect10MString-16    1.63MB     1.79MB        1626.51MB       241.03MB
+TestInsert10M-16          26.0MB    283.7MB         1680.4MB        240.2MB
+
+name \ allocs/op          chconn       chgo       go-clickhouse     uptrace
+TestSelect100MUint64-16      35       6683       200030937       100006069
+TestSelect10MString-16       49       1748        30011991        20001120
+TestInsert10M-16             26         80             224              50
+```
+
 ## Installation
 
 ```bash
@@ -641,27 +662,6 @@ Tested in CI against ClickHouse 24.3, 24.8, 25.3, 25.8, and 26.2.
 ## Documentation
 
 For more information, please see the [documentation](https://github.com/vahid-sohrabloo/chconn/wiki) and [Go package reference](https://pkg.go.dev/github.com/vahid-sohrabloo/chconn/v3).
-
-## Benchmarks
-
-For comparison with other Go ClickHouse drivers, see the [benchmark repository](https://github.com/vahid-sohrabloo/go-ch-benchmark) and [ch-bench results](https://github.com/go-faster/ch-bench#benchmarks).
-
-```
-name \ time/op            chconn       chgo       go-clickhouse     uptrace
-TestSelect100MUint64-16    150ms      154ms           8019ms         3045ms
-TestSelect10MString-16     271ms      447ms            969ms          822ms
-TestInsert10M-16           198ms      514ms            561ms          304ms
-
-name \ alloc/op           chconn       chgo       go-clickhouse     uptrace
-TestSelect100MUint64-16    111kB      262kB       3202443kB        800941kB
-TestSelect10MString-16    1.63MB     1.79MB        1626.51MB       241.03MB
-TestInsert10M-16          26.0MB    283.7MB         1680.4MB        240.2MB
-
-name \ allocs/op          chconn       chgo       go-clickhouse     uptrace
-TestSelect100MUint64-16      35       6683       200030937       100006069
-TestSelect10MString-16       49       1748        30011991        20001120
-TestInsert10M-16             26         80             224              50
-```
 
 ## License
 
