@@ -142,3 +142,35 @@ func TestJSONEmbeddedUnexportedInMap(t *testing.T) {
 	require.NoError(t, c.AppendAny(map[string]any{"o": outer{visible{7}}, "l": []outer{{visible{8}}}}))
 	require.JSONEq(t, `{"o":{"X":"7"},"l":[{"X":"8"}]}`, string(c.ToJSON(0, false, nil)))
 }
+
+// Of two embedded structs with a field of one name, the exported one has it, as when the
+// fields of the other were left out.
+func TestJSONEmbeddedUnexportedSameName(t *testing.T) {
+	type Public struct {
+		X  int64
+		In struct{ A int64 }
+	}
+	type hidden struct {
+		X, Y int64
+		In   struct{ A, B int64 }
+	}
+	type first struct {
+		hidden
+		Public
+	}
+	type last struct {
+		Public
+		hidden
+	}
+	p, h := Public{X: 1}, hidden{X: 2, Y: 3}
+	p.In.A, h.In.A, h.In.B = 4, 5, 6
+	c := typedJSON(t, "JSON")
+	require.NoError(t, c.AppendAny(first{h, p}))
+	require.NoError(t, c.AppendAny(last{p, h}))
+	for i := range 2 {
+		require.JSONEq(t, `{"X":"1","Y":"3","In":{"A":"4"}}`, string(c.ToJSON(i, false, nil)))
+		var got last
+		require.NoError(t, c.Scan(i, &got))
+		require.Equal(t, last{p, hidden{Y: 3}}, got)
+	}
+}
