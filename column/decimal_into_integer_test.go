@@ -76,6 +76,8 @@ func TestDecimalIntoVariantOfContainers(t *testing.T) {
 		{NewVariant(NewDynamic(New[d64]()).Array()), []d64{1}},
 		{NewVariant(New[d64]().Nullable().Array()), []*d64{&one, nil}},
 		{NewVariant(New[int64]().Array()), []int64{1}},
+		{NewVariant(New[orderPrice]()), one},
+		{NewDynamic(New[orderPrice]().Array()), []d64{1}},
 		{NewVariant(New[int64]().Array()), []time.Duration{1}},
 	} {
 		require.NoError(t, tt.col.AppendAny(tt.value), "%s %T", tt.col.FullType(), tt.value)

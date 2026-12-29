@@ -136,7 +136,10 @@ func (c *Base[T]) losesScale(value any) bool {
 		return false
 	}
 	chType := c.columnHeader.ChType
-	return (len(chType) > 0 || c.inVariant) && !bytes.Contains(chType, []byte(helper.DecimalStr))
+	if len(chType) == 0 && c.inVariant {
+		chType = []byte(c.getChTypeFromKind()) // a type of the user can say that it is a Decimal
+	}
+	return len(chType) > 0 && !bytes.Contains(chType, []byte(helper.DecimalStr))
 }
 
 func (c *Base[T]) setInVariant() {
