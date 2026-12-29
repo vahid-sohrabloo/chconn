@@ -154,7 +154,7 @@ func getStructFieldInfo(t reflect.Type) *structFieldInfo {
 		fields:  make(map[string][]int),
 		objects: make(map[string][]int),
 	}
-	collectStructFields(t, nil, "", info)
+	collectStructFields(t, nil, "", false, info)
 	info.fieldList = structFieldList(t, info.fields)
 	info.objectList = structFieldList(t, info.objects)
 	structFieldCache.Store(t, info)
@@ -162,11 +162,12 @@ func getStructFieldInfo(t reflect.Type) *structFieldInfo {
 }
 
 // takePath reports whether a field at depth has the path: not when an outer struct has
-// a field of that name. It removes the one of a deeper struct, with its own fields.
-func (out *structFieldInfo) takePath(path string, depth int) bool {
+// a field of that name, nor when hidden, below an embedded struct that is not exported,
+// and another one has it. It removes the one of a deeper struct, with its own fields.
+func (out *structFieldInfo) takePath(path string, depth int, hidden bool) bool {
 	both := [2]map[string][]int{out.fields, out.objects}
 	for _, taken := range both {
-		if index, ok := taken[path]; ok && len(index) < depth {
+		if index, ok := taken[path]; ok && (len(index) < depth || hidden && len(index) == depth) {
 			return false
 		}
 	}
@@ -184,18 +185,37 @@ func (out *structFieldInfo) takePath(path string, depth int) bool {
 	return true
 }
 
-func collectStructFields(t reflect.Type, index []int, prefix string, out *structFieldInfo) {
+func collectStructFields(t reflect.Type, index []int, prefix string, hidden bool, out *structFieldInfo) {
 	// The fields of t itself come first, as they count over those of an embedded struct.
-	collectFieldsOf(t, index, prefix, false, out)
-	collectFieldsOf(t, index, prefix, true, out)
+	collectFieldsOf(t, index, prefix, hidden, isPlainField, out)
+	collectFieldsOf(t, index, prefix, hidden, isEmbeddedStruct, out)
+	collectFieldsOf(t, index, prefix, true, isHiddenStruct, out)
 }
 
-// collectFieldsOf adds the fields of the structs embedded in t, or the other fields.
-func collectFieldsOf(t reflect.Type, index []int, prefix string, embedded bool, out *structFieldInfo) {
+func isPlainField(f *reflect.StructField) bool {
+	return f.IsExported() && !isEmbedded(f)
+}
+
+func isEmbeddedStruct(f *reflect.StructField) bool {
+	return f.IsExported() && isEmbedded(f)
+}
+
+// isHiddenStruct reports whether f is an embedded struct of a type that is not exported.
+func isHiddenStruct(f *reflect.StructField) bool {
+	return !f.IsExported() && isEmbedded(f)
+}
+
+func isEmbedded(f *reflect.StructField) bool {
+	return f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType
+}
+
+// collectFieldsOf adds the fields of t that want takes.
+func collectFieldsOf(
+	t reflect.Type, index []int, prefix string, hidden bool, want func(*reflect.StructField) bool, out *structFieldInfo,
+) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		isEmbedded := f.Anonymous && f.Type.Kind() == reflect.Struct && f.Type != jsonValueType
-		if !f.IsExported() || isEmbedded != embedded {
+		if !want(&f) {
 			continue
 		}
 
@@ -216,7 +236,8 @@ func collectFieldsOf(t reflect.Type, index []int, prefix string, embedded bool, 
 			path = prefix + "." + name
 		}
 
-		if !embedded && !out.takePath(path, len(fieldIndex)) {
+		embedded := isEmbedded(&f)
+		if !embedded && !out.takePath(path, len(fieldIndex), hidden) {
 			continue
 		}
 
@@ -226,13 +247,13 @@ func collectFieldsOf(t reflect.Type, index []int, prefix string, embedded bool, 
 		}
 
 		if embedded {
-			collectStructFields(f.Type, fieldIndex, prefix, out)
+			collectStructFields(f.Type, fieldIndex, prefix, hidden, out)
 			continue
 		}
 
 		if isObjectType(f.Type) {
 			out.objects[path] = fieldIndex
-			collectStructFields(f.Type, fieldIndex, path, out)
+			collectStructFields(f.Type, fieldIndex, path, hidden, out)
 			continue
 		}
 
