@@ -146,3 +146,41 @@ func TestJSONDecimalField(t *testing.T) {
 	require.Error(t, col.AppendAny(embedded{}))
 	require.Zero(t, col.NumRow())
 }
+
+func TestJSONDecimalMap(t *testing.T) {
+	type row struct {
+		M map[string]types.Decimal `json:"m"`
+	}
+	want := row{map[string]types.Decimal{"a": types.NewDecimal(123, 2)}}
+	for _, chType := range []string{"JSON", "JSON(max_dynamic_paths=0)", "JSON(max_dynamic_paths=1)"} {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		require.NoError(t, src.AppendAny(row{map[string]types.Decimal{"a": want.M["a"]}}))
+		require.NoError(t, src.AppendAny(row{map[string]types.Decimal{"a": types.NewDecimal(7, 1)}}))
+		roundTripDynamicJSON(t, src, dst)
+		for i, d := range []types.Decimal{want.M["a"], types.NewDecimal(7, 1)} {
+			var got row
+			require.NoError(t, dst.Scan(i, &got), chType)
+			require.Equal(t, map[string]types.Decimal{"a": d}, got.M, chType)
+		}
+	}
+	col := typedJSON(t, "JSON")
+	require.NoError(t, col.AppendAny(map[string]any{"m": map[string]any{"a": int64(1)}}))
+	require.Error(t, col.Scan(0, new(row))) // not a decimal
+}
+
+func TestNullableDecimalScan(t *testing.T) {
+	want := types.NewDecimal(123, 2)
+	col := New[types.Decimal64]().Nullable()
+	require.NoError(t, col.SetColumnHeader(ColumnHeader{ChType: []byte("Nullable(Decimal(18, 2))")}))
+	col.Append(123)
+	col.AppendNil()
+	got, p := types.Decimal{}, (*types.Decimal)(nil)
+	require.NoError(t, col.Scan(0, &got))
+	require.NoError(t, col.Scan(0, &p))
+	require.Equal(t, want, got)
+	require.Equal(t, &want, p)
+	require.NoError(t, col.Scan(1, &got))
+	require.NoError(t, col.Scan(1, &p))
+	require.Zero(t, got)
+	require.Nil(t, p)
+}

@@ -1288,15 +1288,9 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 	}
 	vals := make(map[string]reflect.Value, len(obj))
 	for k, v := range obj {
-		val := reflect.Zero(elem)
-		if v != nil {
-			src := reflect.ValueOf(v)
-			if src.Type().AssignableTo(elem) {
-				val = src
-			} else if val = reflect.New(elem).Elem(); hasOwnMethods(elem) || !setStored(val, src) {
-				return fmt.Errorf("json: scan path %q: %w", prefix+k,
-					ErrScanType{destType: "*" + elem.String(), columnType: "*" + src.Type().String()})
-			}
+		val, err := c.mapValue(row, prefix+k, v, elem)
+		if err != nil {
+			return fmt.Errorf("json: scan path %q: %w", prefix+k, err)
 		}
 		vals[k] = val
 	}
@@ -1317,6 +1311,38 @@ func (c *JSON) scanIntoMap(row int, dest reflect.Value, prefix string, add bool)
 			}
 		}
 		dest.SetMapIndex(mapKey, val)
+	}
+	return nil
+}
+
+// mapValue returns v, the value of a path, as the value of a map with values of type elem.
+func (c *JSON) mapValue(row int, path string, v any, elem reflect.Type) (reflect.Value, error) {
+	if v == nil {
+		return reflect.Zero(elem), nil
+	}
+	src := reflect.ValueOf(v)
+	if src.Type().AssignableTo(elem) {
+		return src, nil
+	}
+	val := reflect.New(elem).Elem()
+	if elem == scaledDecimalType { // v has no scale
+		return val, c.scanPath(row, path, val)
+	}
+	if hasOwnMethods(elem) || !setStored(val, src) {
+		return val, ErrScanType{destType: "*" + elem.String(), columnType: "*" + src.Type().String()}
+	}
+	return val, nil
+}
+
+// scanPath scans the value of a path that the row has into dest.
+func (c *JSON) scanPath(row int, path string, dest reflect.Value) error {
+	if col, colRow, ok := c.findColumnForPath(row, path); ok {
+		return col.Scan(colRow, dest.Addr().Interface())
+	}
+	for p, data := range c.sharedPaths(row) {
+		if p == path {
+			return scanShared(dest, data, newJSONKeys(1), c.zone.loc)
+		}
 	}
 	return nil
 }
