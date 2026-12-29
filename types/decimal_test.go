@@ -1,6 +1,7 @@
 package types
 
 import (
+	"math"
 	"math/big"
 	"testing"
 
@@ -208,4 +209,13 @@ func TestWideDecimalFloat64(t *testing.T) {
 	assert.InDelta(t, -1.23, Decimal128(Int128From64(-123)).Float64(2), 0)
 	assert.InDelta(t, -1.23, Decimal256(Int256From64(-123)).Float64(2), 0)
 	assert.InDelta(t, 1.23, Decimal256(Int256From64(123)).Float64(2), 0)
+}
+
+// The lowest words of these are zero.
+func TestWideDecimalFloat64Powers(t *testing.T) {
+	assert.InDelta(t, -math.Pow(2, 64), Decimal128(Int128{Hi: -1}).Float64(0), 0)
+	assert.InDelta(t, -math.Pow(2, 127), Decimal128(Int128{Hi: math.MinInt64}).Float64(0), 0)
+	low := Decimal256(Int256{Hi: Int128From64(-1), Lo: Uint128{Hi: math.MaxUint64}})
+	assert.InDelta(t, -math.Pow(2, 64), low.Float64(0), 0)
+	assert.InDelta(t, -math.Pow(2, 192), Decimal256(Int256{Hi: Int128{Hi: -1}}).Float64(0), 0)
 }
