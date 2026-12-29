@@ -721,10 +721,26 @@ func type2Column(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore,
 			return nil, fmt.Errorf("unsupported type: %s", rtype)
 		}
 		return type2Column(rtype.Elem(), arrayLevel, true)
-	// TODO: support map and struct types
-	default:
-		return nil, fmt.Errorf("unsupported type: %s", rtype.Kind())
 	}
+	return wideColumn(rtype, arrayLevel, nullable)
+}
+
+// wideColumn is type2Column for a number of 128 or 256 bits, which is a struct.
+// TODO: support map and other struct types
+func wideColumn(rtype reflect.Type, arrayLevel int, nullable bool) (ColumnCore, error) {
+	switch rtype {
+	case reflect.TypeFor[types.Int128]():
+		return elemOfBase(New[types.Int128](), arrayLevel, nullable, false), nil
+	case reflect.TypeFor[types.Int256]():
+		return elemOfBase(New[types.Int256](), arrayLevel, nullable, false), nil
+	case reflect.TypeFor[types.Uint128]():
+		return elemOfBase(New[types.Uint128](), arrayLevel, nullable, false), nil
+	case reflect.TypeFor[types.Uint256]():
+		return elemOfBase(New[types.Uint256](), arrayLevel, nullable, false), nil
+	case reflect.TypeFor[types.Decimal128](), reflect.TypeFor[types.Decimal256]():
+		return nil, fmt.Errorf("a %s has no scale: only a Decimal type, as of a typed path, takes it", rtype)
+	}
+	return nil, fmt.Errorf("unsupported type: %s", rtype.Kind())
 }
 
 // geoColumn returns a column of Point in so many arrays. A Go type has at most

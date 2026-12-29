@@ -100,11 +100,11 @@ func TestJSONNestedAppendLists(t *testing.T) {
 func TestJSONNestedAppendNoObject(t *testing.T) {
 	type object = map[string]any
 	c := typedJSON(t, "JSON")
-	for _, v := range []any{types.Int128{Lo: 5}, *big.NewInt(5), big.NewInt(5), types.Tuple2[int64, string]{Col1: 5}} {
+	for _, v := range []any{types.Decimal128{Lo: 5}, *big.NewInt(5), big.NewInt(5), types.Tuple2[int64, string]{Col1: 5}} {
 		require.Error(t, c.AppendAny(object{"x": v}), "%T", v)
 		require.Error(t, c.AppendAny(object{"x": object{"y": v}}), "%T", v)
 	}
-	require.Error(t, c.AppendAny(object{"x": []types.Int128{{Lo: 5}}}))
+	require.Error(t, c.AppendAny(object{"x": []types.Decimal128{{Lo: 5}}}))
 	require.Error(t, c.AppendAny(object{"x": []*big.Int{big.NewInt(5)}}))
 	require.Error(t, c.AppendAny(object{"x": [][][][]appendNested{{{{{A: 1}}}}}})) // such a type cannot be read
 	require.Zero(t, c.NumRow())
@@ -149,7 +149,7 @@ func TestJSONNestedAppendOwnValue(t *testing.T) {
 	for _, v := range []any{
 		ownJSON{7}, &ownJSON{7}, []ownJSON{{7}}, ownValue{7}, &ownValue{7}, []*ownValue{{7}}, []ownValue{{7}},
 		ownEmpty{}, []ownEmpty{{}}, ownMap{"n": 7}, &ownMap{"n": 7}, ownList{{7}},
-		struct{ V ownJSON }{ownJSON{7}}, []struct{ V struct{ W ownValue } }{{}}, struct{ N types.Int128 }{types.Int128{Lo: 7}},
+		struct{ V ownJSON }{ownJSON{7}}, []struct{ V struct{ W ownValue } }{{}}, struct{ N types.Decimal128 }{types.Decimal128{Lo: 7}},
 		ownInner{ownHidden{7}}, []ownInner{{ownHidden{7}}},
 	} {
 		require.Error(t, c.AppendAny(map[string]any{"x": v}), "%T", v)
