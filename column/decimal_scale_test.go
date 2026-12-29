@@ -173,7 +173,9 @@ func TestJSONDecimalMap(t *testing.T) {
 	}
 	col := typedJSON(t, "JSON")
 	require.NoError(t, col.AppendAny(map[string]any{"m": map[string]any{"a": int64(1)}}))
+	require.NoError(t, col.AppendAny(map[string]any{"m": map[string]any{"a": map[string]any{"b": want.M["a"]}}}))
 	require.Error(t, col.Scan(0, new(row))) // not a decimal
+	require.Error(t, col.Scan(1, new(row))) // an object
 }
 
 func TestNullableDecimalScan(t *testing.T) {

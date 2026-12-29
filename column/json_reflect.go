@@ -1334,7 +1334,7 @@ func (c *JSON) mapValue(row int, path string, v any, elem reflect.Type) (reflect
 	return val, nil
 }
 
-// scanPath scans the value of a path that the row has into dest.
+// scanPath scans the value of a path into dest.
 func (c *JSON) scanPath(row int, path string, dest reflect.Value) error {
 	if col, colRow, ok := c.findColumnForPath(row, path); ok {
 		return col.Scan(colRow, dest.Addr().Interface())
@@ -1344,7 +1344,7 @@ func (c *JSON) scanPath(row int, path string, dest reflect.Value) error {
 			return scanShared(dest, data, newJSONKeys(1), c.zone.loc)
 		}
 	}
-	return nil
+	return ErrScanType{destType: "*" + dest.Type().String(), columnType: "*map[string]any"} // it has paths below it
 }
 
 // mergeObject adds the values of src to dst, and those of an object that both have
