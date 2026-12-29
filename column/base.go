@@ -1,6 +1,7 @@
 package column
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"reflect"
@@ -121,7 +122,20 @@ func (c *Base[T]) canAppend(value any) bool {
 		return true
 	}
 	v := reflect.ValueOf(value)
-	return v.Kind() == c.kind && v.Type().ConvertibleTo(c.rtype)
+	return v.Kind() == c.kind && v.Type().ConvertibleTo(c.rtype) && !c.losesScale(value)
+}
+
+// losesScale reports whether value is a Decimal and c a column of integers, which would
+// store its digits: 1.23 as 123. The type of a column is not known before it has a
+// header, unless it is in a Variant. It can be a Decimal then, which takes integers.
+func (c *Base[T]) losesScale(value any) bool {
+	switch value.(type) {
+	case types.Decimal32, types.Decimal64, types.Decimal128, types.Decimal256:
+	default:
+		return false
+	}
+	chType := c.columnHeader.ChType
+	return (len(chType) > 0 || c.hasVariantParent) && !bytes.Contains(chType, []byte(helper.DecimalStr))
 }
 
 func (c *Base[T]) appendsExactly(value any) bool {
@@ -139,6 +153,9 @@ func (c *Base[T]) AppendAny(value any) error {
 
 	val := reflect.ValueOf(value)
 	if val.Kind() == c.kind && val.Type().ConvertibleTo(c.rtype) {
+		if c.losesScale(value) {
+			return fmt.Errorf("a %T has no scale in a column of type %s", value, c.FullType())
+		}
 		c.Append(val.Convert(c.rtype).Interface().(T))
 		return nil
 	}
