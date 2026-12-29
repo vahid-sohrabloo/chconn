@@ -242,7 +242,7 @@ func collectFieldsOf(t reflect.Type, index []int, prefix string, embedded bool, 
 
 // isObjectType reports whether the fields of t are paths of their own.
 func isObjectType(t reflect.Type) bool {
-	return t.Kind() == reflect.Struct && t != reflect.TypeFor[time.Time]() &&
+	return t.Kind() == reflect.Struct && t != reflect.TypeFor[time.Time]() && !isWideNumber(t) &&
 		!reflect.PointerTo(t).Implements(reflect.TypeFor[sql.Scanner]())
 }
 
@@ -283,8 +283,7 @@ func isOneValue(t reflect.Type) bool {
 	return hasOwnValue(t) || isWideNumber(t) || isTupleN(t) && isTypesTuple(t)
 }
 
-// isWideNumber reports whether t is a struct that is one number, which it is at a typed
-// path.
+// isWideNumber reports whether t is a struct that is one number.
 func isWideNumber(t reflect.Type) bool {
 	switch t {
 	case reflect.TypeFor[types.Int128](), reflect.TypeFor[types.Uint128](),
@@ -446,7 +445,7 @@ func (c *JSON) flattenTypedObjects(
 			continue
 		}
 		object := rv.FieldByIndex(o.index)
-		if object.CanAddr() && !isWideNumber(object.Type()) {
+		if object.CanAddr() {
 			object = object.Addr() // Value can be a method of a field's pointer
 		}
 		own, isWhole := c.objectAt(path, object.Interface())
@@ -539,7 +538,7 @@ func zeroOf(t reflect.Type) any {
 		return reflect.MakeMap(t).Interface()
 	case t.Kind() == reflect.Slice:
 		return reflect.MakeSlice(t, 0, 0).Interface()
-	case isObjectType(t) && !isWideNumber(t):
+	case isObjectType(t):
 		return reflect.New(t).Interface()
 	}
 	return reflect.Zero(t).Interface()
@@ -622,7 +621,7 @@ func (c *JSON) fieldValue(
 // addressed returns the value of fv for path. A struct at a typed path is a pointer
 // to it, as Value can be a method of a field's pointer.
 func (c *JSON) addressed(fv reflect.Value, path string) any {
-	if _, typed := c.typedPathIndex[path]; typed && fv.CanAddr() && isObjectType(fv.Type()) && !isWideNumber(fv.Type()) {
+	if _, typed := c.typedPathIndex[path]; typed && fv.CanAddr() && isObjectType(fv.Type()) {
 		return fv.Addr().Interface()
 	}
 	return fv.Interface()
@@ -740,8 +739,8 @@ func (c *JSON) scanIntoStruct(row int, dest reflect.Value, prefix string, add bo
 		if err != nil {
 			return fmt.Errorf("json: scan struct field %q: %w", path, err)
 		}
-		if f.below {
-			if err := c.scanBelow(row, fv, path, hasValue && !fv.IsZero()); err != nil {
+		if f.below && !isWholeNumber(col, colRow, fv, scanned[path]) {
+			if err := c.scanBelow(row, fv, path, hasValue); err != nil {
 				return err
 			}
 		}
@@ -793,10 +792,13 @@ func scanField(col ColumnCore, row int, dest reflect.Value) error {
 	if err == nil {
 		return nil
 	}
-	if dest.Kind() == reflect.Pointer && isObjectType(dest.Type().Elem()) {
+	if isWideNumber(dest.Type()) || dest.Kind() == reflect.Pointer && (isObjectType(dest.Type().Elem()) || isWideNumber(dest.Type().Elem())) {
 		object, objectRow, _ := objectColumn(col, row)
 		if _, ok := object.(interface{ base() *MapBase }); !ok {
 			return err
+		}
+		if dest.Kind() != reflect.Pointer {
+			return scanObject(object, objectRow, dest)
 		}
 		value := reflect.New(dest.Type().Elem())
 		if err := scanObject(object, objectRow, value.Elem()); err != nil {
@@ -841,7 +843,7 @@ func scanField(col ColumnCore, row int, dest reflect.Value) error {
 }
 
 // storedType returns the type of the column for a bool, number or string of type t,
-// or nil for another type.
+// or nil for another type. It is t for a Decimal that no column takes.
 func storedType(t reflect.Type) reflect.Type {
 	switch t.Kind() {
 	case reflect.Bool:
@@ -870,6 +872,10 @@ func storedType(t reflect.Type) reflect.Type {
 		if !hasOwnMethods(t) {
 			return reflect.TypeFor[string]()
 		}
+	case reflect.Struct:
+		if isWideNumber(t) {
+			return t
+		}
 	}
 	return nil
 }
@@ -883,9 +889,23 @@ func setStored(dest, v reflect.Value) bool {
 	return true
 }
 
+// isWholeNumber reports whether the path of a field has a number, and not only the paths of
+// its parts: in col, which is nil for a path without a column, or in the shared data.
+func isWholeNumber(col ColumnCore, row int, field reflect.Value, shared bool) bool {
+	if !isWideNumber(pointedType(field.Type())) {
+		return false
+	}
+	if col == nil {
+		return shared
+	}
+	object, _, err := objectColumn(col, row) // such as a Map of the parts
+	return object == nil && err == nil && !isNullAt(col, row)
+}
+
 // scanBelow adds the paths below path to its field, which holdsBelow. With
-// hasValue the field has the value of path itself.
+// hasValue the field has the value of path itself, if it is not zero.
 func (c *JSON) scanBelow(row int, field reflect.Value, path string, hasValue bool) error {
+	hasValue = hasValue && !field.IsZero()
 	if hasValue {
 		if field.Kind() == reflect.Interface {
 			object, ok := reflect.TypeAssert[map[string]any](field)
@@ -943,16 +963,17 @@ func (c *JSON) isNullParent(col ColumnCore, row int, field reflect.Value, path s
 }
 
 // holdsBelow reports whether scanBelow fills a field of type t: one that can hold
-// an object and is not a struct, whose fields have paths of their own.
+// an object and is not a struct, whose fields have paths of their own. A wide number
+// was stored as an object of its parts before.
 func holdsBelow(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Interface:
 		return t.NumMethod() == 0
 	case reflect.Struct:
-		return t == jsonValueType
+		return t == jsonValueType || isWideNumber(t)
 	case reflect.Pointer:
 		t = t.Elem()
-		if isObjectType(t) {
+		if isObjectType(t) || isWideNumber(t) {
 			return true
 		}
 	}
@@ -1052,8 +1073,7 @@ func (c *JSON) scanTypedObjects(row int, info *structFieldInfo, dest reflect.Val
 			continue
 		}
 		path := c.typedPaths[i]
-		if field := dest.FieldByIndex(idx); (isWideNumber(field.Type()) || isTupleField(field.Type(), c.typedColumns[i])) &&
-			!c.typedBelow(path) {
+		if field := dest.FieldByIndex(idx); isTupleField(field.Type(), c.typedColumns[i]) && !c.typedBelow(path) {
 			if err := scanField(c.typedColumns[i], row, field); err != nil {
 				return nil, nil, fmt.Errorf("json: scan struct field %q: %w", path, err)
 			}
@@ -1098,6 +1118,42 @@ func isTupleField(t reflect.Type, col ColumnCore) bool {
 	return ok && isTupleN(t)
 }
 
+// partOfWideNumber returns the part that key, such as a.Lo, names of a wide number in
+// dest, and the path of that number. A Map can have such keys from when it was an object.
+func partOfWideNumber(info *structFieldInfo, dest reflect.Value, key string) (part reflect.Value, number string) {
+	for dot := strings.LastIndexByte(key, '.'); dot > 0; dot = strings.LastIndexByte(key[:dot], '.') {
+		idx, ok := info.fields[key[:dot]]
+		if !ok {
+			continue
+		}
+		part = dest.FieldByIndex(idx)
+		for name := range strings.SplitSeq(key[dot+1:], ".") {
+			if !isWideNumber(part.Type()) {
+				return part, ""
+			}
+			if part = part.FieldByName(name); !part.IsValid() {
+				return part, ""
+			}
+		}
+		return part, key[:dot]
+	}
+	return part, ""
+}
+
+// scanWidePart scans the value of key when it is a part of a wide number in dest, and adds
+// that number to filled.
+func scanWidePart(col ColumnCore, row int, info *structFieldInfo, dest reflect.Value, key string, filled []string) ([]string, error) {
+	part, number := partOfWideNumber(info, dest, key)
+	if number == "" {
+		return filled, nil
+	}
+	if !slices.Contains(filled, number) {
+		filled = append(filled, number)
+		dest.FieldByIndex(info.fields[number]).SetZero()
+	}
+	return filled, scanField(col, row, part)
+}
+
 // scanObject fills the struct dest from a row of an objectColumn.
 func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 	m, ok := col.(interface{ base() *MapBase })
@@ -1133,8 +1189,7 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 		if idx, ok := info.fields[key]; ok {
 			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
-		} else if idx, ok := info.objects[key]; ok && (isWideNumber(dest.FieldByIndex(idx).Type()) ||
-			isTupleField(dest.FieldByIndex(idx).Type(), c.valueColumn)) {
+		} else if idx, ok := info.objects[key]; ok && isTupleField(dest.FieldByIndex(idx).Type(), c.valueColumn) {
 			filled = append(filled, key)
 			err = scanField(c.valueColumn, i, dest.FieldByIndex(idx))
 		} else if ok {
@@ -1144,6 +1199,8 @@ func scanObject(col ColumnCore, row int, dest reflect.Value) error {
 				filled = append(filled, key)
 				err = scanObject(object, objectRow, dest.FieldByIndex(idx))
 			}
+		} else {
+			filled, err = scanWidePart(c.valueColumn, i, info, dest, key, filled)
 		}
 		if err != nil {
 			return fmt.Errorf("scan value of key %q: %w", key, err)

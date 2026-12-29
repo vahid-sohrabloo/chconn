@@ -403,6 +403,11 @@ map has no path, nor has a `time.Time` that is not set. A path with a type, as i
 `JSON(count Int64)`, always has a value: a field left out is `NULL` there, or the zero value if the
 type has no `NULL`.
 
+A `types.Int128`, `Int256`, `Uint128` or `Uint256` is stored as one number. Until v3.7 a field of
+these types was stored as an object, such as `{"Lo": 5, "Hi": 0}`: `Scan` still reads those rows. A
+`types.Decimal128` or `Decimal256` has no scale of its own, so its path needs a type, as in
+`JSON(price Decimal(38, 2))`.
+
 ### Compression
 
 ```go
