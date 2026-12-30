@@ -424,7 +424,7 @@ func RowTo[T any](row CollectableRow) (T, error) {
 	var value T
 	t := reflect.TypeFor[T]()
 	switch {
-	case t.Kind() == reflect.Struct && !isValue(t):
+	case t.Kind() == reflect.Struct && !isValueOf(t, row.Columns()):
 		err := (&namedStructRowScanner{ptrToStruct: &value}).ScanRow(row)
 		return value, err
 	case t == reflect.TypeFor[map[string]any]():

@@ -3,6 +3,7 @@ package chconn
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -205,4 +206,35 @@ func TestQueryOneStructValue(t *testing.T) {
 	row, err := QueryOne[embeds](ctx, conn, `select 'a' as string, true as valid, 'b' as b`)
 	require.NoError(t, err)
 	assert.Equal(t, embeds{sql.NullString{String: "a", Valid: true}, "b"}, row)
+}
+
+type scannedRow struct {
+	ID   uint64 `db:"id"`
+	Name string `db:"name"`
+}
+
+func (*scannedRow) Scan(any) error { return errors.New("not a value") }
+
+type scannedText struct{ Text string }
+
+func (s *scannedText) Scan(v any) error {
+	s.Text = "scanned " + v.(string)
+	return nil
+}
+
+// A struct with the fields for the columns is a row, also with a Scan method.
+func TestQueryOneRowWithScan(t *testing.T) {
+	t.Parallel()
+	conn := getConnection(t)
+	ctx := context.Background()
+
+	row, err := QueryOne[scannedRow](ctx, conn, `select toUInt64(1) as id, 'a' as name`)
+	require.NoError(t, err)
+	assert.Equal(t, scannedRow{1, "a"}, row)
+	text, err := QueryOne[scannedText](ctx, conn, `select 'a' as text`)
+	require.NoError(t, err)
+	assert.Equal(t, scannedText{"a"}, text)
+	text, err = QueryOne[scannedText](ctx, conn, `select 'a' as other`)
+	require.NoError(t, err)
+	assert.Equal(t, scannedText{"scanned a"}, text)
 }
