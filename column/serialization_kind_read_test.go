@@ -12,8 +12,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
+	"github.com/chconn-drivers/chconn/v4/shared"
 )
 
 // kindsCase is a column type, distinct values of it, and its default value.

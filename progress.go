@@ -1,6 +1,6 @@
 package chconn
 
-import "github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+import "github.com/chconn-drivers/chconn/v4/internal/helper"
 
 // Progress details of progress select query
 type Progress struct {

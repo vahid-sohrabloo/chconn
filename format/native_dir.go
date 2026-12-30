@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/chconn-drivers/chconn/v4/column"
 )
 
 // ColumnMeta describes a column discovered in a dir-mode dataset.

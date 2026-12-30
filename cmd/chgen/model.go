@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode"
 
-	chconn "github.com/vahid-sohrabloo/chconn/v3"
+	chconn "github.com/chconn-drivers/chconn/v4"
 	"golang.org/x/tools/imports"
 )
 

@@ -3,7 +3,7 @@ package chpool
 import (
 	"iter"
 
-	"github.com/vahid-sohrabloo/chconn/v3"
+	"github.com/chconn-drivers/chconn/v4"
 )
 
 type selectStmt struct {

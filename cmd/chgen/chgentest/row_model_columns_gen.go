@@ -2,7 +2,7 @@
 
 package chgentest
 
-import "github.com/vahid-sohrabloo/chconn/v3/column"
+import "github.com/chconn-drivers/chconn/v4/column"
 
 // ShardEventColumns holds the columns for reading/writing Event rows.
 type ShardEventColumns struct {

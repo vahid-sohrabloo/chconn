@@ -6,8 +6,8 @@ import (
 	"io"
 	"unsafe"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/chconn-drivers/chconn/v4/internal/helper"
+	"github.com/chconn-drivers/chconn/v4/shared"
 )
 
 // Writer is a helper to write data into bytes.Buffer

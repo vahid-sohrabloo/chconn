@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/types"
+	"github.com/chconn-drivers/chconn/v4/types"
 )
 
 // A struct of the user with the fields of a types.Tuple2 is by name when an element has

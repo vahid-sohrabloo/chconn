@@ -1,6 +1,6 @@
 package chgentest
 
-import "github.com/vahid-sohrabloo/chconn/v3/types"
+import "github.com/chconn-drivers/chconn/v4/types"
 
 // StrictModel covers Go types that differ from the column type
 // (SetStrict(false)), alone and wrapped, chconn's date types and charrlen.

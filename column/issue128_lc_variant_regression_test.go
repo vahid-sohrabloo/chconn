@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
+	"github.com/chconn-drivers/chconn/v4/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
-	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 func issue128Roundtrip(t *testing.T, src, dst ColumnCore) {

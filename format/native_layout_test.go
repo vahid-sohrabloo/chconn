@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/chconn-drivers/chconn/v4/column"
 )
 
 // A column is written as another type only when its data is laid out as that type.

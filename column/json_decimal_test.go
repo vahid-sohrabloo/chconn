@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/types"
+	"github.com/chconn-drivers/chconn/v4/types"
 )
 
 // A Decimal128 or Decimal256 is a value at a typed path, not an object.

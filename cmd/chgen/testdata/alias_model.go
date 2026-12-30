@@ -1,6 +1,6 @@
 package testdata
 
-import chtypes "github.com/vahid-sohrabloo/chconn/v3/types"
+import chtypes "github.com/chconn-drivers/chconn/v4/types"
 
 // AliasModel imports chconn's types under another name.
 type AliasModel struct {

@@ -3,8 +3,8 @@ package helper
 import (
 	"testing"
 
+	"github.com/chconn-drivers/chconn/v4/shared"
 	"github.com/stretchr/testify/assert"
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
 )
 
 // A type that is not whole is no panic, and is left for the parser to refuse.

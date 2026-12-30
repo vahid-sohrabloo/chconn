@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chconn-drivers/chconn/v4/column"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3/column"
 )
 
 // testAddress returns the address of the server for a test: that of HTTP when TestOverHTTP

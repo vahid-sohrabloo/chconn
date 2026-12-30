@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/chconn-drivers/chconn/v4/types"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // A value that a column inside refuses is an error of AppendAny, and the column

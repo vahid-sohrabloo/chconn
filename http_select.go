@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vahid-sohrabloo/chconn/v3/column"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/blockio"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/chconn-drivers/chconn/v4/column"
+	"github.com/chconn-drivers/chconn/v4/internal/blockio"
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
+	"github.com/chconn-drivers/chconn/v4/shared"
 )
 
 // The most that Close reads of a result that is not wanted, to keep the connection.

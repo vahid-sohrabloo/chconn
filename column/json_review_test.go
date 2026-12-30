@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
 )
 
 // A zero field is what AppendAny makes of its value, unless the Enum has no 0.

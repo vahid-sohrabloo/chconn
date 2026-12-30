@@ -3,9 +3,9 @@ package sqlbuilder
 import (
 	"testing"
 
+	"github.com/chconn-drivers/chconn/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3"
 )
 
 func TestSelectBuilder(t *testing.T) {

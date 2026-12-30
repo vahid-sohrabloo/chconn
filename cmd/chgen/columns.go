@@ -25,7 +25,7 @@ import (
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/imports"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/chconn-drivers/chconn/v4/internal/helper"
 )
 
 //go:embed columns.tmpl
@@ -312,7 +312,7 @@ func resolvedSeen(t types.Type, seen map[*types.Named]bool) bool {
 	return true
 }
 
-const chconnTypesPath = "github.com/vahid-sohrabloo/chconn/v3/types"
+const chconnTypesPath = "github.com/chconn-drivers/chconn/v4/types"
 
 // pathQual qualifies a type by its package path, and chconn's types package
 // by the name the mappings use.

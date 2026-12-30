@@ -3,7 +3,7 @@ package githubmodel
 import (
 	"time"
 
-	"github.com/vahid-sohrabloo/chconn/v3/testdata/githubmodelout"
+	"github.com/chconn-drivers/chconn/v4/testdata/githubmodelout"
 )
 
 //chtuplegen:json

@@ -1,6 +1,6 @@
 package chconn
 
-import "github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+import "github.com/chconn-drivers/chconn/v4/internal/helper"
 
 // Profile detail of profile select query
 type Profile struct {

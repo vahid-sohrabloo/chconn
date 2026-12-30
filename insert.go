@@ -7,8 +7,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/vahid-sohrabloo/chconn/v3/column"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/blockio"
+	"github.com/chconn-drivers/chconn/v4/column"
+	"github.com/chconn-drivers/chconn/v4/internal/blockio"
 )
 
 // InsertStmt is a interface for insert stream statement

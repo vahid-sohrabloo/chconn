@@ -1,6 +1,6 @@
 package chgentest
 
-import "github.com/vahid-sohrabloo/chconn/v3/types"
+import "github.com/chconn-drivers/chconn/v4/types"
 
 type ModelScore struct {
 	Col1 string

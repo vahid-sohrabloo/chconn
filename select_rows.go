@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/chconn-drivers/chconn/v4/column"
 )
 
 // Query sends a select query to the server and returns a Rows to read the results. Only errors encountered sending the query

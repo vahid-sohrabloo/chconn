@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/httphook"
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/chconn-drivers/chconn/v4/internal/httphook"
+	"github.com/chconn-drivers/chconn/v4/shared"
 )
 
 // httpConn is a Conn over HTTP. It keeps one connection to the server for its queries, and

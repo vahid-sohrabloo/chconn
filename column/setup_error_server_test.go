@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/chpool"
-	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/chconn-drivers/chconn/v4/chpool"
+	"github.com/chconn-drivers/chconn/v4/column"
 )
 
 // An insert or a select with a column that was made wrong fails with its error, and
