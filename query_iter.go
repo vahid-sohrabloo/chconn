@@ -88,13 +88,29 @@ func QueryOneWithOptionWith[T any](
 	ctx context.Context, q Querier, fn RowToFunc[T], sql string, opts *QueryOptions, args ...Parameter,
 ) (T, error) {
 	var zero T
-	for v, err := range QueryIterWithOptionWith(ctx, q, fn, sql, opts, args...) {
-		if err != nil {
+	rows, err := q.QueryWithOption(ctx, sql, opts, args...)
+	if err != nil {
+		return zero, err
+	}
+	defer rows.Close()
+
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
 			return zero, err
 		}
-		return v, nil
+		return zero, ErrNoRows
 	}
-	return zero, ErrNoRows
+
+	value, err := fn(rows)
+	if err != nil {
+		return zero, err
+	}
+
+	rows.Close() // it reads the rest of the result, which can be an error
+	if err := rows.Err(); err != nil {
+		return zero, err
+	}
+	return value, nil
 }
 
 // QueryOne returns the first row as T. Returns ErrNoRows if no rows found.
