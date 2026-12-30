@@ -72,6 +72,9 @@ func (c *Array2[T]) Row(row int) [][]T {
 // RowAny return the value of given row.
 // NOTE: Row number start from zero
 func (c *Array2[T]) RowAny(row int) any {
+	if list, ok := c.decimalList(row, false); ok {
+		return list
+	}
 	return c.Row(row)
 }
 
@@ -84,6 +87,10 @@ func (c *Array2[T]) Scan(row int, dest any) error {
 		}
 		return nil
 	case *any:
+		if list, ok := c.decimalList(row, false); ok {
+			*d = list
+			return nil
+		}
 		*d = c.scanRow(row)
 		return nil
 	case sql.Scanner:

@@ -281,8 +281,8 @@ func TestTupleOfCustomColumnScan(t *testing.T) {
 	require.NoError(t, c.AppendAny(row{types.Decimal64(123), int64(2), []any{"a"}}))
 	var got row
 	require.NoError(t, c.Scan(0, &got))
-	assert.Equal(t, row{1.23, int64(200), []any{"a"}}, got)
-	assert.Equal(t, row{types.Decimal64(123), int64(2), []any{"a"}}, c.Row(0))
+	assert.Equal(t, row{types.NewDecimal(123, 2), int64(200), []any{"a"}}, got)
+	assert.Equal(t, row{types.NewDecimal(123, 2), int64(2), []any{"a"}}, c.Row(0))
 }
 
 // A list or map of a custom column leaves out a refused row, also on its own.
@@ -315,7 +315,7 @@ func TestTupleOfCustomColumnAndDecimal(t *testing.T) {
 	c := column.NewTupleOf[row](column.New[int64](),
 		price,
 		labels{column.NewVariant(column.NewString())})
-	want := row{1, 1.23, "label a"}
+	want := row{1, types.NewDecimal(123, 2), "label a"}
 	require.NoError(t, c.AppendAny(row{1, types.Decimal64(123), "a"}))
 	for _, bad := range []row{{2, 1.5, "a"}, {2, "b", 1.5}} {
 		require.ErrorContains(t, c.AppendAny(bad), "could not append field")

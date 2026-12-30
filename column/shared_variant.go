@@ -62,6 +62,9 @@ func (c *SharedVariant) Scan(row int, dest any) error {
 		*d = v
 		return nil
 	case sql.Scanner:
+		if decimal, ok := v.(types.Decimal); ok {
+			v = decimal.String() // as from a column of a Decimal
+		}
 		return d.Scan(v)
 	}
 	if rv := reflect.ValueOf(dest); rv.Kind() == reflect.Pointer && !rv.IsNil() {
@@ -231,7 +234,7 @@ type sharedDateTime64 struct {
 	ticks types.DateTime64
 }
 
-// sharedDecimal is a Decimal of at most 18 digits, and its value as plainShared has it.
+// sharedDecimal is a Decimal of at most 18 digits, and its digits as a Decimal32 or Decimal64.
 type sharedDecimal struct {
 	types.Decimal
 	plain any
@@ -239,10 +242,10 @@ type sharedDecimal struct {
 
 // valueFor returns the value for a destination of type t.
 func (d sharedDecimal) valueFor(t reflect.Type) any {
-	switch t {
-	case scaledDecimalType:
+	switch {
+	case t == scaledDecimalType, t.Kind() == reflect.Interface:
 		return d.Decimal
-	case reflect.TypeFor[float64]():
+	case t == reflect.TypeFor[float64]():
 		return d.Value.Float64(d.Scale)
 	}
 	return d.plain
@@ -734,8 +737,11 @@ func (r *sharedReader) readUncharged(t *sharedType) (any, error) {
 		if r.ticks && (t.idx == helper.BinaryTypeIndexDateTime64UTC || t.idx == helper.BinaryTypeIndexDateTime64WithTimezone) {
 			return sharedDateTime64{time: v.(time.Time), ticks: types.DateTime64(binary.LittleEndian.Uint64(d))}, nil
 		}
-		if d, ok := sharedDecimalOf(v, t); ok && r.ticks {
-			return d, nil
+		if d, ok := sharedDecimalOf(v, t); ok {
+			if r.ticks {
+				return d, nil
+			}
+			return d.Decimal, nil
 		}
 		return v, nil
 	}
@@ -1180,10 +1186,8 @@ func (r *sharedReader) appendJSON(t *sharedType, ignoreDoubleQuotes bool, b []by
 			return append(b, "null"...), nil
 		}
 		return strconv.AppendFloat(b, v, 'f', -1, 64), nil
-	case types.Decimal32:
-		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.Append(int(t.scale), b) }), nil
-	case types.Decimal64:
-		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.Append(int(t.scale), b) }), nil
+	case types.Decimal:
+		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.Value.Append(v.Scale, b) }), nil
 	case types.Decimal128:
 		return appendQuoted(b, ignoreDoubleQuotes, func(b []byte) []byte { return v.Append(int(t.scale), b) }), nil
 	case types.Decimal256:

@@ -82,6 +82,9 @@ func (c *BaseNullable[T]) Row(i int) T {
 
 // Append value for insert
 func (c *BaseNullable[T]) RowAny(i int) any {
+	if c.isDecimal() {
+		return c.decimalAtP(i)
+	}
 	return c.RowP(i)
 }
 
@@ -103,7 +106,7 @@ func (c *BaseNullable[T]) Scan(row int, dest any) error {
 		if c.RowIsNil(row) {
 			return scanNull(dest)
 		}
-		*d = c.Row(row)
+		*d = c.dataColumn.RowAny(row)
 		return nil
 	case *types.Decimal, **types.Decimal:
 		if c.RowIsNil(row) {
@@ -114,7 +117,7 @@ func (c *BaseNullable[T]) Scan(row int, dest any) error {
 		if c.RowIsNil(row) {
 			return scanNull(dest)
 		}
-		return d.Scan(c.Row(row))
+		return c.dataColumn.Scan(row, d)
 	}
 
 	return ErrScanType{
@@ -162,13 +165,17 @@ func (c *BaseNullable[T]) Append(v T) {
 }
 
 func (c *BaseNullable[T]) canAppend(value any) bool {
-	switch value.(type) {
+	switch v := value.(type) {
 	case nil:
 		return true
 	case T:
 		return true
 	case *T:
 		return true
+	case types.Decimal:
+		return c.dataColumn.canAppend(v)
+	case *types.Decimal:
+		return v == nil || c.dataColumn.canAppend(*v)
 	}
 	return false
 }

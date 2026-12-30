@@ -85,6 +85,14 @@ func (c *nestedArray) readRow(p unsafe.Pointer, t reflect.Type, row int, scan bo
 }
 
 func (c *nestedArray) rowAny(row int, scan bool) any {
+	if c.hasDecimals() {
+		item := c.row
+		for item.Kind() == reflect.Slice {
+			item = item.Elem()
+		}
+		list, _ := c.decimalList(row, item.Kind() == reflect.Pointer)
+		return list
+	}
 	start, n := c.rowStart(row), c.rowStart(row+1)-c.rowStart(row)
 	if n == 0 {
 		return reflect.Zero(c.row).Interface()

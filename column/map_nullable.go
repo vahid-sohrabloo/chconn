@@ -75,6 +75,24 @@ func (c *MapNullable[T, V]) RowP(row int) map[T]*V {
 	return val
 }
 
+// RowAny returns the row as RowP does: a NULL is a nil *V, and not the zero value.
+func (c *MapNullable[K, V]) RowAny(row int) any {
+	return c.RowP(row)
+}
+
+// Scan scans a row. An any gets a map[K]*V, as from RowAny.
+func (c *MapNullable[K, V]) Scan(row int, dest any) error {
+	switch d := dest.(type) {
+	case *map[K]*V:
+		*d = c.scanRowPAny(row).(map[K]*V)
+		return nil
+	case *any:
+		*d = c.scanRowPAny(row)
+		return nil
+	}
+	return c.Map.Scan(row, dest)
+}
+
 // scanRowPAny is RowP, with the zero value for a NULL inside a key.
 func (c *MapNullable[K, V]) scanRowPAny(row int) any {
 	if c.keys.nulls == nil || c.rowLen(row) == 0 {

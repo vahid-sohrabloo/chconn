@@ -380,8 +380,7 @@ func (c *TupleOf[T]) RowAny(row int) any {
 // Scan scans the row into dest: a *T, or what [Tuple.Scan] takes.
 //
 // In a *T, a field that can hold an any gets what Scan of its column gives, or its
-// error. Row gives what Row of the column does: a Decimal in a Variant is a
-// [types.Decimal64] and not a float64, and a Dynamic value that cannot be read is
+// error. Row gives what Row of the column does: a Dynamic value that cannot be read is
 // nil.
 func (c *TupleOf[T]) Scan(row int, dest any) error {
 	if isNilPointer(dest) {

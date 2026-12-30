@@ -99,7 +99,12 @@ func (c *Base[T]) Row(row int) T {
 
 // RowAny return the value of given row.
 // NOTE: Row number start from zero
+//
+// A Decimal of at most 18 digits is a types.Decimal, which has its scale.
 func (c *Base[T]) RowAny(row int) any {
+	if c.isDecimal() {
+		return c.decimalAt(row)
+	}
 	return c.Row(row)
 }
 
@@ -121,6 +126,10 @@ func (c *Base[T]) SetAt(row int, v T) {
 func (c *Base[T]) canAppend(value any) bool {
 	if _, ok := value.(T); ok {
 		return true
+	}
+	if d, ok := value.(types.Decimal); ok {
+		_, err := c.fromDecimal(d)
+		return err == nil
 	}
 	v := reflect.ValueOf(value)
 	return v.Kind() == c.kind && v.Type().ConvertibleTo(c.rtype) && !c.losesScale(value)
@@ -176,6 +185,9 @@ func markInVariant(col ColumnCore) {
 }
 
 func (c *Base[T]) appendsExactly(value any) bool {
+	if d, ok := value.(types.Decimal); ok {
+		return c.isDecimal() && d.Scale == c.getDecimalScale() && c.canAppend(value)
+	}
 	_, ok := value.(T)
 	return ok
 }
@@ -184,6 +196,14 @@ func (c *Base[T]) appendsExactly(value any) bool {
 // Returns an error if the value cannot be converted to the column's type.
 func (c *Base[T]) AppendAny(value any) error {
 	if v, ok := value.(T); ok {
+		c.Append(v)
+		return nil
+	}
+	if d, ok := value.(types.Decimal); ok {
+		v, err := c.fromDecimal(d)
+		if err != nil {
+			return err
+		}
 		c.Append(v)
 		return nil
 	}
