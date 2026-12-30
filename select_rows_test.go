@@ -54,103 +54,14 @@ func TestRowScannerErrorIsFatalToRows(t *testing.T) {
 	require.EqualError(t, err, "foo")
 }
 
-func TestForEachRow(t *testing.T) {
-	t.Parallel()
-
+func TestQueryAllWith(t *testing.T) {
 	conn := getConnection(t)
-
-	var actualResults []any
-
-	rows, _ := conn.Query(
-		context.Background(),
-		"select number, number * 2 from system.numbers where number > 0 limit {n: UInt32}",
-		IntParameter("n", 3),
-	)
-	var a, b uint64
-	err := ForEachRow(rows, []any{&a, &b}, func() error {
-		actualResults = append(actualResults, []any{a, b})
-		return nil
-	})
-	require.NoError(t, err)
-
-	expectedResults := []any{
-		[]any{uint64(1), uint64(2)},
-		[]any{uint64(2), uint64(4)},
-		[]any{uint64(3), uint64(6)},
-	}
-	require.Equal(t, expectedResults, actualResults)
-}
-
-func TestForEachRowScanError(t *testing.T) {
-	t.Parallel()
-
-	var actualResults []any
-	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		"select 'foo', 'bar' from system.numbers where number > 0 limit {n: UInt32}",
-		IntParameter("n", 3),
-	)
-	var a, b uint64
-	err := ForEachRow(rows, []any{&a, &b}, func() error {
-		actualResults = append(actualResults, []any{a, b})
-		return nil
-	})
-	require.EqualError(t, err, "can't scan into dest[0]: cannot scan type '*string' into dest type '*uint64'")
-}
-
-func TestForEachRowAbort(t *testing.T) {
-	t.Parallel()
-
-	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		"select number, number * 2 from system.numbers where number > 0 limit {n: UInt32}",
-		IntParameter("n", 3),
-	)
-	var a, b uint64
-	err := ForEachRow(rows, []any{&a, &b}, func() error {
-		return errors.New("abort")
-	})
-	require.EqualError(t, err, "abort")
-}
-
-func ExampleForEachRow() {
-	conn, err := Connect(context.Background(), os.Getenv("CHX_TEST_TCP_CONN_STRING"))
-	if err != nil {
-		fmt.Printf("Unable to establish connection: %v", err)
-		return
-	}
-
-	rows, _ := conn.Query(
-		context.Background(),
-		"select number, number * 2 from system.numbers where number > 0 limit {n: UInt32}",
-		IntParameter("n", 3),
-	)
-	var a, b uint64
-	err = ForEachRow(rows, []any{&a, &b}, func() error {
-		fmt.Printf("%v, %v\n", a, b)
-		return nil
-	})
-	if err != nil {
-		fmt.Printf("ForEachRow error: %v", err)
-		return
-	}
-
-	// Output:
-	// 1, 2
-	// 2, 4
-	// 3, 6
-}
-
-func TestCollectRows(t *testing.T) {
-	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select toInt32(number) from system.numbers limit 100`)
-	numbers, err := CollectRows(rows, func(row CollectableRow) (int32, error) {
+	numbers, err := QueryAllWith(context.Background(), conn, func(row CollectableRow) (int32, error) {
 		var n int32
 		err := row.Scan(&n)
 		return n, err
-	})
+	},
+		`select toInt32(number) from system.numbers limit 100`)
 	require.NoError(t, err)
 
 	assert.Len(t, numbers, 100)
@@ -159,113 +70,84 @@ func TestCollectRows(t *testing.T) {
 	}
 }
 
-// This example uses CollectRows with a manually written collector function. In most cases RowTo, RowToAddrOf,
-// RowToStructByPos, RowToAddrOfStructByPos, or another generic function would be used.
-func ExampleCollectRows() {
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-
-	conn, err := Connect(ctx, os.Getenv("CHX_TEST_TCP_CONN_STRING"))
-	if err != nil {
-		fmt.Printf("Unable to establish connection: %v", err)
-		return
-	}
-
-	rows, _ := conn.Query(context.Background(), `select toInt32(number) from system.numbers where number > 0 limit 5`)
-	numbers, err := CollectRows(rows, func(row CollectableRow) (int32, error) {
-		var n int32
-		err := row.Scan(&n)
-		return n, err
-	})
-	if err != nil {
-		fmt.Printf("CollectRows error: %v", err)
-		return
-	}
-
-	fmt.Println(numbers)
-
-	// Output:
-	// [1 2 3 4 5]
-}
-
-func TestCollectOneRow(t *testing.T) {
+func TestQueryOneWith(t *testing.T) {
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select toInt32(42)`)
-	n, err := CollectOneRow(rows, func(row CollectableRow) (int32, error) {
+	n, err := QueryOneWith(context.Background(), conn, func(row CollectableRow) (int32, error) {
 		var n int32
 		err := row.Scan(&n)
 		return n, err
-	})
+	},
+		`select toInt32(42)`)
 	assert.NoError(t, err)
 	assert.Equal(t, int32(42), n)
 }
 
-func TestCollectOneRowNotFound(t *testing.T) {
+func TestQueryOneWithNotFound(t *testing.T) {
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select toInt32(42) where false`)
-	n, err := CollectOneRow(rows, func(row CollectableRow) (int32, error) {
+	n, err := QueryOneWith(context.Background(), conn, func(row CollectableRow) (int32, error) {
 		var n int32
 		err := row.Scan(&n)
 		return n, err
-	})
+	},
+		`select toInt32(42) where false`)
 	assert.ErrorIs(t, err, ErrNoRows)
 	assert.Equal(t, int32(0), n)
 }
 
-func TestCollectOneRowIgnoresExtraRows(t *testing.T) {
+func TestQueryOneWithIgnoresExtraRows(t *testing.T) {
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select toInt32(number) from system.numbers where number >= 42 limit 100`)
-	n, err := CollectOneRow(rows, func(row CollectableRow) (int32, error) {
+	n, err := QueryOneWith(context.Background(), conn, func(row CollectableRow) (int32, error) {
 		var n int32
 		err := row.Scan(&n)
 		return n, err
-	})
+	},
+		`select toInt32(number) from system.numbers where number >= 42 limit 100`)
 	require.NoError(t, err)
 
 	assert.NoError(t, err)
 	assert.Equal(t, int32(42), n)
 }
 
-func TestCollectExactlyOneRow(t *testing.T) {
+func TestQueryExactlyOneWith(t *testing.T) {
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select toInt32(42)`)
-	n, err := CollectExactlyOneRow(rows, func(row CollectableRow) (int32, error) {
+	n, err := QueryExactlyOneWith(context.Background(), conn, func(row CollectableRow) (int32, error) {
 		var n int32
 		err := row.Scan(&n)
 		return n, err
-	})
+	},
+		`select toInt32(42)`)
 	assert.NoError(t, err)
 	assert.Equal(t, int32(42), n)
 }
 
-func TestCollectExactlyOneRowNotFound(t *testing.T) {
+func TestQueryExactlyOneWithNotFound(t *testing.T) {
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select toInt32(42) where false`)
-	n, err := CollectExactlyOneRow(rows, func(row CollectableRow) (int32, error) {
+	n, err := QueryExactlyOneWith(context.Background(), conn, func(row CollectableRow) (int32, error) {
 		var n int32
 		err := row.Scan(&n)
 		return n, err
-	})
+	},
+		`select toInt32(42) where false`)
 	assert.ErrorIs(t, err, ErrNoRows)
 	assert.Equal(t, int32(0), n)
 }
 
-func TestCollectExactlyOneRowExtraRows(t *testing.T) {
+func TestQueryExactlyOneWithTooMany(t *testing.T) {
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select toInt32(number) from system.numbers where number > 41 limit 100`)
-	n, err := CollectExactlyOneRow(rows, func(row CollectableRow) (int32, error) {
+	n, err := QueryExactlyOneWith(context.Background(), conn, func(row CollectableRow) (int32, error) {
 		var n int32
 		err := row.Scan(&n)
 		return n, err
-	})
+	},
+		`select toInt32(number) from system.numbers where number > 41 limit 100`)
 	assert.ErrorIs(t, err, ErrTooManyRows)
 	assert.Equal(t, int32(0), n)
 }
 
 func TestRowTo(t *testing.T) {
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select toInt32(number) from system.numbers limit 100`)
-	numbers, err := CollectRows(rows, RowTo[int32])
+	numbers, err := QueryAllWith(context.Background(), conn, RowTo[int32],
+		`select toInt32(number) from system.numbers limit 100`)
 	require.NoError(t, err)
 
 	assert.Len(t, numbers, 100)
@@ -281,10 +163,10 @@ func ExampleRowTo() {
 		return
 	}
 
-	rows, _ := conn.Query(context.Background(), `select toInt32(number) from system.numbers where number > 0 limit 5`)
-	numbers, err := CollectRows(rows, RowTo[int32])
+	numbers, err := QueryAllWith(context.Background(), conn, RowTo[int32],
+		`select toInt32(number) from system.numbers where number > 0 limit 5`)
 	if err != nil {
-		fmt.Printf("CollectRows error: %v", err)
+		fmt.Printf("query error: %v", err)
 		return
 	}
 
@@ -294,51 +176,10 @@ func ExampleRowTo() {
 	// [1 2 3 4 5]
 }
 
-func TestRowToAddrOf(t *testing.T) {
-	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select toInt32(number) from system.numbers limit 100`)
-	numbers, err := CollectRows(rows, RowToAddrOf[int32])
-	require.NoError(t, err)
-
-	assert.Len(t, numbers, 100)
-	for i := range numbers {
-		assert.Equal(t, int32(i), *numbers[i])
-	}
-}
-
-func ExampleRowToAddrOf() {
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-
-	conn, err := Connect(ctx, os.Getenv("CHX_TEST_TCP_CONN_STRING"))
-	if err != nil {
-		fmt.Printf("Unable to establish connection: %v", err)
-		return
-	}
-
-	rows, _ := conn.Query(context.Background(), `select toInt32(number) from system.numbers where number > 0 limit 5`)
-	pNumbers, err := CollectRows(rows, RowToAddrOf[int32])
-	if err != nil {
-		fmt.Printf("CollectRows error: %v", err)
-		return
-	}
-
-	for _, p := range pNumbers {
-		fmt.Println(*p)
-	}
-
-	// Output:
-	// 1
-	// 2
-	// 3
-	// 4
-	// 5
-}
-
 func TestRowToMap(t *testing.T) {
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select 'Joe' as name, toInt32(number) as age from system.numbers limit 10`)
-	slice, err := CollectRows(rows, RowToMap)
+	slice, err := QueryAllWith(context.Background(), conn, RowToMap,
+		`select 'Joe' as name, toInt32(number) as age from system.numbers limit 10`)
 	require.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -348,15 +189,15 @@ func TestRowToMap(t *testing.T) {
 	}
 }
 
-func TestRowToStructByPos(t *testing.T) {
+func TestRowToByPos(t *testing.T) {
 	type person struct {
 		Name string
 		Age  int32
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select 'Joe' as name, toInt32(number) as age from system.numbers limit 10`)
-	slice, err := CollectRows(rows, RowToStructByPos[person])
+	slice, err := QueryAllWith(context.Background(), conn, RowToByPos[person],
+		`select 'Joe' as name, toInt32(number) as age from system.numbers limit 10`)
 	require.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -366,15 +207,15 @@ func TestRowToStructByPos(t *testing.T) {
 	}
 }
 
-func TestRowToStructByPosIgnoredField(t *testing.T) {
+func TestRowToByPosIgnoredField(t *testing.T) {
 	type person struct {
 		Name string
 		Age  int32 `db:"-"`
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(), `select 'Joe' as name from system.numbers limit 10`)
-	slice, err := CollectRows(rows, RowToStructByPos[person])
+	slice, err := QueryAllWith(context.Background(), conn, RowToByPos[person],
+		`select 'Joe' as name from system.numbers limit 10`)
 	require.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -383,7 +224,7 @@ func TestRowToStructByPosIgnoredField(t *testing.T) {
 	}
 }
 
-func TestRowToStructByPosEmbeddedStruct(t *testing.T) {
+func TestRowToByPosEmbeddedStruct(t *testing.T) {
 	type Name struct {
 		First string
 		Last  string
@@ -395,11 +236,8 @@ func TestRowToStructByPosEmbeddedStruct(t *testing.T) {
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	slice, err := CollectRows(rows, RowToStructByPos[person])
+	slice, err := QueryAllWith(context.Background(), conn, RowToByPos[person],
+		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`)
 	require.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -410,7 +248,7 @@ func TestRowToStructByPosEmbeddedStruct(t *testing.T) {
 	}
 }
 
-func TestRowToStructByPosMultipleEmbeddedStruct(t *testing.T) {
+func TestRowToByPosMultipleEmbeddedStruct(t *testing.T) {
 	type Sandwich struct {
 		Bread string
 		Salad string
@@ -425,11 +263,8 @@ func TestRowToStructByPosMultipleEmbeddedStruct(t *testing.T) {
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'Baguette' as bread, 'Lettuce' as salad, toInt32(number) as drink_ml from system.numbers  limit 10`,
-	)
-	slice, err := CollectRows(rows, RowToStructByPos[meal])
+	slice, err := QueryAllWith(context.Background(), conn, RowToByPos[meal],
+		`select 'Baguette' as bread, 'Lettuce' as salad, toInt32(number) as drink_ml from system.numbers  limit 10`)
 	require.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -440,7 +275,7 @@ func TestRowToStructByPosMultipleEmbeddedStruct(t *testing.T) {
 	}
 }
 
-func TestRowToStructByPosEmbeddedUnexportedStruct(t *testing.T) {
+func TestRowToByPosEmbeddedUnexportedStruct(t *testing.T) {
 	type name struct {
 		First string
 		Last  string
@@ -452,11 +287,8 @@ func TestRowToStructByPosEmbeddedUnexportedStruct(t *testing.T) {
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	slice, err := CollectRows(rows, RowToStructByPos[person])
+	slice, err := QueryAllWith(context.Background(), conn, RowToByPos[person],
+		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`)
 	require.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -468,7 +300,7 @@ func TestRowToStructByPosEmbeddedUnexportedStruct(t *testing.T) {
 }
 
 // Pointer to struct is not supported. But check that we don't panic.
-func TestRowToStructByPosEmbeddedPointerToStruct(t *testing.T) {
+func TestRowToByPosEmbeddedPointerToStruct(t *testing.T) {
 	type Name struct {
 		First string
 		Last  string
@@ -480,15 +312,12 @@ func TestRowToStructByPosEmbeddedPointerToStruct(t *testing.T) {
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	_, err := CollectRows(rows, RowToStructByPos[person])
+	_, err := QueryAllWith(context.Background(), conn, RowToByPos[person],
+		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`)
 	require.EqualError(t, err, "got 3 values, but dst struct has only 2 fields")
 }
 
-func ExampleRowToStructByPos() {
+func ExampleRowToByPos() {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
@@ -528,14 +357,11 @@ insert into products (id, name, price) values
 		Price int32
 	}
 
-	rows, _ := conn.Query(
-		context.Background(),
+	products, err := QueryAllWith(context.Background(), conn, RowToByPos[product],
 		"select * from products where price < {price: Int32} order by price desc",
-		IntParameter("price", 12),
-	)
-	products, err := CollectRows(rows, RowToStructByPos[product])
+		IntParameter("price", 12))
 	if err != nil {
-		fmt.Printf("CollectRows error: %v", err)
+		fmt.Printf("query error: %v", err)
 		return
 	}
 
@@ -549,28 +375,7 @@ insert into products (id, name, price) values
 	// Soft Drink: $3
 }
 
-func TestRowToAddrOfStructPos(t *testing.T) {
-	type person struct {
-		Name string
-		Age  int32
-	}
-
-	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'Joe' as name, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	slice, err := CollectRows(rows, RowToAddrOfStructByPos[person])
-	require.NoError(t, err)
-
-	assert.Len(t, slice, 10)
-	for i := range slice {
-		assert.Equal(t, "Joe", slice[i].Name)
-		assert.EqualValues(t, i, slice[i].Age)
-	}
-}
-
-func TestRowToStructByName(t *testing.T) {
+func TestRowToByName(t *testing.T) {
 	type person struct {
 		Last  string
 		First string
@@ -578,11 +383,8 @@ func TestRowToStructByName(t *testing.T) {
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'John' as first, 'Smith' as last, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	slice, err := CollectRows(rows, RowToStructByName[person])
+	slice, err := QueryAllWith(context.Background(), conn, RowTo[person],
+		`select 'John' as first, 'Smith' as last, toInt32(number) as age from system.numbers  limit 10`)
 	assert.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -593,24 +395,18 @@ func TestRowToStructByName(t *testing.T) {
 	}
 
 	// check missing fields in a returned row
-	rows, _ = conn.Query(
-		context.Background(),
-		`select 'Smith' as last, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	_, err = CollectRows(rows, RowToStructByName[person])
+	_, err = QueryAllWith(context.Background(), conn, RowTo[person],
+		`select 'Smith' as last, toInt32(number) as age from system.numbers  limit 10`)
 	assert.ErrorContains(t, err, "cannot find field First in returned row")
 
 	conn = getConnection(t)
 	// check missing field in a destination struct
-	rows, _ = conn.Query(
-		context.Background(),
-		`select 'John' as first, 'Smith' as last, toInt32(number) as age, null as ignore from system.numbers  limit 10`,
-	)
-	_, err = CollectRows(rows, RowToAddrOfStructByName[person])
+	_, err = QueryAllWith(context.Background(), conn, RowTo[person],
+		`select 'John' as first, 'Smith' as last, toInt32(number) as age, null as ignore from system.numbers  limit 10`)
 	assert.ErrorContains(t, err, "struct doesn't have corresponding row field ignore")
 }
 
-func TestRowToStructByNameEmbeddedStruct(t *testing.T) {
+func TestRowToByNameEmbeddedStruct(t *testing.T) {
 	type Name struct {
 		Last  string `db:"last_name"`
 		First string `db:"first_name"`
@@ -623,11 +419,8 @@ func TestRowToStructByNameEmbeddedStruct(t *testing.T) {
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	slice, err := CollectRows(rows, RowToStructByName[person])
+	slice, err := QueryAllWith(context.Background(), conn, RowTo[person],
+		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`)
 	assert.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -638,22 +431,18 @@ func TestRowToStructByNameEmbeddedStruct(t *testing.T) {
 	}
 
 	// check missing fields in a returned row
-	rows, _ = conn.Query(context.Background(),
-		`select 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	_, err = CollectRows(rows, RowToStructByName[person])
+	_, err = QueryAllWith(context.Background(), conn, RowTo[person],
+		`select 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`)
 	assert.ErrorContains(t, err, "cannot find field first_name in returned row")
 
 	conn = getConnection(t)
 	// check missing field in a destination struct
-	rows, _ = conn.Query(context.Background(),
-		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age, null as ignore from system.numbers  limit 10`,
-	)
-	_, err = CollectRows(rows, RowToAddrOfStructByName[person])
+	_, err = QueryAllWith(context.Background(), conn, RowTo[person],
+		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age, null as ignore from system.numbers  limit 10`)
 	assert.ErrorContains(t, err, "struct doesn't have corresponding row field ignore")
 }
 
-func ExampleRowToStructByName() {
+func ExampleRowTo_struct() {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
@@ -694,13 +483,11 @@ create temporary table products (
 		Price int32
 	}
 
-	rows, _ := conn.Query(ctx,
+	products, err := QueryAllWith(ctx, conn, RowTo[product],
 		"select * from products where price < {price: Int32} order by price desc",
-		IntParameter("price", 12),
-	)
-	products, err := CollectRows(rows, RowToStructByName[product])
+		IntParameter("price", 12))
 	if err != nil {
-		fmt.Printf("CollectRows error: %v", err)
+		fmt.Printf("query error: %v", err)
 		return
 	}
 
@@ -714,7 +501,7 @@ create temporary table products (
 	// Soft Drink: $3
 }
 
-func TestRowToStructByNameLax(t *testing.T) {
+func TestRowToLax(t *testing.T) {
 	type person struct {
 		Last   string
 		First  string
@@ -723,10 +510,8 @@ func TestRowToStructByNameLax(t *testing.T) {
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(context.Background(),
-		`select 'John' as first, 'Smith' as last, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	slice, err := CollectRows(rows, RowToStructByNameLax[person])
+	slice, err := QueryAllWith(context.Background(), conn, RowToLax[person],
+		`select 'John' as first, 'Smith' as last, toInt32(number) as age from system.numbers  limit 10`)
 	assert.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -737,10 +522,8 @@ func TestRowToStructByNameLax(t *testing.T) {
 	}
 
 	// check missing fields in a returned row
-	rows, _ = conn.Query(context.Background(),
-		`select 'John' as first, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	slice, err = CollectRows(rows, RowToStructByNameLax[person])
+	slice, err = QueryAllWith(context.Background(), conn, RowToLax[person],
+		`select 'John' as first, toInt32(number) as age from system.numbers  limit 10`)
 	assert.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -750,30 +533,24 @@ func TestRowToStructByNameLax(t *testing.T) {
 	}
 
 	// check extra fields in a returned row
-	rows, _ = conn.Query(context.Background(),
-		`select 'John' as first, 'Smith' as last, toInt32(number) as age, null as ignore from system.numbers  limit 10`,
-	)
-	_, err = CollectRows(rows, RowToAddrOfStructByNameLax[person])
+	_, err = QueryAllWith(context.Background(), conn, RowToLax[person],
+		`select 'John' as first, 'Smith' as last, toInt32(number) as age, null as ignore from system.numbers  limit 10`)
 	assert.ErrorContains(t, err, "struct doesn't have corresponding row field ignore")
 
 	conn = getConnection(t)
 	// check missing fields in a destination struct
-	rows, _ = conn.Query(context.Background(),
-		`select 'Smith' as last, 'D.' as middle, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	_, err = CollectRows(rows, RowToAddrOfStructByNameLax[person])
+	_, err = QueryAllWith(context.Background(), conn, RowToLax[person],
+		`select 'Smith' as last, 'D.' as middle, toInt32(number) as age from system.numbers  limit 10`)
 	assert.ErrorContains(t, err, "struct doesn't have corresponding row field middle")
 
 	conn = getConnection(t)
 	// check ignored fields in a destination struct
-	rows, _ = conn.Query(context.Background(),
-		`select 'Smith' as last, toInt32(number) as age, null as ignore from system.numbers  limit 10`,
-	)
-	_, err = CollectRows(rows, RowToAddrOfStructByNameLax[person])
+	_, err = QueryAllWith(context.Background(), conn, RowToLax[person],
+		`select 'Smith' as last, toInt32(number) as age, null as ignore from system.numbers  limit 10`)
 	assert.ErrorContains(t, err, "struct doesn't have corresponding row field ignore")
 }
 
-func TestRowToStructByNameLaxEmbeddedStruct(t *testing.T) {
+func TestRowToLaxEmbeddedStruct(t *testing.T) {
 	type Name struct {
 		Last  string `db:"last_name"`
 		First string `db:"first_name"`
@@ -786,11 +563,8 @@ func TestRowToStructByNameLaxEmbeddedStruct(t *testing.T) {
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	slice, err := CollectRows(rows, RowToStructByNameLax[person])
+	slice, err := QueryAllWith(context.Background(), conn, RowToLax[person],
+		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age from system.numbers  limit 10`)
 	assert.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -801,11 +575,8 @@ func TestRowToStructByNameLaxEmbeddedStruct(t *testing.T) {
 	}
 
 	// check missing fields in a returned row
-	rows, _ = conn.Query(
-		context.Background(),
-		`select 'John' as first_name, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	slice, err = CollectRows(rows, RowToStructByNameLax[person])
+	slice, err = QueryAllWith(context.Background(), conn, RowToLax[person],
+		`select 'John' as first_name, toInt32(number) as age from system.numbers  limit 10`)
 	assert.NoError(t, err)
 
 	assert.Len(t, slice, 10)
@@ -815,32 +586,24 @@ func TestRowToStructByNameLaxEmbeddedStruct(t *testing.T) {
 	}
 
 	// check extra fields in a returned row
-	rows, _ = conn.Query(
-		context.Background(),
-		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age, null as ignore from system.numbers  limit 10`,
-	)
-	_, err = CollectRows(rows, RowToAddrOfStructByNameLax[person])
+	_, err = QueryAllWith(context.Background(), conn, RowToLax[person],
+		`select 'John' as first_name, 'Smith' as last_name, toInt32(number) as age, null as ignore from system.numbers  limit 10`)
 	assert.ErrorContains(t, err, "struct doesn't have corresponding row field ignore")
 	conn = getConnection(t)
 	// check missing fields in a destination struct
-	rows, _ = conn.Query(
-		context.Background(),
-		`select 'Smith' as last_name, 'D.' as middle_name, toInt32(number) as age from system.numbers  limit 10`,
-	)
-	_, err = CollectRows(rows, RowToAddrOfStructByNameLax[person])
+	_, err = QueryAllWith(context.Background(), conn, RowToLax[person],
+		`select 'Smith' as last_name, 'D.' as middle_name, toInt32(number) as age from system.numbers  limit 10`)
 	assert.ErrorContains(t, err, "struct doesn't have corresponding row field middle_name")
 
 	conn = getConnection(t)
 
 	// check ignored fields in a destination struct
-	rows, _ = conn.Query(
-		context.Background(),
+	_, err = QueryAllWith(context.Background(), conn, RowToLax[person],
 		`select 'Smith' as last_name, toInt32(number) as age, null as ignore from system.numbers  limit 10`)
-	_, err = CollectRows(rows, RowToAddrOfStructByNameLax[person])
 	assert.ErrorContains(t, err, "struct doesn't have corresponding row field ignore")
 }
 
-func ExampleRowToStructByNameLax() {
+func ExampleRowToLax() {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
@@ -880,12 +643,11 @@ create temporary table products (
 		Price int32
 	}
 
-	rows, _ := conn.Query(context.Background(),
+	products, err := QueryAllWith(context.Background(), conn, RowToLax[product],
 		"select * from products where price < {price: Int32} order by price desc",
 		IntParameter("price", 12))
-	products, err := CollectRows(rows, RowToStructByNameLax[product])
 	if err != nil {
-		fmt.Printf("CollectRows error: %v", err)
+		fmt.Printf("query error: %v", err)
 		return
 	}
 
@@ -907,11 +669,8 @@ func TestRowToAutoStruct(t *testing.T) {
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'John' as first, 'Smith' as last, toInt32(number) as age from system.numbers limit 10`,
-	)
-	slice, err := CollectRows(rows, RowTo[person])
+	slice, err := QueryAllWith(context.Background(), conn, RowTo[person],
+		`select 'John' as first, 'Smith' as last, toInt32(number) as age from system.numbers limit 10`)
 	assert.NoError(t, err)
 	assert.Len(t, slice, 10)
 	for i := range slice {
@@ -923,11 +682,8 @@ func TestRowToAutoStruct(t *testing.T) {
 
 func TestRowToAutoMap(t *testing.T) {
 	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'Joe' as name, toInt32(number) as age from system.numbers limit 10`,
-	)
-	slice, err := CollectRows(rows, RowTo[map[string]any])
+	slice, err := QueryAllWith(context.Background(), conn, RowTo[map[string]any],
+		`select 'Joe' as name, toInt32(number) as age from system.numbers limit 10`)
 	require.NoError(t, err)
 	assert.Len(t, slice, 10)
 	for i := range slice {
@@ -936,27 +692,7 @@ func TestRowToAutoMap(t *testing.T) {
 	}
 }
 
-func TestRowToByPos(t *testing.T) {
-	type person struct {
-		Name string
-		Age  int32
-	}
-
-	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'Joe' as name, toInt32(number) as age from system.numbers limit 10`,
-	)
-	slice, err := CollectRows(rows, RowToByPos[person])
-	require.NoError(t, err)
-	assert.Len(t, slice, 10)
-	for i := range slice {
-		assert.Equal(t, "Joe", slice[i].Name)
-		assert.EqualValues(t, i, slice[i].Age)
-	}
-}
-
-func TestRowToLax(t *testing.T) {
+func TestRowToLaxIgnoredField(t *testing.T) {
 	type person struct {
 		Last  string
 		First string
@@ -965,11 +701,8 @@ func TestRowToLax(t *testing.T) {
 	}
 
 	conn := getConnection(t)
-	rows, _ := conn.Query(
-		context.Background(),
-		`select 'John' as first, 'Smith' as last, toInt32(number) as age from system.numbers limit 10`,
-	)
-	slice, err := CollectRows(rows, RowToLax[person])
+	slice, err := QueryAllWith(context.Background(), conn, RowToLax[person],
+		`select 'John' as first, 'Smith' as last, toInt32(number) as age from system.numbers limit 10`)
 	assert.NoError(t, err)
 	assert.Len(t, slice, 10)
 	for i := range slice {
@@ -1006,7 +739,7 @@ func TestScanNullRows(t *testing.T) {
 		assert.Equal(t, []string{"a longer value", "ab", "ab"}[i], string(r.B))
 	}
 	for name, fn := range map[string]RowToFunc[row]{
-		"RowTo": RowTo[row], "RowToByPos": RowToByPos[row], "RowToLax": RowToLax[row], "RowToStructByName": RowToStructByName[row],
+		"RowTo": RowTo[row], "RowToByPos": RowToByPos[row], "RowToLax": RowToLax[row],
 	} {
 		t.Run(name, func(t *testing.T) {
 			conn := getConnection(t)

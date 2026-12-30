@@ -177,7 +177,7 @@ type Conn interface {
 	//
 	// It is possible for a query to return one or more rows before encountering an error. In most cases the rows should be
 	// collected before processing rather than processed while receiving each row. This avoids the possibility of the
-	// application processing rows from a query that the server rejected. The CollectRows function is useful here.
+	// application processing rows from a query that the server rejected. The QueryAll function is useful here.
 	//
 	// NOTE: Only use this function for select queries (or any other queries that return rows).
 	Query(ctx context.Context, sql string, args ...Parameter) (Rows, error)

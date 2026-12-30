@@ -22,7 +22,7 @@ import (
 //
 // It is possible for a query to return one or more rows before encountering an error. In most cases the rows should be
 // collected before processing rather than processed while receiving each row. This avoids the possibility of the
-// application processing rows from a query that the server rejected. The CollectRows function is useful here.
+// application processing rows from a query that the server rejected. The QueryAll function is useful here.
 //
 // NOTE: Only use this function for select queries (or any other queries that return rows).
 func (ch *conn) Query(ctx context.Context, sql string, args ...Parameter) (Rows, error) {
@@ -86,7 +86,7 @@ type Rows interface {
 	// Conn.Query for details.
 	//
 	// For simpler error handling, consider using the higher-level
-	// CollectRows() and ForEachRow() helpers instead.
+	// QueryAll() and QueryIter() helpers instead.
 	Next() bool
 
 	// Scan reads the values from the current row into dest values positionally.
@@ -297,28 +297,6 @@ func (r *connRow) Columns() []column.ColumnCore {
 	return (*baseRows)(r).Columns()
 }
 
-// Deprecated: Use range QueryIter instead.
-// ForEachRow iterates through rows. For each row it scans into the elements of scans and calls fn. If any row
-// fails to scan or fn returns an error the query will be aborted and the error will be returned. Rows will be closed
-// when ForEachRow returns.
-func ForEachRow(rows Rows, scans []any, fn func() error) error {
-	defer rows.Close()
-
-	for rows.Next() {
-		err := rows.Scan(scans...)
-		if err != nil {
-			return err
-		}
-
-		err = fn()
-		if err != nil {
-			return err
-		}
-	}
-
-	return rows.Err()
-}
-
 // CollectableRow is the subset of Rows methods that a RowToFunc is allowed to call.
 type CollectableRow interface {
 	Scan(dest ...any) error
@@ -327,94 +305,6 @@ type CollectableRow interface {
 
 // RowToFunc is a function that scans or otherwise converts row to a T.
 type RowToFunc[T any] func(row CollectableRow) (T, error)
-
-// Deprecated: Use QueryAll with append instead.
-// AppendRows iterates through rows, calling fn for each row, and appending the results into a slice of T.
-func AppendRows[T any, S ~[]T](slice S, rows Rows, fn RowToFunc[T]) (S, error) {
-	defer rows.Close()
-
-	for rows.Next() {
-		value, err := fn(rows)
-		if err != nil {
-			return nil, err
-		}
-		slice = append(slice, value)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return slice, nil
-}
-
-// Deprecated: Use QueryAll instead.
-// CollectRows iterates through rows, calling fn for each row, and collecting the results into a slice of T.
-func CollectRows[T any](rows Rows, fn RowToFunc[T]) ([]T, error) {
-	return AppendRows([]T{}, rows, fn)
-}
-
-// Deprecated: Use QueryOne instead.
-// CollectOneRow calls fn for the first row in rows and returns the result.
-// If no rows are found returns an error where errors.Is(ErrNoRows) is true.
-// CollectOneRow is to CollectRows as QueryRow is to Query.
-func CollectOneRow[T any](rows Rows, fn RowToFunc[T]) (T, error) {
-	defer rows.Close()
-
-	var value T
-	var err error
-
-	if !rows.Next() {
-		//nolint:gocritic
-		if err = rows.Err(); err != nil {
-			return value, err
-		}
-		return value, ErrNoRows
-	}
-
-	value, err = fn(rows)
-	if err != nil {
-		return value, err
-	}
-
-	rows.Close()
-	return value, rows.Err()
-}
-
-// Deprecated: Use QueryExactlyOne instead.
-// CollectExactlyOneRow calls fn for the first row in rows and returns the result.
-//   - If no rows are found returns an error where errors.Is(ErrNoRows) is true.
-//   - If more than 1 row is found returns an error where errors.Is(ErrTooManyRows) is true.
-func CollectExactlyOneRow[T any](rows Rows, fn RowToFunc[T]) (T, error) {
-	defer rows.Close()
-
-	var (
-		err   error
-		value T
-	)
-
-	if !rows.Next() {
-		//nolint:gocritic
-		if err = rows.Err(); err != nil {
-			return value, err
-		}
-
-		return value, ErrNoRows
-	}
-
-	value, err = fn(rows)
-	if err != nil {
-		return value, err
-	}
-
-	if rows.Next() {
-		var zero T
-
-		return zero, ErrTooManyRows
-	}
-
-	return value, rows.Err()
-}
 
 // RowTo returns a T scanned from row. It auto-detects the type:
 // If T is a struct, it uses by-name scanning. If T is map[string]any, it delegates to RowToMap.
@@ -457,14 +347,6 @@ func RowToLax[T any](row CollectableRow) (T, error) {
 	return value, err
 }
 
-// Deprecated: Use RowTo instead and take the address yourself.
-// RowTo returns a the address of a T scanned from row.
-func RowToAddrOf[T any](row CollectableRow) (*T, error) {
-	var value T
-	err := row.Scan(&value)
-	return &value, err
-}
-
 // RowToMap returns a map scanned from row.
 func RowToMap(row CollectableRow) (map[string]any, error) {
 	var value map[string]any
@@ -483,26 +365,6 @@ func (rs *mapRowScanner) ScanRow(rows Rows) error {
 	}
 
 	return nil
-}
-
-// Deprecated: Use RowToByPos instead.
-// RowToStructByPos returns a T scanned from row. T must be a struct. T must have the same number a public fields as row
-// has fields. The row and T fields will be matched by position. If the "db" struct tag is "-" then the field will be
-// ignored.
-func RowToStructByPos[T any](row CollectableRow) (T, error) {
-	var value T
-	err := (&positionalStructRowScanner{ptrToStruct: &value}).ScanRow(row)
-	return value, err
-}
-
-// Deprecated: Use RowToByPos instead and take the address yourself.
-// RowToAddrOfStructByPos returns the address of a T scanned from row. T must be a struct. T must have the same number a
-// public fields as row has fields. The row and T fields will be matched by position. If the "db" struct tag is "-" then
-// the field will be ignored.
-func RowToAddrOfStructByPos[T any](row CollectableRow) (*T, error) {
-	var value T
-	err := (&positionalStructRowScanner{ptrToStruct: &value}).ScanRow(row)
-	return &value, err
 }
 
 type positionalStructRowScanner struct {
@@ -563,48 +425,6 @@ func computeStructFields(
 	}
 	*fieldStack = (*fieldStack)[:tail]
 	return fields
-}
-
-// Deprecated: Use RowTo instead, which auto-detects struct by name.
-// RowToStructByName returns a T scanned from row. T must be a struct. T must have the same number of named public
-// fields as row has fields. The row and T fields will be matched by name. The match is case-insensitive. The database
-// column name can be overridden with a "db" struct tag. If the "db" struct tag is "-" then the field will be ignored.
-func RowToStructByName[T any](row CollectableRow) (T, error) {
-	var value T
-	err := (&namedStructRowScanner{ptrToStruct: &value}).ScanRow(row)
-	return value, err
-}
-
-// Deprecated: Use RowTo instead.
-// RowToAddrOfStructByName returns the address of a T scanned from row. T must be a struct. T must have the same number
-// of named public fields as row has fields. The row and T fields will be matched by name. The match is
-// case-insensitive. The database column name can be overridden with a "db" struct tag. If the "db" struct tag is "-"
-// then the field will be ignored.
-func RowToAddrOfStructByName[T any](row CollectableRow) (*T, error) {
-	var value T
-	err := (&namedStructRowScanner{ptrToStruct: &value}).ScanRow(row)
-	return &value, err
-}
-
-// Deprecated: Use RowToLax instead.
-// RowToStructByNameLax returns a T scanned from row. T must be a struct. T must have greater than or equal number of named public
-// fields as row has fields. The row and T fields will be matched by name. The match is case-insensitive. The database
-// column name can be overridden with a "db" struct tag. If the "db" struct tag is "-" then the field will be ignored.
-func RowToStructByNameLax[T any](row CollectableRow) (T, error) {
-	var value T
-	err := (&namedStructRowScanner{ptrToStruct: &value, lax: true}).ScanRow(row)
-	return value, err
-}
-
-// Deprecated: Use RowToLax instead.
-// RowToAddrOfStructByNameLax returns the address of a T scanned from row. T must be a struct. T must have greater than or
-// equal number of named public fields as row has fields. The row and T fields will be matched by name. The match is
-// case-insensitive. The database column name can be overridden with a "db" struct tag. If the "db" struct tag is "-"
-// then the field will be ignored.
-func RowToAddrOfStructByNameLax[T any](row CollectableRow) (*T, error) {
-	var value T
-	err := (&namedStructRowScanner{ptrToStruct: &value, lax: true}).ScanRow(row)
-	return &value, err
 }
 
 type namedStructRowScanner struct {
