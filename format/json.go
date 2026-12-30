@@ -13,6 +13,8 @@ import (
 // already have some of the rows then.
 type JSON struct {
 	out []byte
+	// keys has, for each column of a block, its name as a JSON string and a colon.
+	keys [][]byte
 	// FlushEvery is the number of rows for each call of onData by Read and ReadCompact,
 	// which also call it at the end of a block, and only then if it is 0.
 	FlushEvery int
@@ -29,6 +31,16 @@ func NewJSON(flushEvery int, onData func([]byte, []column.ColumnCore)) *JSON {
 	}
 }
 
+// setKeys sets the keys for the columns.
+func (j *JSON) setKeys(columns []column.ColumnCore) {
+	for len(j.keys) < len(columns) {
+		j.keys = append(j.keys, nil)
+	}
+	for i, col := range columns {
+		j.keys[i] = append(helper.AppendJSONSting(j.keys[i][:0], false, col.Name()), ':')
+	}
+}
+
 // Read reads all rows from the select statement and serializes them as a JSON object array.
 func (j *JSON) Read(stmt chconn.SelectStmt) error {
 	var addCommaColumn bool
@@ -36,6 +48,7 @@ func (j *JSON) Read(stmt chconn.SelectStmt) error {
 	j.out = j.out[:0]
 	for stmt.Next() {
 		columns := stmt.Columns()
+		j.setKeys(columns)
 
 		if cap(j.out) <= 0 {
 			j.out = make([]byte, 0, len(columns)*8*stmt.RowsInBlock())
@@ -49,13 +62,12 @@ func (j *JSON) Read(stmt chconn.SelectStmt) error {
 			addCommaRows = true
 			j.out = append(j.out, '{')
 			addCommaColumn = false
-			for _, col := range columns {
+			for c, col := range columns {
 				if addCommaColumn {
 					j.out = append(j.out, semiColonJSON)
 				}
 				addCommaColumn = true
-				j.out = helper.AppendJSONSting(j.out, false, col.Name())
-				j.out = append(j.out, ':')
+				j.out = append(j.out, j.keys[c]...)
 				j.out = col.ToJSON(i, false, j.out)
 			}
 			j.out = append(j.out, '}')
@@ -123,6 +135,7 @@ func (j *JSON) ReadEachRow(stmt chconn.SelectStmt) error {
 	j.out = j.out[:0]
 	for stmt.Next() {
 		columns := stmt.Columns()
+		j.setKeys(columns)
 
 		if cap(j.out) <= 0 {
 			j.out = make([]byte, 0, len(columns)*8*stmt.RowsInBlock())
@@ -132,13 +145,12 @@ func (j *JSON) ReadEachRow(stmt chconn.SelectStmt) error {
 		for i < rows {
 			j.out = append(j.out, '{')
 			addCommaColumn = false
-			for _, col := range columns {
+			for c, col := range columns {
 				if addCommaColumn {
 					j.out = append(j.out, semiColonJSON)
 				}
 				addCommaColumn = true
-				j.out = helper.AppendJSONSting(j.out, false, col.Name())
-				j.out = append(j.out, ':')
+				j.out = append(j.out, j.keys[c]...)
 				j.out = col.ToJSON(i, false, j.out)
 			}
 			j.out = append(j.out, '}')
