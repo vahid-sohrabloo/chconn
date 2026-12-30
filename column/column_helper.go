@@ -449,6 +449,8 @@ func tryCustom(col ColumnCore, n int, add func() error) error {
 	return err
 }
 
+// AppendErr returns the error that this column keeps of a row it refused. It does not look
+// in the columns inside of it: use ValidateInsert for that.
 func (c *column) AppendErr() error {
 	return c.appendErr
 }
