@@ -14,7 +14,6 @@ import (
 
 	"github.com/chconn-drivers/chconn/v4/column"
 	"github.com/chconn-drivers/chconn/v4/internal/blockio"
-	"github.com/chconn-drivers/chconn/v4/internal/httphook"
 	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
 	"github.com/chconn-drivers/chconn/v4/shared"
 )
@@ -113,12 +112,11 @@ func (c *httpClient) describe(
 	// The limits of results are not for the columns of the table. Without them those of the
 	// profile of the user would count, so they are 0.
 	unlimited := &httpClient{config: c.config, conn: c.conn}
-	unlimited.closed.Store(c.closed.Load())
-	unlimited.config.Settings = maps.Clone(c.config.Settings)
+	unlimited.config.settings = maps.Clone(c.config.settings)
 	settings := slices.Clone(options.Settings)
 	for _, name := range []string{"max_result_rows", "max_result_bytes", "limit", "offset"} {
-		if _, ok := unlimited.config.Settings[name]; ok {
-			unlimited.config.Settings[name] = "0"
+		if _, ok := unlimited.config.settings[name]; ok {
+			unlimited.config.settings[name] = "0"
 		}
 		for i := range settings {
 			if settings[i].Name == name {
@@ -212,10 +210,10 @@ func (s *httpInsertStmt) begin() error {
 	if out, ok := s.client.writers.Get().(bodyWriter); ok {
 		out.Reset(w)
 		s.out = out
-	} else if method := s.client.config.Compress; method != byte(CompressNone) {
-		s.out = readerwriter.NewCompressWriter(w, method).(bodyWriter)
+	} else if method := s.client.config.compress; method != CompressNone {
+		s.out = readerwriter.NewCompressWriter(w, byte(method)).(bodyWriter)
 	} else {
-		s.out = bufio.NewWriterSize(w, httphook.BufferSize)
+		s.out = bufio.NewWriterSize(w, httpBufferSize)
 	}
 	// The transport waits for a read of the body, also when the request is canceled.
 	context.AfterFunc(s.ctx, func() { body.CloseWithError(errAborted) })

@@ -1,15 +1,12 @@
-package chhttp_test
+package chconn_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -18,27 +15,24 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/chconn-drivers/chconn/v4"
-	"github.com/chconn-drivers/chconn/v4/chhttp"
+	"github.com/chconn-drivers/chconn/v4/chpool"
 	"github.com/chconn-drivers/chconn/v4/column"
 	"github.com/chconn-drivers/chconn/v4/types"
 )
 
 // compressed returns a client for each method of compression.
-func compressed(t *testing.T) map[string]*chhttp.Client {
+func compressed(t *testing.T) map[string]chpool.Pool {
 	t.Helper()
-	clients := make(map[string]*chhttp.Client)
+	clients := make(map[string]chpool.Pool)
 	for _, method := range []string{"none", "checksum", "lz4", "zstd"} {
-		client, err := chhttp.New(os.Getenv("CHX_TEST_HTTP_CONN_STRING") + "/?compress=" + method)
-		require.NoError(t, err)
-		t.Cleanup(client.Close)
-		clients[method] = client
+		clients[method] = newPool(t, os.Getenv("CHX_TEST_HTTP_CONN_STRING")+"/?compress="+method)
 	}
 	return clients
 }
 
-func table(t *testing.T, client *chhttp.Client, name, columns string) string {
+func table(t *testing.T, client chpool.Pool, name, columns string) string {
 	t.Helper()
-	name = "test_chhttp_" + name
+	name = "test_http_" + name
 	require.NoError(t, client.Exec(t.Context(), "DROP TABLE IF EXISTS "+name))
 	options := settings("allow_suspicious_low_cardinality_types=1")
 	if strings.Contains(columns, "Dynamic") {
@@ -50,13 +44,13 @@ func table(t *testing.T, client *chhttp.Client, name, columns string) string {
 	return name
 }
 
-func rowsOf(t *testing.T, client *chhttp.Client, query string) (n uint64) {
+func rowsOf(t *testing.T, client chpool.Pool, query string) (n uint64) {
 	t.Helper()
 	require.NoError(t, client.QueryRow(t.Context(), "SELECT count() FROM "+query).Scan(&n))
 	return n
 }
 
-func TestInsert(t *testing.T) {
+func TestHTTPInsert(t *testing.T) {
 	for method, client := range compressed(t) {
 		name := table(t, client, "insert", "a UInt64, `b c` String DEFAULT 'x', d DateTime, m UInt64 MATERIALIZED a + 1, l UInt64 ALIAS a")
 		a, b, d := column.New[uint64](), column.NewString(), column.NewDate[types.DateTime]()
@@ -119,19 +113,19 @@ func TestInsert(t *testing.T) {
 }
 
 // The values of a table are the same after they went through columns of the client.
-func TestInsertTypes(t *testing.T) {
+func TestHTTPInsertTypes(t *testing.T) {
 	clients := compressed(t)
 	for _, value := range testTypes {
 		if value == "NULL" { // not for a table
 			continue
 		}
 		client := clients["lz4"]
-		require.NoError(t, client.Exec(t.Context(), "DROP TABLE IF EXISTS test_chhttp_types"))
+		require.NoError(t, client.Exec(t.Context(), "DROP TABLE IF EXISTS test_http_types"))
 		require.NoError(t, client.ExecWithOption(t.Context(),
-			"CREATE TABLE test_chhttp_types ENGINE = Memory AS SELECT "+value+" AS v, number AS n FROM numbers(7)", testSettings))
-		stmt, err := client.Select(t.Context(), "SELECT v, n + 7 AS n FROM test_chhttp_types ORDER BY n")
+			"CREATE TABLE test_http_types ENGINE = Memory AS SELECT "+value+" AS v, number AS n FROM numbers(7)", testSettings))
+		stmt, err := client.Select(t.Context(), "SELECT v, n + 7 AS n FROM test_http_types ORDER BY n")
 		require.NoError(t, err, value)
-		insert, err := client.InsertStream(t.Context(), "INSERT INTO test_chhttp_types VALUES")
+		insert, err := client.InsertStream(t.Context(), "INSERT INTO test_http_types VALUES")
 		require.NoError(t, err, value)
 		for stmt.Next() {
 			for i := range stmt.RowsInBlock() {
@@ -140,21 +134,21 @@ func TestInsertTypes(t *testing.T) {
 		}
 		require.NoError(t, stmt.Err(), value)
 		require.NoError(t, insert.Flush(t.Context()), value)
-		query := "SELECT v FROM test_chhttp_types WHERE n %s 7 ORDER BY n"
+		query := "SELECT v FROM test_http_types WHERE n %s 7 ORDER BY n"
 		_, want := valuesOf(t, client, fmt.Sprintf(query, "<"))
 		_, got := valuesOf(t, client, fmt.Sprintf(query, ">="))
 		require.Len(t, got, 7, value)
 		require.Equal(t, want, got, value)
 	}
-	require.NoError(t, clients["lz4"].Exec(t.Context(), "DROP TABLE IF EXISTS test_chhttp_types"))
+	require.NoError(t, clients["lz4"].Exec(t.Context(), "DROP TABLE IF EXISTS test_http_types"))
 }
 
-func TestInsertErrors(t *testing.T) {
+func TestHTTPInsertErrors(t *testing.T) {
 	for method, client := range compressed(t) {
 		name := table(t, client, "errors", "a UInt64, CONSTRAINT small CHECK a < 1000000")
 		a := column.New[uint64]()
 		var chErr *chconn.ChError
-		require.ErrorAs(t, client.Insert(t.Context(), "INSERT INTO no_such_table_chhttp VALUES", a), &chErr)
+		require.ErrorAs(t, client.Insert(t.Context(), "INSERT INTO no_such_table_http VALUES", a), &chErr)
 		require.Equal(t, chconn.ChErrorUnknownTable, chErr.Code)
 		var notFound *chconn.ColumnNotFoundError
 		require.ErrorAs(t, client.Insert(t.Context(), "INSERT INTO "+name+" (a, b) VALUES", a, a), &notFound)
@@ -190,11 +184,13 @@ func TestInsertErrors(t *testing.T) {
 		require.ErrorAs(t, err, &chErr, method)
 		require.Equal(t, chconn.ChErrorType(469), chErr.Code, method)
 		require.Error(t, stmt.Write(t.Context(), a))
+		stmt.Close()
 
 		// A column that can't be written says why.
 		stmt, err = client.InsertStream(t.Context(), "INSERT INTO "+name+" VALUES")
 		require.NoError(t, err)
 		require.ErrorIs(t, stmt.Write(t.Context(), unwritable{numbers(1)}), errUnwritable)
+		stmt.Close()
 
 		// What was not ended is not stored.
 		before := rowsOf(t, client, name)
@@ -228,7 +224,7 @@ func numbers(n int) *column.Base[uint64] {
 	return col
 }
 
-func TestInsertQueries(t *testing.T) {
+func TestHTTPInsertQueries(t *testing.T) {
 	client := compressed(t)["none"]
 	for _, query := range []string{
 		"SELECT 1", "INSERT INTO", "INSERT INTO t VALUES (1)", "INSERT INTO t SELECT 1", "INSERT INTO t (a) SELECT 1",
@@ -239,7 +235,7 @@ func TestInsertQueries(t *testing.T) {
 		"INSERT INTO t ({c:Identifier}) VALUES", "",
 	} {
 		_, err := client.InsertStream(t.Context(), query)
-		require.ErrorContains(t, err, "chhttp: ", query)
+		require.ErrorContains(t, err, "http: ", query)
 		var chErr *chconn.ChError
 		require.NotErrorAs(t, err, &chErr, query)
 	}
@@ -267,53 +263,54 @@ func TestInsertQueries(t *testing.T) {
 	require.Equal(t, uint64(7), rowsOf(t, client, name))
 }
 
-type transport func(*http.Request) (*http.Response, error)
+// describe is what the server says of the columns of null('n UInt64').
+func describe(w http.ResponseWriter, r *http.Request) {
+	query, _ := io.ReadAll(r.Body)
+	header, body := post("?"+r.URL.RawQuery, query)
+	maps.Copy(w.Header(), header)
+	w.Write(body)
+}
 
-func (t transport) RoundTrip(req *http.Request) (*http.Response, error) { return t(req) }
+const intoNull = "INSERT INTO FUNCTION null('n UInt64') VALUES"
 
 // An answer that comes before the end of the data is not one to all of it.
-func TestInsertAnsweredEarly(t *testing.T) {
-	config, err := chhttp.ParseConfig(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
-	require.NoError(t, err)
-	config.HTTPClient = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Query().Get("query") == "" { // the DESCRIBE
-			return http.DefaultTransport.RoundTrip(req)
+func TestHTTPInsertAnsweredEarly(t *testing.T) {
+	client := answered(t, "/?compress=none", func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.Query().Has("query") {
+			describe(w, r)
+			return
 		}
-		io.ReadFull(req.Body, make([]byte, 10))
-		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody}, nil
-	})}
-	client, err := chhttp.NewWithConfig(config)
-	require.NoError(t, err)
-	defer client.Close()
-	n := numbers(100000)
-	require.Error(t, client.Insert(t.Context(), "INSERT INTO "+table(t, compressed(t)["none"], "early", "a UInt64")+" VALUES", n))
-	require.Equal(t, 100000, n.NumRow())
+		io.ReadFull(r.Body, make([]byte, 10))
+		w.Header().Set("X-ClickHouse-Query-Id", "x")
+		http.NewResponseController(w).EnableFullDuplex()
+	})
+	n := numbers(5000000)
+	require.Error(t, client.Insert(t.Context(), intoNull, n))
+	require.Equal(t, 5000000, n.NumRow())
 }
 
 // The context of a Write ends one that waits for the server.
-func TestInsertWriteTimeout(t *testing.T) {
-	config, err := chhttp.ParseConfig(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
-	require.NoError(t, err)
-	config.HTTPClient = &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Query().Get("query") == "" {
-			return http.DefaultTransport.RoundTrip(req)
+func TestHTTPInsertWriteTimeout(t *testing.T) {
+	end := make(chan struct{})
+	defer close(end)
+	client := answered(t, "/?compress=none", func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.Query().Has("query") {
+			describe(w, r)
+			return
 		}
-		<-req.Context().Done()
-		return nil, req.Context().Err()
-	})}
-	client, err := chhttp.NewWithConfig(config)
+		<-end
+	})
+	stmt, err := client.InsertStream(t.Context(), intoNull)
 	require.NoError(t, err)
-	defer client.Close()
-	stmt, err := client.InsertStream(t.Context(), "INSERT INTO "+table(t, compressed(t)["none"], "close", "a UInt64")+" VALUES")
-	require.NoError(t, err)
+	n := numbers(5000000) // more than the buffers of the connection
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	require.ErrorIs(t, stmt.Write(ctx, numbers(100000)), context.DeadlineExceeded)
+	require.ErrorIs(t, stmt.Write(ctx, n), context.DeadlineExceeded)
 	stmt.Close()
 }
 
 // The order of the types of a Variant is that of the server, which HTTP doesn't name.
-func TestInsertDynamicOrder(t *testing.T) {
+func TestHTTPInsertDynamicOrder(t *testing.T) {
 	client := compressed(t)["none"]
 	set := settings("allow_experimental_dynamic_type=1", "allow_experimental_variant_type=1", "allow_suspicious_variant_types=1")
 	if client.ExecWithOption(t.Context(), "SELECT 1::Dynamic", set) != nil {
@@ -334,42 +331,26 @@ func TestInsertDynamicOrder(t *testing.T) {
 }
 
 // The page of a proxy is not an insert that succeeded.
-func TestInsertForeignAnswer(t *testing.T) {
-	config, err := chhttp.ParseConfig(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
-	require.NoError(t, err)
-	target, err := url.Parse(config.URL)
-	require.NoError(t, err)
-	proxy := httputil.NewSingleHostReverseProxy(target)
+func TestHTTPInsertForeignAnswer(t *testing.T) {
 	for _, all := range []bool{true, false} { // the requests, or only the one with the data
-		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			body, err := io.ReadAll(r.Body) // before the proxy: it can cut an answer that comes while it still reads
-			if err != nil {
-				return
-			}
-			if !all && !r.URL.Query().Has("query") {
-				r.Body = io.NopCloser(bytes.NewReader(body))
-				proxy.ServeHTTP(w, r)
-				return
-			}
-			io.WriteString(w, "<html>login")
-		}))
-		config.URL = s.URL
-		for _, method := range []chconn.CompressMethod{chconn.CompressNone, chconn.CompressLZ4} {
-			config.Compress = method
-			client, err := chhttp.NewWithConfig(config)
-			require.NoError(t, err)
-			var status *chhttp.StatusError
-			err = client.Insert(t.Context(), "INSERT INTO FUNCTION null('n UInt64') VALUES", numbers(1))
-			require.ErrorAs(t, err, &status)
+		for _, method := range []string{"none", "lz4"} {
+			client := answered(t, "/?compress="+method, func(w http.ResponseWriter, r *http.Request) {
+				if !all && !r.URL.Query().Has("query") {
+					describe(w, r)
+					return
+				}
+				io.Copy(io.Discard, r.Body)
+				io.WriteString(w, "<html>login")
+			})
+			var status *chconn.HTTPStatusError
+			require.ErrorAs(t, client.Insert(t.Context(), intoNull, numbers(1)), &status)
 			require.Equal(t, "<html>login", status.Body)
-			client.Close()
 		}
-		s.Close()
 	}
 }
 
 // An insert without rows is not a success when its context has ended.
-func TestInsertCanceledWithoutRows(t *testing.T) {
+func TestHTTPInsertCanceledWithoutRows(t *testing.T) {
 	client := compressed(t)["none"]
 	canceled, cancel := context.WithCancel(t.Context())
 	stmt, err := client.InsertStream(canceled, "INSERT INTO FUNCTION null('n UInt64') VALUES")
@@ -382,7 +363,7 @@ func TestInsertCanceledWithoutRows(t *testing.T) {
 }
 
 // The words of a parameter are not those of the query.
-func TestInsertParameterNames(t *testing.T) {
+func TestHTTPInsertParameterNames(t *testing.T) {
 	options := &chconn.QueryOptions{Parameters: chconn.NewParameters(
 		chconn.StringParameter("values", "a"), chconn.StringParameter("from", "b"))}
 	client := compressed(t)["none"]
@@ -396,7 +377,7 @@ func TestInsertParameterNames(t *testing.T) {
 }
 
 // The error of the server is the first one in its text, with compression too.
-func TestCompressedErrorInError(t *testing.T) {
+func TestHTTPCompressedErrorInError(t *testing.T) {
 	for name, client := range compressed(t) {
 		var chErr *chconn.ChError
 		err := client.Exec(t.Context(), "SELECT throwIf(1, 'Code: 60. DB::Exception: nested')")

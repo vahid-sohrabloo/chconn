@@ -1,11 +1,12 @@
-package chhttp_test
+package chconn_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -18,15 +19,22 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/chconn-drivers/chconn/v4"
-	"github.com/chconn-drivers/chconn/v4/chhttp"
+	"github.com/chconn-drivers/chconn/v4/chpool"
 	"github.com/chconn-drivers/chconn/v4/column"
 )
 
-func connect(t *testing.T) (*chhttp.Client, chconn.Conn) {
+// newPool returns a pool for the tests of HTTP: a Conn is closed after most errors.
+func newPool(t *testing.T, address string) chpool.Pool {
 	t.Helper()
-	client, err := chhttp.New(os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
+	pool, err := chpool.New(address)
 	require.NoError(t, err)
-	t.Cleanup(client.Close)
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func connect(t *testing.T) (chpool.Pool, chconn.Conn) {
+	t.Helper()
+	client := newPool(t, os.Getenv("CHX_TEST_HTTP_CONN_STRING"))
 	conn, err := chconn.Connect(t.Context(), os.Getenv("CHX_TEST_TCP_CONN_STRING"))
 	require.NoError(t, err)
 	t.Cleanup(func() { conn.Close() })
@@ -42,7 +50,7 @@ func settings(names ...string) *chconn.QueryOptions {
 	return options
 }
 
-func TestSelect(t *testing.T) {
+func TestHTTPSelect(t *testing.T) {
 	client, _ := connect(t)
 	require.NoError(t, client.Ping(t.Context()))
 
@@ -94,7 +102,7 @@ func TestSelect(t *testing.T) {
 	require.ErrorContains(t, err, "the result is CSV, not Native")
 }
 
-func TestQuery(t *testing.T) {
+func TestHTTPQuery(t *testing.T) {
 	client, _ := connect(t)
 
 	var n uint8
@@ -127,7 +135,6 @@ func TestQuery(t *testing.T) {
 
 	rows, err := client.QueryWithOption(t.Context(), "SELECT number FROM numbers(10)", settings("max_block_size=3"))
 	require.NoError(t, err)
-	require.Nil(t, rows.Conn())
 	var got, next uint64
 	for rows.Next() {
 		require.NoError(t, rows.Scan(&got))
@@ -150,16 +157,16 @@ func TestQuery(t *testing.T) {
 	require.Equal(t, err, rows.Err())
 }
 
-func TestExec(t *testing.T) {
+func TestHTTPExec(t *testing.T) {
 	client, conn := connect(t)
-	const table = "test_chhttp_exec"
+	const table = "test_http_exec"
 	require.NoError(t, client.Exec(t.Context(), "DROP TABLE IF EXISTS "+table))
 	require.NoError(t, client.Exec(t.Context(), "CREATE TABLE "+table+" (n UInt64) ENGINE = Memory"))
 	defer client.Exec(context.Background(), "DROP TABLE "+table)
 	require.NoError(t, client.Exec(t.Context(), "INSERT INTO "+table+" VALUES (1), (2)"))
 	var progress *chconn.Progress
 	require.NoError(t, client.ExecWithOption(t.Context(), "INSERT INTO "+table+" SELECT number FROM numbers(10)",
-		&chconn.QueryOptions{QueryID: fmt.Sprintf("chhttp-%d", rand.Uint64()), OnProgress: func(p *chconn.Progress) { progress = p }}))
+		&chconn.QueryOptions{QueryID: fmt.Sprintf("http-%d", rand.Uint64()), OnProgress: func(p *chconn.Progress) { progress = p }}))
 	require.Equal(t, uint64(10), progress.WriterRows)
 	var n uint64
 	require.NoError(t, conn.QueryRow(t.Context(), "SELECT count() FROM "+table).Scan(&n))
@@ -201,7 +208,7 @@ func valuesOf(t *testing.T, q chconn.Querier, query string) (types string, value
 }
 
 // The types give the same values as over TCP.
-func TestTypes(t *testing.T) {
+func TestHTTPTypes(t *testing.T) {
 	_, conn := connect(t)
 	for method, client := range compressed(t) {
 		for _, value := range testTypes {
@@ -215,13 +222,13 @@ func TestTypes(t *testing.T) {
 	}
 }
 
-func TestServerErrors(t *testing.T) {
+func TestHTTPServerErrors(t *testing.T) {
 	for method, client := range compressed(t) {
 		t.Run(method, func(t *testing.T) { testServerErrors(t, client) })
 	}
 }
 
-func testServerErrors(t *testing.T, client *chhttp.Client) {
+func testServerErrors(t *testing.T, client chpool.Pool) {
 	same := func(query string, options *chconn.QueryOptions) {
 		t.Helper()
 		_, conn := connect(t)
@@ -239,7 +246,7 @@ func testServerErrors(t *testing.T, client *chhttp.Client) {
 		require.Equal(t, want.Name, got.Name)
 		require.Equal(t, want.Message, got.Message)
 	}
-	same("SELECT * FROM no_such_table_chhttp", nil)
+	same("SELECT * FROM no_such_table_http", nil)
 	same("SELEC 1", nil)
 	same("SELECT throwIf(number = 0) FROM numbers(1)", nil)
 	// After the start of the result: in the first blocks, then late.
@@ -254,14 +261,13 @@ func testServerErrors(t *testing.T, client *chhttp.Client) {
 		require.ErrorAs(t, err, &chErr)
 	}
 
-	bad, err := chhttp.New(os.Getenv("CHX_TEST_HTTP_CONN_STRING") + "/no_such_database_chhttp")
-	require.NoError(t, err)
+	bad := newPool(t, os.Getenv("CHX_TEST_HTTP_CONN_STRING")+"/no_such_database_http")
 	var chErr *chconn.ChError
 	require.ErrorAs(t, bad.Exec(t.Context(), "SELECT 1"), &chErr)
 	require.Equal(t, chconn.ChErrorUnknownDatabase, chErr.Code)
 }
 
-func TestCancel(t *testing.T) {
+func TestHTTPCancel(t *testing.T) {
 	client, _ := connect(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	stmt, err := client.Select(ctx, "SELECT number FROM system.numbers")
@@ -303,7 +309,7 @@ func TestCancel(t *testing.T) {
 }
 
 // The next query gets the connection of a QueryRow.
-func TestReuse(t *testing.T) {
+func TestHTTPReuse(t *testing.T) {
 	client, _ := connect(t)
 	var fresh int
 	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) {
@@ -320,27 +326,65 @@ func TestReuse(t *testing.T) {
 	require.LessOrEqual(t, fresh, 3)
 }
 
-func TestConcurrent(t *testing.T) {
-	client, _ := connect(t)
-	var wg sync.WaitGroup
-	for i := range 16 {
-		wg.Go(func() {
-			for range 20 {
-				var n uint64
-				err := client.QueryRow(t.Context(), "SELECT {n:UInt64}", chconn.IntParameter("n", i)).Scan(&n)
-				if err != nil || n != uint64(i) {
-					t.Error(n, err)
-				}
-			}
+// hello is the answer to the query that a Conn starts with, without compression.
+var hello struct {
+	sync.Once
+	header http.Header
+	body   []byte
+}
+
+// answered returns a pool for a server that gives the answers of answer, after those that
+// connect a Conn.
+func answered(t *testing.T, params string, answer http.HandlerFunc) chpool.Pool {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.URL.Query().Has("query") {
+			answer(w, r)
+			return
+		}
+		query, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		if !bytes.Contains(query, []byte("serverTimezone()")) {
+			r.Body = io.NopCloser(bytes.NewReader(query))
+			answer(w, r)
+			return
+		}
+		if r.URL.Query().Has("compress") {
+			header, body := post("?"+r.URL.RawQuery, query)
+			maps.Copy(w.Header(), header)
+			w.Write(body)
+			return
+		}
+		hello.Do(func() {
+			hello.header, hello.body = post("?default_format=Native&client_protocol_version=54491", query)
 		})
+		maps.Copy(w.Header(), hello.header)
+		w.Write(hello.body)
+	}))
+	t.Cleanup(s.Close)
+	return newPool(t, strings.Replace(s.URL, "://", "://someone:se%20cret@", 1)+params)
+}
+
+// post sends a query to the server of the tests.
+func post(params string, query []byte) (header http.Header, body []byte) {
+	resp, err := http.Post(os.Getenv("CHX_TEST_HTTP_CONN_STRING")+"/"+params, "", bytes.NewReader(query))
+	if err != nil {
+		return nil, []byte(err.Error())
 	}
-	wg.Wait()
+	defer resp.Body.Close()
+	body, err = io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, []byte(err.Error())
+	}
+	return resp.Header, body
 }
 
 // server answers every query with the head and the body.
-func server(t *testing.T, status int, header map[string]string, body []byte, cut bool) *chhttp.Client {
+func server(t *testing.T, status int, header map[string]string, body []byte, cut bool) chpool.Pool {
 	t.Helper()
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return answered(t, "/?compress=none", func(w http.ResponseWriter, _ *http.Request) {
 		for name, value := range header {
 			w.Header().Set(name, value)
 		}
@@ -350,32 +394,22 @@ func server(t *testing.T, status int, header map[string]string, body []byte, cut
 			w.(http.Flusher).Flush()
 			panic(http.ErrAbortHandler)
 		}
-	}))
-	t.Cleanup(s.Close)
-	client, err := chhttp.New(strings.Replace(s.URL, "://", "://someone:se%20cret@", 1))
-	require.NoError(t, err)
-	t.Cleanup(client.Close)
-	return client
+	})
 }
 
 // native returns the body of a result, as the server sent it.
 func native(t *testing.T, query string) []byte {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
-		os.Getenv("CHX_TEST_HTTP_CONN_STRING")+"/?default_format=Native&client_protocol_version=54491&max_block_size=100&max_threads=1",
-		strings.NewReader(query))
-	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	header, body := post("?default_format=Native&client_protocol_version=54491&max_block_size=100&max_threads=1", []byte(query))
+	require.Equal(t, "Native", header.Get("X-ClickHouse-Format"), string(body))
 	return body
 }
 
-func count(client *chhttp.Client) (rows int, err error) {
-	stmt, _ := client.Select(context.Background(), "SELECT")
+func count(client chpool.Pool) (rows int, err error) {
+	stmt, err := client.Select(context.Background(), "SELECT")
+	if err != nil {
+		return 0, err
+	}
 	for stmt.Next() {
 		rows += stmt.RowsInBlock()
 	}
@@ -383,7 +417,7 @@ func count(client *chhttp.Client) (rows int, err error) {
 }
 
 // A result that ends early is never one without an error.
-func TestCutResult(t *testing.T) {
+func TestHTTPCutResult(t *testing.T) {
 	const tag = "abcdefghijklmnop"
 	const message = "Code: 395. DB::Exception: Value: 'ü'. (SOME_NAME) (version 26.8.47.5 (official build))\n"
 	body := native(t, "SELECT number, toString(number) FROM numbers(200)")
@@ -441,29 +475,24 @@ func TestCutResult(t *testing.T) {
 }
 
 // The columns of the caller are wrong, which doesn't need the end of a long result.
-func TestWrongColumnsOfLongResult(t *testing.T) {
+func TestHTTPWrongColumnsOfLongResult(t *testing.T) {
 	block := native(t, "SELECT 1")
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.Copy(io.Discard, r.Body)
+	client := answered(t, "/?compress=none", func(w http.ResponseWriter, r *http.Request) {
 		w.Write(block)
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
-	}))
-	t.Cleanup(s.Close)
-	client, err := chhttp.New(s.URL)
-	require.NoError(t, err)
-	t.Cleanup(client.Close)
+	})
 	start := time.Now()
-	_, err = client.Select(t.Context(), "SELECT 1", column.New[uint8](), column.New[uint8]())
+	_, err := client.Select(t.Context(), "SELECT 1", column.New[uint8](), column.New[uint8]())
 	var number *chconn.ColumnNumberReadError
 	require.ErrorAs(t, err, &number)
 	require.Less(t, time.Since(start), 5*time.Second)
 }
 
-func TestForeignAnswers(t *testing.T) {
+func TestHTTPForeignAnswers(t *testing.T) {
 	page := []byte("<html>" + strings.Repeat("Bad gateway ", 10000))
-	for _, client := range []*chhttp.Client{server(t, 502, nil, page, false), server(t, 502, nil, page, true)} {
-		var status *chhttp.StatusError
+	for _, client := range []chpool.Pool{server(t, 502, nil, page, false), server(t, 502, nil, page, true)} {
+		var status *chconn.HTTPStatusError
 		require.ErrorAs(t, client.Exec(t.Context(), "SELECT 1"), &status)
 		require.Equal(t, 502, status.StatusCode)
 		require.True(t, strings.HasPrefix(status.Body, "<html>Bad"))
@@ -471,7 +500,7 @@ func TestForeignAnswers(t *testing.T) {
 		require.ErrorAs(t, client.Ping(t.Context()), &status)
 	}
 	client := server(t, 200, nil, page, false)
-	var status *chhttp.StatusError
+	var status *chconn.HTTPStatusError
 	_, err := client.Select(t.Context(), "SELECT 1")
 	require.ErrorAs(t, err, &status)
 	require.True(t, strings.HasPrefix(status.Body, "<html>Bad"))
@@ -484,65 +513,30 @@ func TestForeignAnswers(t *testing.T) {
 	require.Equal(t, 307, status.StatusCode)
 }
 
-func TestErrorsHaveNoSecrets(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	address := l.Addr().String()
-	l.Close()
-	client, err := chhttp.New("http://someone:secret@" + address)
-	require.NoError(t, err)
-	err = client.QueryRow(t.Context(), "SELECT {p:String}", chconn.StringParameter("p", "private")).Scan(new(string))
-	var opErr *net.OpError
-	require.ErrorAs(t, err, &opErr)
-	require.NotContains(t, err.Error(), "secret")
+func TestHTTPErrorsHaveNoSecrets(t *testing.T) {
+	client := answered(t, "", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	err := client.QueryRow(t.Context(), "SELECT {p:String}", chconn.StringParameter("p", "private")).Scan(new(string))
+	require.ErrorIs(t, err, io.EOF)
+	require.NotContains(t, err.Error(), "cret")
 	require.NotContains(t, err.Error(), "private")
-
-	client.Close()
-	require.ErrorIs(t, client.Exec(t.Context(), "SELECT 1"), chhttp.ErrClosed)
-	require.ErrorIs(t, client.Ping(t.Context()), chhttp.ErrClosed)
 }
 
-func TestConfig(t *testing.T) {
-	config, err := chhttp.ParseConfig("https://us%40er:p%3Aw@host:8443/my_db?max_threads=2")
-	require.NoError(t, err)
-	require.Equal(t, &chhttp.Config{
-		URL: "https://host:8443/", Database: "my_db", User: "us@er", Password: "p:w",
-		Settings: chconn.Settings{{Name: "max_threads", Value: "2"}},
-	}, config)
-
-	for _, dsn := range []string{
-		"http://user:secret@ho st", "http://user:secret@host:port", "http://user:secret@host/a/b", "http://user:secret@host/?a=%zz",
-		"tcp://user:secret@host", "user:secret@host", "http://user:secret@", "http://user:secret@host/?password=secret", "",
-	} {
-		_, err := chhttp.New(dsn)
-		require.Error(t, err, dsn)
-		require.NotContains(t, err.Error(), "secret")
-	}
-	_, err = chhttp.NewWithConfig(&chhttp.Config{URL: "http://user:secret@host/"})
-	require.Error(t, err)
-
-	var path, user, key string
-	var basic bool
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-ClickHouse-Query-Id", "x")
-		path, user, key = r.URL.Path, r.Header.Get("X-ClickHouse-User"), r.Header.Get("X-ClickHouse-Key")
-		if !basic {
-			return
+// A user or a password that a header can't have is sent in another one.
+func TestHTTPCredentials(t *testing.T) {
+	var user, key string
+	client := answered(t, "", func(_ http.ResponseWriter, r *http.Request) {
+		var basic bool
+		if user, key, basic = r.BasicAuth(); !basic {
+			user, key = r.Header.Get("X-ClickHouse-User"), r.Header.Get("X-ClickHouse-Key")
 		}
-		user, key, _ = r.BasicAuth()
-	}))
-	defer s.Close()
-	client, err := chhttp.NewWithConfig(&chhttp.Config{
-		URL: s.URL + "/click/house", User: "me", Password: "pass", HTTPClient: s.Client(),
 	})
-	require.NoError(t, err)
-	require.NoError(t, client.Exec(t.Context(), "SELECT 1"))
-	require.Equal(t, []string{"/click/house/", "me", "pass"}, []string{path, user, key})
-	basic = true
-	for _, password := range []string{" pass ", "pa\nss", "\x7f"} {
-		client, err = chhttp.NewWithConfig(&chhttp.Config{URL: s.URL, Password: password})
+	config := client.Config()
+	for _, password := range []string{"pass", " pass ", "pa\nss", "\x7f"} {
+		config.ConnConfig.Password = password
+		pool, err := chpool.NewWithConfig(config)
 		require.NoError(t, err)
-		require.NoError(t, client.Exec(t.Context(), "SELECT 1"))
-		require.Equal(t, []string{"/", "default", password}, []string{path, user, key})
+		require.Error(t, pool.Exec(t.Context(), "SELECT 1")) // the answer has no header of ClickHouse
+		pool.Close()
+		require.Equal(t, []string{"someone", password}, []string{user, key})
 	}
 }

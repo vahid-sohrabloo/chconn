@@ -8,9 +8,16 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
-	"github.com/chconn-drivers/chconn/v4/internal/httphook"
 	"github.com/chconn-drivers/chconn/v4/shared"
+)
+
+const (
+	httpBufferSize = 32 << 10
+	// httpIdleTimeout is shorter than the time a server keeps an idle connection, 10 seconds
+	// or more, so that a query is not sent on one that it is closing.
+	httpIdleTimeout = 5 * time.Second
 )
 
 // httpConn is a Conn over HTTP. It keeps one connection to the server for its queries, and
@@ -33,20 +40,16 @@ func connectHTTP(ctx context.Context, config *Config, host *FallbackConfig) (Con
 	if host.TLSConfig != nil {
 		address.Scheme = schemeHTTPS
 	}
-	client, err := newHTTPClient(&httphook.Config{
-		Name:      "http",
-		URL:       address,
-		Database:  config.Database,
-		User:      config.User,
-		Password:  config.Password,
-		QuotaKey:  config.QuotaKey,
-		UserAgent: config.ClientName,
-		Compress:  byte(config.Compress),
-		Settings:  config.RuntimeParams,
-		HTTP:      &http.Client{Transport: httpTransport(config, host)},
-		StatusError: func(status int, body string) error {
-			return &HTTPStatusError{StatusCode: status, Body: body}
-		},
+	client, err := newHTTPClient(&httpClientConfig{
+		url:       address,
+		database:  config.Database,
+		user:      config.User,
+		password:  config.Password,
+		quotaKey:  config.QuotaKey,
+		userAgent: config.ClientName,
+		compress:  config.Compress,
+		settings:  config.RuntimeParams,
+		http:      &http.Client{Transport: httpTransport(config, host)},
 	})
 	if err != nil {
 		return nil, &connectError{config: config, msg: "invalid config", err: err}
@@ -85,11 +88,18 @@ func httpTransport(config *Config, host *FallbackConfig) *http.Transport {
 		}
 		return tlsConn, nil
 	}
-	transport := httphook.Transport()
+	transport := &http.Transport{ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second}
+	if t, ok := http.DefaultTransport.(*http.Transport); ok { // which a program can replace
+		transport = t.Clone()
+	}
 	transport.Proxy = nil // DialFunc says how the server is reached
 	transport.DialContext, transport.DialTLSContext = dial, dial
+	transport.DisableCompression = true
+	transport.IdleConnTimeout = httpIdleTimeout
+	transport.MaxIdleConns = 0
 	transport.MaxIdleConnsPerHost = 1
-	transport.ReadBufferSize = max(transport.ReadBufferSize, config.MinReadBufferSize)
+	transport.ReadBufferSize = max(httpBufferSize, config.MinReadBufferSize)
+	transport.WriteBufferSize = httpBufferSize
 	return transport
 }
 
@@ -103,9 +113,6 @@ func (ch *httpConn) readServerInfo(ctx context.Context) error {
 
 // acquire starts a query, which cancel ends.
 func (ch *httpConn) acquire(cancel context.CancelFunc) error {
-	if ch == nil {
-		return nil
-	}
 	if err := ch.lock(); err != nil {
 		return err
 	}
@@ -116,7 +123,7 @@ func (ch *httpConn) acquire(cancel context.CancelFunc) error {
 // release ends a query. As over TCP, one that ends with an error closes the connection,
 // except when OnError keeps it for an error of the server, or when nothing was sent.
 func (ch *httpConn) release(err error) {
-	if ch == nil {
+	if ch == nil { // the query is a part of another one
 		return
 	}
 	ch.cancel = nil
@@ -144,7 +151,7 @@ func (ch *httpConn) Close() error {
 	if ch.cancel != nil {
 		ch.cancel()
 	}
-	ch.httpClient.Close()
+	ch.httpClient.config.http.CloseIdleConnections()
 	return nil
 }
 
