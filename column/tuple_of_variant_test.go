@@ -123,8 +123,8 @@ func TestTupleOfScanAny(t *testing.T) {
 	c.Append(row{ID: 2})
 	got := row{ID: 9, Price: "old", note: "old"}
 	require.NoError(t, c.Scan(0, &got))
-	require.Equal(t, row{ID: 1, Price: 1.23, In: inner{4.56}}, got)
-	require.Equal(t, types.Decimal64(123), c.Row(0).Price)
+	require.Equal(t, row{ID: 1, Price: types.NewDecimal(123, 2), In: inner{types.NewDecimal(456, 2)}}, got)
+	require.Equal(t, types.NewDecimal(123, 2), c.Row(0).Price)
 	require.NoError(t, c.Scan(1, &got))
 	require.Equal(t, row{ID: 2}, got)
 
@@ -172,12 +172,13 @@ func TestTupleOfScanAnyInTuple2(t *testing.T) {
 			raw.One, raw.Of.Pair = newRow(types.Decimal64(789), 4), newRow(types.Decimal64(12), 5)
 			c.Append(raw)
 			c.Append(row{ID: 2})
-			want := row{ID: 1, Pair: newRow(1.23, 2), Deep: types.Tuple2[string, pair]{Col1: "a", Col2: newRow(4.56, 3)}}
-			want.One, want.Of.Pair = newRow(7.89, 4), newRow(0.12, 5)
+			want := row{ID: 1, Pair: newRow(types.NewDecimal(123, 2), 2), Deep: types.Tuple2[string, pair]{Col1: "a"}}
+			want.Deep.Col2 = newRow(types.NewDecimal(456, 2), 3)
+			want.One, want.Of.Pair = newRow(types.NewDecimal(789, 2), 4), newRow(types.NewDecimal(12, 2), 5)
 			got := row{Pair: pair{Col1: "old"}}
 			require.NoError(t, c.Scan(0, &got))
 			require.Equal(t, want, got)
-			require.Equal(t, raw, c.Row(0))
+			require.Equal(t, want, c.Row(0))
 			require.NoError(t, c.Scan(1, &got))
 			require.Equal(t, row{ID: 2}, got)
 		})

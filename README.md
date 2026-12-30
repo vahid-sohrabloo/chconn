@@ -448,8 +448,13 @@ v3.7. A `types.Decimal` has its scale, and is stored there as a `Decimal(18, 2)`
 col.AppendAny(types.NewDecimal(123, 2)) // 1.23
 ```
 
-`Scan` reads it back into a `types.Decimal`, or a `float64`. A path with a type, such as
-`JSON(price Decimal(18, 2))`, takes a `types.Decimal64`.
+`Scan` reads it back into a `types.Decimal`, or a `float64`. A column or path with a Decimal type,
+such as `JSON(price Decimal(18, 2))`, takes a `types.Decimal64` or a `types.Decimal`, which it
+refuses if it can't have it exactly.
+
+As an `any`, a Decimal of at most 18 digits is a `types.Decimal`: from `RowAny`, `Rows.Values` and
+`RowToMap`, from `Scan` into an `any`, and in the rows of a `Dynamic`, `Variant`, `JSON` or `Tuple`.
+The larger ones are a `types.Decimal128` or `types.Decimal256`, without the scale.
 
 ### Compression
 

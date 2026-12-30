@@ -42,7 +42,7 @@ func TestDynamicSharedVariantRead(t *testing.T) {
 			map[any]any{types.IPv6FromAddr(netip.MustParseAddr("2001:db8::1")): uint8(6)}},
 		{"'hello'", "hello"},
 		{"array('a', 'bc')", []any{"a", "bc"}},
-		{"toDecimal64(-12.345, 3)", types.Decimal64(-12345)},
+		{"toDecimal64(-12.345, 3)", types.NewDecimal(-12345, 3)},
 		{"toDecimal128(-1.5, 4)", types.Decimal128{Lo: 0xffffffffffffc568, Hi: -1}},
 		{"CAST((1, 's') AS Tuple(a UInt8, b String))", []any{uint8(1), "s"}},
 		{"map('k', toInt32(7))", map[any]any{"k": int32(7)}},

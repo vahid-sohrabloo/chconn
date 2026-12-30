@@ -237,7 +237,7 @@ func TestTypedTupleScanAny(t *testing.T) {
 		c.Append(pair{Col1: types.Decimal64(123), Col2: 42})
 		var got pair
 		require.NoError(t, c.Scan(0, &got))
-		require.Equal(t, pair{Col1: 1.23, Col2: 42}, got)
+		require.Equal(t, pair{Col1: types.NewDecimal(123, 2), Col2: 42}, got)
 
 		shared := NewSharedVariant()
 		number := New[int64]()

@@ -81,6 +81,9 @@ func (c *ArrayNullable[T]) RowP(row int) []*T {
 // RowAny return the value of given row.
 // NOTE: Row number start from zero
 func (c *ArrayNullable[T]) RowAny(row int) any {
+	if list, ok := c.decimalList(row, true); ok {
+		return list
+	}
 	return c.RowP(row)
 }
 
@@ -91,7 +94,7 @@ func (c *ArrayNullable[T]) Scan(row int, dest any) error {
 		*d = c.RowP(row)
 		return nil
 	case *any:
-		*d = c.RowP(row)
+		*d = c.RowAny(row)
 		return nil
 	case sql.Scanner:
 		return d.Scan(c.RowP(row))

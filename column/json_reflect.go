@@ -1325,7 +1325,7 @@ func (c *JSON) mapValue(row int, path string, v any, elem reflect.Type) (reflect
 		return src, nil
 	}
 	val := reflect.New(elem).Elem()
-	if pointedType(elem) == scaledDecimalType { // v has no scale
+	if isDecimalList(elem) || isDecimalList(src.Type()) {
 		return val, c.scanPath(row, path, val)
 	}
 	if hasOwnMethods(elem) || !setStored(val, src) {
@@ -1394,7 +1394,7 @@ func plainShared(v any) any {
 	case sharedDateTime64:
 		return v.time
 	case sharedDecimal:
-		return v.plain
+		return v.Decimal
 	case []any:
 		for i := range v {
 			v[i] = plainShared(v[i])

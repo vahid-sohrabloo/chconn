@@ -104,8 +104,7 @@ func TestJSONDecimal(t *testing.T) {
 		require.Error(t, dst.AppendAny(row{A: types.NewDecimal(1, 19)}))
 		require.Equal(t, 4, dst.NumRow())
 	}
-	col := typedJSON(t, "JSON(a Decimal(18, 2))") // it takes a types.Decimal64
-	require.Error(t, col.AppendAny(want))
+	col := typedJSON(t, "JSON(a Decimal(18, 2))") // it takes a types.Decimal64 too
 	require.NoError(t, col.AppendAny(map[string]any{"a": types.Decimal64(123)}))
 	var got row
 	require.NoError(t, col.Scan(0, &got))
@@ -143,11 +142,15 @@ func TestJSONDecimalField(t *testing.T) {
 		require.NoError(t, dst.Scan(0, &f), chType)
 		require.InDelta(t, 1.23, *f.P, 0)
 	}
-	// Not NULL for a zero, as another number is refused.
-	col := typedJSON(t, "JSON(p Nullable(Decimal(18, 2)))")
-	require.Error(t, col.AppendAny(want))
-	require.Error(t, col.AppendAny(embedded{}))
+	col := typedJSON(t, "JSON(p Nullable(Decimal(18, 1)))")
+	require.Error(t, col.AppendAny(want)) // 1.23 has another digit
 	require.Zero(t, col.NumRow())
+	require.NoError(t, col.AppendAny(embedded{types.NewDecimal(120, 2)}))
+	require.NoError(t, col.AppendAny(embedded{}))
+	var got embedded
+	require.NoError(t, col.Scan(0, &got))
+	require.Equal(t, types.NewDecimal(12, 1), got.Decimal)
+	require.False(t, isNullAt(col.typedColumns[0], 1)) // not NULL for a zero
 }
 
 func TestJSONDecimalMap(t *testing.T) {
