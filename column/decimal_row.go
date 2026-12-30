@@ -93,9 +93,26 @@ func pow10(n int) int64 {
 
 func (c *ArrayBase) base() *ArrayBase { return c }
 
+// hasDecimals reports whether decimalList returns a list.
+func (c *ArrayBase) hasDecimals() bool {
+	item := c.dataColumn
+	for range 2 { // an Array has at most three levels
+		array, ok := item.(interface{ base() *ArrayBase })
+		if !ok {
+			break
+		}
+		item = array.base().dataColumn
+	}
+	col, ok := item.(decimalColumn)
+	return ok && col.isDecimal() && !isCustomColumn(item)
+}
+
 // decimalList returns the row of an Array of a Decimal as a list of types.Decimal, or of
 // *types.Decimal with nullable. ok is false for an Array of anything else.
 func (c *ArrayBase) decimalList(row int, nullable bool) (list any, ok bool) {
+	if !c.hasDecimals() {
+		return nil, false
+	}
 	arrays := [3]*ArrayBase{c}
 	levels := 1
 	item := c.dataColumn
@@ -108,10 +125,7 @@ func (c *ArrayBase) decimalList(row int, nullable bool) (list any, ok bool) {
 		item = arrays[levels].dataColumn
 		levels++
 	}
-	col, ok := item.(decimalColumn)
-	if !ok || !col.isDecimal() || isCustomColumn(item) {
-		return nil, false
-	}
+	col := item.(decimalColumn)
 	if col, ok := col.(interface{ decimalAtP(row int) *types.Decimal }); ok && nullable {
 		return listIn(arrays[:levels], row, col.decimalAtP), true
 	}
