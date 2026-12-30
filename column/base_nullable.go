@@ -103,8 +103,7 @@ func (c *BaseNullable[T]) Scan(row int, dest any) error {
 		if c.RowIsNil(row) {
 			return scanNull(dest)
 		}
-		*d = c.Row(row)
-		return nil
+		return c.dataColumn.Scan(row, dest)
 	case *types.Decimal, **types.Decimal:
 		if c.RowIsNil(row) {
 			return scanNull(dest)
