@@ -126,6 +126,10 @@ func TestDecimalScanner(t *testing.T) {
 // A decimal in the shared data is the same as one in a column of its own.
 func TestDecimalInSharedData(t *testing.T) {
 	d := types.NewDecimal(123, 2)
+	type anything any
+	type named struct {
+		A anything `json:"a"`
+	}
 	type row struct {
 		A any            `json:"a"`
 		B sql.NullString `json:"b"`
@@ -136,6 +140,9 @@ func TestDecimalInSharedData(t *testing.T) {
 		roundTripDynamicJSON(t, src, dst)
 		requireScan(t, dst, row{d, sql.NullString{String: "1.23", Valid: true}})
 		requireScan(t, dst, map[string]any{"a": d, "b": d})
+		if chType != "JSON" { // else a named interface is an error
+			requireScan(t, dst, named{d})
+		}
 		requireScan(t, dst, map[string]sql.NullString{"a": {String: "1.23", Valid: true}, "b": {String: "1.23", Valid: true}})
 	}
 

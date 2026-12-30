@@ -71,19 +71,21 @@ Most programs only change the import path. The compiler finds everything else bu
   | `RowToStructByName` | `RowTo` |
   | `RowToStructByNameLax` | `RowToLax` |
   | `RowToStructByPos` | `RowToByPos` |
-  | `RowToAddrOf…` | the same without `AddrOf`, and take the address |
+  | `RowToAddrOfStructByName`, `…ByNameLax`, `…ByPos` | the same without `AddrOf`, and take the address |
+  | `RowToAddrOf` | `RowTo`. For a struct that is the value of one `Tuple` column: your own function that calls `row.Scan(&v)` |
 
   The new ones run the query themselves. `QueryAll` returns nil if there are no rows, where
   `CollectRows` returned an empty slice.
 - **A decimal as an `any` is a `types.Decimal`.** It has the scale, so `1.23` is no longer the
   `types.Decimal64` 123. This is for a Decimal of at most 18 digits from `RowAny`, `Rows.Values` and
   `RowToMap`, and in the rows of a `Dynamic`, `Variant`, `JSON` or `Tuple`. `Scan` into an `any`
-  gives it too, and not a `float64`. A `sql.Scanner` gets the text `"1.23"`. Typed rows, such
+  gives it too, and not a `float64`. From a `Nullable` it is a `*types.Decimal`, except with `Scan`. A `sql.Scanner` gets the text `"1.23"`. Typed rows, such
   as those of `Row` and `Data` of a `column.New[types.Decimal64]()`, do not change, nor does a
   `Map[K, V]` made with a decimal type of its own. Use a `*types.Decimal` in place of a
   `sql.Null[types.Decimal64]`.
 - **A NULL in a `MapNullable` as an `any` is nil.** `RowAny`, and `Scan` into an `any`, give a
-  `map[K]*V` and not a `map[K]V` with a zero for each NULL.
+  `map[K]*V` and not a `map[K]V` with a zero for each NULL. An `Array[T]` or
+  `Map[K, V]` around it keeps the Go type that you gave it.
 
 ## Quick Start
 

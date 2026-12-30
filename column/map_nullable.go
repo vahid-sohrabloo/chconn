@@ -1,7 +1,6 @@
 package column
 
 import (
-	"database/sql"
 	"fmt"
 	"reflect"
 )
@@ -90,8 +89,6 @@ func (c *MapNullable[K, V]) Scan(row int, dest any) error {
 	case *any:
 		*d = c.scanRowPAny(row)
 		return nil
-	case sql.Scanner:
-		return d.Scan(c.scanRowPAny(row))
 	}
 	return c.Map.Scan(row, dest)
 }
