@@ -3,6 +3,7 @@ package format_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -32,19 +33,35 @@ func jsonConn(t *testing.T) chconn.Conn {
 	return conn
 }
 
+// failingStmt gives one block of two rows and then the error of the query.
+type failingStmt struct {
+	chconn.SelectStmt
+	col  *column.Base[int32]
+	read bool
+}
+
+var errStop = errors.New("stop here")
+
+func (s *failingStmt) Next() bool {
+	first := !s.read
+	s.read = true
+	return first
+}
+
+func (s *failingStmt) Columns() []column.ColumnCore { return []column.ColumnCore{s.col} }
+func (s *failingStmt) RowsInBlock() int             { return s.col.NumRow() }
+func (s *failingStmt) Err() error                   { return errStop }
+
 // A query that fails after some rows is an error: the output is cut off.
 func TestJSONQueryError(t *testing.T) {
 	for name, tt := range jsonReads {
 		t.Run(name, func(t *testing.T) {
 			rows := 0
 			exporter := format.NewJSON(1, func([]byte, []column.ColumnCore) { rows++ })
-			stmt, err := jsonConn(t).Select(context.Background(),
-				"SELECT number, throwIf(number = 50, 'stop here') FROM numbers(100) SETTINGS max_block_size = 10, max_threads = 1")
-			if err == nil {
-				err = tt.read(exporter, stmt)
-				require.NotZero(t, rows)
-			}
-			require.ErrorContains(t, err, "stop here")
+			stmt := &failingStmt{col: column.New[int32]()}
+			stmt.col.AppendMulti(1, 2)
+			require.ErrorIs(t, tt.read(exporter, stmt), errStop)
+			require.Equal(t, 2, rows)
 		})
 	}
 }
