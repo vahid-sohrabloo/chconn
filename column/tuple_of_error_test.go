@@ -102,15 +102,13 @@ func TestTupleOfSetupError(t *testing.T) {
 	testBroken[setupUser](t, user+"field ID is int64, but its column *column.BaseNullable[uint8] has values of type uint8 or *uint8; "+
 		"field Name is string, but its column *column.ArrayBase has values of type any", New[uint8]().Nullable(), NewArrayBase(New[int8]()))
 	testBroken[setupUser](t, user+"the column of field ID is nil; the column of field Name is nil", nil, (*String)(nil))
-	testBroken[struct{ A int64 }](t, "column.NewTupleOf[struct { A int64 }]: the column of field A is nil", NewTuple1[int64](nil))
-	testBroken[setupUser](t, user+"the column of field ID is nil; the column of field Name is nil",
-		NewTuple1(NewTuple1[int64](nil)), (*Tuple1[string])(nil))
+	testBroken[struct{ A int64 }](t, "column.NewTupleOf[struct { A int64 }]: the column of field A is nil", (*Base[int64])(nil))
 	testBroken[struct{ A []any }](t, "column.NewTupleOf[struct { A []interface {} }]: the column of field A is nil",
 		NewArrayBase(NewTuple(New[int64](), nil)))
 	s, n := NewString(), New[int64]()
 	testBroken[struct{ A, B string }](t, "column.NewTupleOf[struct { A string; B string }]: fields A and B have the same column", s, s)
 	testBroken[struct{ A, B, C int64 }](t, "column.NewTupleOf[struct { A int64; B int64; C int64 }]: "+
-		"fields A and C have the same column", n, New[int64](), NewTuple1(n))
+		"fields A and C have the same column", n, New[int64](), n)
 	testBroken[pointers](t, "column.NewTupleOf[column.pointers]: "+
 		"field A is *string, but its column *column.Base[int64] has values of type int64; "+
 		"field B is map[string]*int, but its column *column.Base[int64] has values of type int64; "+
@@ -125,7 +123,7 @@ func TestTupleOfSameColumnInside(t *testing.T) {
 	type row struct{ A, B any }
 	for name, columns := range map[string][2]ColumnCore{
 		"TupleOf":         {n, NewTupleOf[struct{ A int64 }](n)},
-		"both":            {NewTupleOf[struct{ A int64 }](n), NewTuple1(n).Array()},
+		"both":            {NewTupleOf[struct{ A int64 }](n), NewTupleOf[struct{ A int64 }](n).Array()},
 		"Tuple":           {NewTuple(NewString(), n), n},
 		"Array":           {n, n.Array()},
 		"Array3":          {n.Array().Array().Array(), n},
@@ -159,8 +157,6 @@ func TestTupleOfColumnTwiceInField(t *testing.T) {
 	}
 	for name, col := range map[string]ColumnCore{
 		"Tuple":       NewTuple(s, s),
-		"Tuple1":      NewTuple(NewTuple1(s), s),
-		"Tuple2":      NewTuple2[types.Tuple2[int64, int64]](n, n),
 		"TupleOf":     NewTuple(n, NewTupleOf[struct{ A int64 }](n)),
 		"Map":         NewMap(s, s),
 		"MapNullable": NewMapNullable(s, s.Nullable()),
@@ -196,8 +192,8 @@ func TestTupleOfColumnsOnce(t *testing.T) {
 		"SharedVariant": NewSharedVariant(), "Dynamic": NewDynamic(), "Dynamic types": NewDynamic(num(), str()),
 		"Dynamic shared": NewDynamic(num(), NewSharedVariant()), "Dynamic Array": NewDynamic().Array(),
 		"JSON": NewJSON(), "JSON Array": NewJSON().Array(), "Point": NewPoint(), "Ring": NewPoint().Array(),
-		"Tuple": NewTuple(str(), str()), "Tuple1": NewTuple1(str()), "Tuple1 twice": NewTuple1(NewTuple1(str())),
-		"Tuple2": NewTuple2[types.Tuple2[string, string]](str(), str()), "TupleOf": NewTupleOf[setupUser](num(), str()),
+		"Tuple":  NewTuple(str(), str()),
+		"Tuple2": NewTupleOf[types.Tuple2[string, string]](str(), str()), "TupleOf": NewTupleOf[setupUser](num(), str()),
 		"broken": newBrokenUser(),
 	} {
 		_, twice := firstField(map[ColumnCore]int{}, columnsIn(col), 0)
@@ -237,7 +233,7 @@ func TestTupleOfSetupErrorInside(t *testing.T) {
 		"Variant":   {NewVariant(New[int64](), newBrokenUser(), NewString()), "Variant(Int64, String, " + userType + ")", u},
 		"Dynamic":   {NewDynamic(New[int64](), newBrokenUser()), "Dynamic", u},
 		"Tuple":     {NewTuple(New[int8](), newBrokenUser()), "Tuple(Int8, " + userType + ")", []any{int8(1), u}},
-		"Tuple2":    {NewTuple2[two](New[int8](), newBrokenUser()), "Tuple(Int8, " + userType + ")", two{1, u}},
+		"Tuple2":    {NewTupleOf[two](New[int8](), newBrokenUser()), "Tuple(Int8, " + userType + ")", two{1, u}},
 		"TupleOf":   {NewTupleOf[outer](New[int8](), newBrokenUser()), "Tuple(Int8, " + userType + ")", outer{1, u}},
 		"TupleOfArray": {
 			NewTupleOf[outer3](New[int8](), newBrokenUser().Array()),

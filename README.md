@@ -410,12 +410,10 @@ The exported fields and the columns are paired in order, which must be the order
 elements in ClickHouse. An insert or select returns an error if an element has the name of
 another field, so two fields of the same type are not swapped unseen. Names are compared
 exactly first, then without case and underscores; the `db` tag gives a field another name,
-and `db:"-"` leaves it out. The older `NewTuple2` to `NewTuple5` do not check the names.
+and `db:"-"` leaves it out.
 
 An embedded struct is one field, for one `NewTupleOf` column. If a field does not have the
 type of its column, `NewTupleOf` does not panic: the insert or select returns the error.
-
-`NewTuple1` to `NewTuple5` and `NewNested1` to `NewNested5` are deprecated, and will be removed in v4.
 
 ### JSON Rows
 

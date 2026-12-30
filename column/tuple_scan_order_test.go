@@ -29,28 +29,30 @@ func requireScan[T any](t *testing.T, col ColumnCore, want T) {
 }
 
 // The struct of a typed tuple has no names of its own, so Scan is by order for names
-// that are not those of its fields, as Row and Append are.
+// that are not those of its fields, as Row and Append are. The name of another field is an error.
 func TestTypedTupleScanByOrder(t *testing.T) {
-	newPair := func() *Tuple2[orderPair, string, int64] { return NewTuple2[orderPair](NewString(), New[int64]()) }
+	newPair := func() *TupleOf[orderPair] { return NewTupleOf[orderPair](NewString(), New[int64]()) }
 	for _, chType := range []string{
-		"Tuple(String, Int64)", "Tuple(name String, n Int64)", "Tuple(Col3 String, col1 Int64)", "Tuple(Col1 String, n Int64)",
-		"Tuple(Col2 String, n Int64)",
+		"Tuple(String, Int64)", "Tuple(name String, n Int64)", "Tuple(Col3 String, other Int64)", "Tuple(Col1 String, n Int64)",
 	} {
 		c := withType(t, newPair(), chType, orderPair{Col1: "a", Col2: 7})
 		require.Equal(t, orderPair{Col1: "a", Col2: 7}, c.Row(0), chType)
 		requireScan(t, c, c.Row(0))
 	}
+	for _, chType := range []string{"Tuple(Col2 String, n Int64)", "Tuple(Col3 String, col1 Int64)"} {
+		require.ErrorContains(t, newPair().SetColumnHeader(ColumnHeader{ChType: []byte(chType)}), "Col")
+	}
 	type three = types.Tuple3[string, int64, int8]
 	v3 := three{Col1: "a", Col2: 1, Col3: 2}
-	requireScan(t, withType(t, NewTuple3[three](NewString(), New[int64](), New[int8]()),
+	requireScan(t, withType(t, NewTupleOf[three](NewString(), New[int64](), New[int8]()),
 		"Tuple(a String, b Int64, c Int8)", v3), v3)
 	type four = types.Tuple4[string, int64, int8, int8]
 	v4 := four{Col1: "a", Col2: 1, Col3: 2, Col4: 3}
-	requireScan(t, withType(t, NewTuple4[four](NewString(), New[int64](), New[int8](), New[int8]()),
+	requireScan(t, withType(t, NewTupleOf[four](NewString(), New[int64](), New[int8](), New[int8]()),
 		"Tuple(a String, b Int64, c Int8, d Int8)", v4), v4)
 	type five = types.Tuple5[string, int64, int8, int8, int8]
 	v5 := five{Col1: "a", Col2: 1, Col3: 2, Col4: 3, Col5: 4}
-	requireScan(t, withType(t, NewTuple5[five](NewString(), New[int64](), New[int8](), New[int8](), New[int8]()),
+	requireScan(t, withType(t, NewTupleOf[five](NewString(), New[int64](), New[int8](), New[int8](), New[int8]()),
 		"Tuple(a String, b Int64, c Int8, d Int8, e Int8)", v5), v5)
 }
 
@@ -87,10 +89,6 @@ func TestTupleScanIntoTuple2(t *testing.T) {
 				N    int64
 			}](NewString(), New[int64]())
 			requireScan(t, withType(t, of, pair, row), want)
-
-			one := NewTuple1(NewTuple2[orderPair](NewString(), New[int64]()))
-			requireScan(t, withType(t, one, "Tuple("+pair+")", want), want)
-			requireScan(t, withType(t, one.Array(), "Array(Tuple("+pair+"))", []orderPair{want}), []orderPair{want})
 		})
 	}
 

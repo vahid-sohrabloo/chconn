@@ -8,10 +8,10 @@ import (
 	"github.com/chconn-drivers/chconn/v4/types"
 )
 
-// An empty list of a tuple has no row that could be refused, also in a Tuple1.
-func TestVariantEmptyListOfTuple1(t *testing.T) {
+// An empty list of a tuple has no row that could be refused.
+func TestVariantEmptyListOfTuple(t *testing.T) {
 	type pair = types.Tuple2[any, string]
-	c := NewVariant(New[int64](), NewTuple1(NewTuple2[pair](NewJSON(), NewString())).Array())
+	c := NewVariant(New[int64](), NewTupleOf[pair](NewJSON(), NewString()).Array())
 	require.NoError(t, c.AppendAny([]pair{}))
 	require.NoError(t, c.ValidateInsert())
 	require.Equal(t, 1, c.NumRow())
@@ -21,18 +21,18 @@ func TestVariantEmptyListOfTuple1(t *testing.T) {
 func TestVariantObjectAfterJSONText(t *testing.T) {
 	type pair = types.Tuple2[int64, any]
 	type object struct{ A int64 }
-	tuple, next := NewTuple2[pair](New[int64](), NewJSON()), NewTuple2[pair](New[int64](), NewJSON())
+	tuple, next := NewTupleOf[pair](New[int64](), NewJSON()), NewTupleOf[pair](New[int64](), NewJSON())
 	c := NewVariant(tuple, next)
 	require.NoError(t, c.AppendAny(pair{Col1: 1, Col2: `{"a": 1}`}))
 	for _, v := range []any{map[string]any{"a": int64(1)}, object{1}, &object{1}, JSONValue{}, &JSONValue{}} {
-		require.False(t, tuple.col2.col.canAppend(v), "%T", v)
+		require.False(t, tuple.columns[1].canAppend(v), "%T", v)
 	}
 	require.NoError(t, c.AppendAny(pair{Col1: 2, Col2: map[string]any{"a": int64(1)}}))
 	require.NoError(t, c.ValidateInsert())
 	require.Equal(t, 1, tuple.NumRow())
 	require.Equal(t, 1, next.NumRow())
 	tuple.Reset()
-	require.True(t, tuple.col2.col.canAppend(object{1}))
+	require.True(t, tuple.columns[1].canAppend(object{1}))
 }
 
 // A type without elements that was refused changes nothing for the next type.

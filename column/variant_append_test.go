@@ -141,9 +141,9 @@ func TestTupleAppendAnyRefused(t *testing.T) {
 			map[string]any{"k": []any{uint8(1), "a"}}, map[string]any{"k": []any{uint8(2), struct{}{}}}},
 		"Variant": {NewVariant(NewTuple(NewVariant(NewString(), New[uint8]()), NewDynamic())),
 			[]any{uint8(1), "a"}, []any{uint8(2), struct{}{}}},
-		"Tuple2": {NewTuple2[types.Tuple2[uint8, any]](New[uint8](), NewDynamic()),
+		"Tuple2": {NewTupleOf[types.Tuple2[uint8, any]](New[uint8](), NewDynamic()),
 			[]any{uint8(1), "a"}, []any{uint8(2), struct{}{}}},
-		"Tuple3": {NewTuple3[types.Tuple3[uint8, uint8, any]](New[uint8](), New[uint8](), NewDynamic()),
+		"Tuple3": {NewTupleOf[types.Tuple3[uint8, uint8, any]](New[uint8](), New[uint8](), NewDynamic()),
 			[]any{uint8(1), uint8(1), "a"}, []any{uint8(2), uint8(2), struct{}{}}},
 	} {
 		require.NoError(t, tc.column.AppendAny(tc.good), name)
@@ -289,7 +289,7 @@ func TestVariantAppendListInItself(t *testing.T) {
 // The typed tuples take a string for a FixedString as Tuple does.
 func TestVariantStringToFixedStringInTypedTuple(t *testing.T) {
 	pair := func() ColumnCore {
-		return NewTuple2[types.Tuple2[string, uint8]](NewFixedString(3), New[uint8]())
+		return NewTupleOf[types.Tuple2[string, uint8]](NewFixedString(3), New[uint8]())
 	}
 	c := NewVariant(pair(), New[uint8]())
 	require.NoError(t, c.AppendAny([]any{"ab", uint8(1)}))
@@ -299,10 +299,10 @@ func TestVariantStringToFixedStringInTypedTuple(t *testing.T) {
 	assert.Equal(t, types.Tuple2[string, uint8]{Col1: "ab\x00", Col2: 1}, c.Row(0))
 	assert.Equal(t, 1, c.NumRow())
 
-	one := NewVariant(NewTuple1(NewFixedString(3)), New[uint8]())
-	require.NoError(t, one.AppendAny("ab"))
+	one := NewVariant(NewTupleOf[struct{ S string }](NewFixedString(3)), New[uint8]())
+	require.NoError(t, one.AppendAny(struct{ S string }{"ab"}))
 	require.NoError(t, one.ValidateInsert())
-	assert.Equal(t, "ab\x00", one.Row(0))
+	assert.Equal(t, struct{ S string }{"ab\x00"}, one.Row(0))
 }
 
 // Lists of times of any shape go to the member that keeps them.

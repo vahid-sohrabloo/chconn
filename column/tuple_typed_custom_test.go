@@ -36,7 +36,7 @@ func (c *countryColumn) Read(value []country) []country {
 // A typed tuple does not ask the column that a column of the user embeds.
 func TestTypedTupleCustomColumn(t *testing.T) {
 	type pair = types.Tuple2[country, int64]
-	col := column.NewTuple2[pair](&countryColumn{}, column.New[int64]())
+	col := column.NewTupleOf[pair](&countryColumn{}, column.New[int64]())
 	c := column.NewVariant(column.NewString(), col)
 	want := pair{Col1: country{"NL"}, Col2: 1}
 	require.NoError(t, c.AppendAny(want))
@@ -48,7 +48,7 @@ func TestTypedTupleCustomColumn(t *testing.T) {
 
 func TestTypedTupleCustomColumnInside(t *testing.T) {
 	type pair = types.Tuple2[[]country, map[string]country]
-	col := column.NewTuple2[pair](
+	col := column.NewTupleOf[pair](
 		column.NewArray[country](&countryColumn{}),
 		column.NewMap[string, country](column.NewString(), &countryColumn{}),
 	)
@@ -56,21 +56,6 @@ func TestTypedTupleCustomColumnInside(t *testing.T) {
 	want := pair{Col1: []country{{"NL"}, {"DE"}}, Col2: map[string]country{"a": {"FR"}}}
 	require.NoError(t, c.AppendAny(want))
 	require.NoError(t, c.ValidateInsert())
-	require.Equal(t, want, c.Row(0))
-	var got pair
-	require.NoError(t, col.Scan(0, &got))
-	require.Equal(t, want, got)
-}
-
-func TestTypedTupleCustomColumnInTuple1(t *testing.T) {
-	type pair = types.Tuple2[country, []country]
-	col := column.NewTuple2[pair](
-		column.NewTuple1[country](&countryColumn{}),
-		column.NewArray[country](column.NewTuple1[country](&countryColumn{})),
-	)
-	c := column.NewVariant(column.NewString(), col)
-	want := pair{Col1: country{"NL"}, Col2: []country{{"DE"}}}
-	require.NoError(t, c.AppendAny(want))
 	require.Equal(t, want, c.Row(0))
 	var got pair
 	require.NoError(t, col.Scan(0, &got))

@@ -33,10 +33,9 @@ func TestAppendAnyRefusedInside(t *testing.T) {
 		"Map(JSON)":              {NewMap(NewString(), json()), object{"a": good}, object{"a": good, "b": bad}},
 		"Map(Array(Variant))":    {NewMap(NewString(), variant().Array()), map[string][]any{"a": {"x"}}, map[string][]any{"a": {"x", refused{}}}},
 		"Variant(Array(JSON))":   {NewVariant(json().Array(), New[int64]()), []any{good}, []any{good, bad}},
-		"Tuple2":                 {NewTuple2[pair](New[int64](), NewDynamic()), pair{Col1: 1, Col2: "x"}, pair{Col1: 1, Col2: refused{}}},
-		"Tuple2 of a slice":      {NewTuple2[pair](New[int64](), NewDynamic()), []any{int64(1), "x"}, []any{int64(1), refused{}}},
-		"Array(Tuple2)":          {NewTuple2[pair](New[int64](), NewDynamic()).Array(), []pair{{Col1: 1}}, []pair{{Col1: 1}, {Col2: refused{}}}},
-		"Tuple1":                 {NewTuple1(NewDynamic().Array()), []any{"x"}, []any{"x", refused{}}},
+		"Tuple2":                 {NewTupleOf[pair](New[int64](), NewDynamic()), pair{Col1: 1, Col2: "x"}, pair{Col1: 1, Col2: refused{}}},
+		"Tuple2 of a slice":      {NewTupleOf[pair](New[int64](), NewDynamic()), []any{int64(1), "x"}, []any{int64(1), refused{}}},
+		"Array(Tuple2)":          {NewTupleOf[pair](New[int64](), NewDynamic()).Array(), []pair{{Col1: 1}}, []pair{{Col1: 1}, {Col2: refused{}}}},
 		"Tuple":                  {NewTuple(New[int64](), json()), []any{int64(1), good}, []any{int64(1), bad}},
 		"JSON of an Array(JSON)": {typedJSON(t, "JSON(j Array(JSON(a Int64)))"), object{"j": []any{good}}, object{"j": []any{good, bad}}},
 	} {
@@ -75,16 +74,16 @@ func TestTypedTupleRefusedElement(t *testing.T) {
 		value func(v []any) any
 	}{
 		2: {
-			func(c []Column[any]) ColumnCore { return NewTuple2[types.Tuple2[any, any]](c[0], c[1]) },
+			func(c []Column[any]) ColumnCore { return NewTupleOf[types.Tuple2[any, any]](c[0], c[1]) },
 			func(v []any) any { return types.Tuple2[any, any]{Col1: v[0], Col2: v[1]} },
 		},
 		3: {
-			func(c []Column[any]) ColumnCore { return NewTuple3[types.Tuple3[any, any, any]](c[0], c[1], c[2]) },
+			func(c []Column[any]) ColumnCore { return NewTupleOf[types.Tuple3[any, any, any]](c[0], c[1], c[2]) },
 			func(v []any) any { return types.Tuple3[any, any, any]{Col1: v[0], Col2: v[1], Col3: v[2]} },
 		},
 		4: {
 			func(c []Column[any]) ColumnCore {
-				return NewTuple4[types.Tuple4[any, any, any, any]](c[0], c[1], c[2], c[3])
+				return NewTupleOf[types.Tuple4[any, any, any, any]](c[0], c[1], c[2], c[3])
 			},
 			func(v []any) any {
 				return types.Tuple4[any, any, any, any]{Col1: v[0], Col2: v[1], Col3: v[2], Col4: v[3]}
@@ -92,7 +91,7 @@ func TestTypedTupleRefusedElement(t *testing.T) {
 		},
 		5: {
 			func(c []Column[any]) ColumnCore {
-				return NewTuple5[types.Tuple5[any, any, any, any, any]](c[0], c[1], c[2], c[3], c[4])
+				return NewTupleOf[types.Tuple5[any, any, any, any, any]](c[0], c[1], c[2], c[3], c[4])
 			},
 			func(v []any) any {
 				return types.Tuple5[any, any, any, any, any]{Col1: v[0], Col2: v[1], Col3: v[2], Col4: v[3], Col5: v[4]}
@@ -115,7 +114,7 @@ func TestTypedTupleRefusedElement(t *testing.T) {
 					}
 				}
 				for rows := range 3 {
-					require.ErrorContains(t, c.AppendAny(tc.value(badRow)), fmt.Sprintf("col%d", bad+1))
+					require.ErrorContains(t, c.AppendAny(tc.value(badRow)), fmt.Sprintf("field Col%d: ", bad+1))
 					requireRows(rows)
 					require.NoError(t, c.AppendAny(tc.value(good())))
 					requireRows(rows + 1)
@@ -128,7 +127,7 @@ func TestTypedTupleRefusedElement(t *testing.T) {
 
 	type row = types.Tuple2[string, any]
 	names := NewString()
-	c := NewTuple2[row](twoRows{names}, NewVariant(New[int64]()))
+	c := NewTupleOf[row](twoRows{names}, NewVariant(New[int64]()))
 	require.Error(t, c.AppendAny(row{Col1: "a", Col2: refused{}}))
 	require.Zero(t, names.NumRow())
 }

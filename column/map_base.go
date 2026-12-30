@@ -123,7 +123,6 @@ func (c *MapBase) canAppend(value any) bool {
 // canAppendZero reports whether c takes values of type t, judged by the zero value of t.
 // Tuples and interface types cannot be judged that way, so they are accepted.
 func canAppendZero(c ColumnCore, t reflect.Type) bool {
-	c = unwrapTuple1(c)
 	inner := t
 	for depth := 0; inner.Kind() == reflect.Slice; depth++ {
 		if depth == 100 {
@@ -426,8 +425,7 @@ func (s *itemScanner) scan(col ColumnCore, row int) (reflect.Value, error) {
 				return v, nil
 			}
 			dest := reflect.New(vt)
-			// Scan of a Tuple1 can be for the whole tuple, and v is the value in it.
-			return dest.Elem(), unwrapTuple1(col).Scan(row, dest.Interface())
+			return dest.Elem(), col.Scan(row, dest.Interface())
 		}
 	}
 	dest := reflect.New(s.t)

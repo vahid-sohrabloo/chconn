@@ -63,7 +63,7 @@ type AllTypesColumns struct {
 	ColInt256          *column.Base[types.Int256]
 	ColUint128         *column.Base[types.Uint128]
 	ColUint256         *column.Base[types.Uint256]
-	ColPoint           *column.Tuple2[types.Point, float64, float64]
+	ColPoint           *column.TupleOf[types.Point]
 	ColRing            *column.Array[types.Point]
 	ColPolygon         *column.Array2[types.Point]
 	ColMultiPolygon    *column.Array3[types.Point]

@@ -72,12 +72,12 @@ func TestAppendAnyCustomRefusingColumn(t *testing.T) {
 	c, d = countries()
 	check("Map key", d, column.NewMap[country, int64](c, column.New[int64]()), map[country]int64{nl: 1})
 	c, d = countries()
-	check("Tuple2", d, column.NewTuple2[types.Tuple2[country, int64]](c, column.New[int64]()), types.Tuple2[country, int64]{Col1: nl})
+	check("Tuple2", d, column.NewTupleOf[types.Tuple2[country, int64]](c, column.New[int64]()), types.Tuple2[country, int64]{Col1: nl})
 
 	a, d := anys()
 	check("Array of any", d, column.NewArray[any](a), []any{nl})
 	a, d = anys()
 	check("Map of any", d, column.NewMap[int64, any](column.New[int64](), a), map[int64]any{1: nl})
 	a, d = anys()
-	check("Tuple2 of any", d, column.NewTuple2[types.Tuple2[any, int64]](a, column.New[int64]()), types.Tuple2[any, int64]{Col1: nl})
+	check("Tuple2 of any", d, column.NewTupleOf[types.Tuple2[any, int64]](a, column.New[int64]()), types.Tuple2[any, int64]{Col1: nl})
 }

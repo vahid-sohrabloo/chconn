@@ -81,7 +81,7 @@ func TestNested2Refused(t *testing.T) {
 		Col1 int64
 		Col2 any
 	}
-	newList := func() *Array[row] { return NewNested2[row](New[int64](), NewVariant(NewString())) }
+	newList := func() *Array[row] { return NewNestedOf[row](New[int64](), NewVariant(NewString())) }
 	good, bad := []row{{1, "a"}, {2, nil}}, []row{{3, "b"}, {4, 1.5}, {5, "c"}}
 	testRowRefused(t, "Array", newList(), good, bad)
 	testRowRefused(t, "Array2", newList().Array(), [][]row{good, nil}, [][]row{good, bad})

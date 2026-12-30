@@ -47,12 +47,12 @@ func TestNestedNoFlattened(t *testing.T) {
 
 	require.NoError(t, err)
 	type Col1Type types.Tuple2[int64, string]
-	col1 := column.NewNested2[Col1Type, int64, string](column.New[int64](), column.NewString())
+	col1 := column.NewNestedOf[Col1Type](column.New[int64](), column.NewString())
 
 	type Col2Type types.Tuple2[int64, []Col1Type]
 
-	col2N2 := column.NewNested2[Col1Type, int64, string](column.New[int64](), column.NewString())
-	col2 := column.NewNested2[Col2Type, int64, []Col1Type](column.New[int64](), col2N2)
+	col2N2 := column.NewNestedOf[Col1Type](column.New[int64](), column.NewString())
+	col2 := column.NewNestedOf[Col2Type](column.New[int64](), col2N2)
 
 	var col1Insert [][]Col1Type
 	var col2Insert [][]Col2Type
@@ -116,10 +116,10 @@ func TestNestedNoFlattened(t *testing.T) {
 
 	// example read all
 
-	col1Read := column.NewTuple2[Col1Type, int64, string](column.New[int64](), column.NewString()).Array()
+	col1Read := column.NewTupleOf[Col1Type](column.New[int64](), column.NewString()).Array()
 
-	col2N2Read := column.NewNested2[Col1Type, int64, string](column.New[int64](), column.NewString())
-	col2Read := column.NewNested2[Col2Type, int64, []Col1Type](column.New[int64](), col2N2Read)
+	col2N2Read := column.NewNestedOf[Col1Type](column.New[int64](), column.NewString())
+	col2Read := column.NewNestedOf[Col2Type](column.New[int64](), col2N2Read)
 	selectStmt, err := conn.Select(context.Background(), fmt.Sprintf(`SELECT
 	col1,col2
 	FROM test_%[1]s`, tableName),

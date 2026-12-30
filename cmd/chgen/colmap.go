@@ -185,7 +185,7 @@ func colMapping(goType string, chType string) (colInfo, error) { //nolint:gocycl
 	// Handle geo types.
 	if goType == "types.Point" && chType == "Point" {
 		return colInfo{
-			fieldType:    "*column.Tuple2[types.Point, float64, float64]",
+			fieldType:    "*column.TupleOf[types.Point]",
 			constructor:  "column.NewPoint()",
 			appendMethod: "Append",
 			rowMethod:    "Row",

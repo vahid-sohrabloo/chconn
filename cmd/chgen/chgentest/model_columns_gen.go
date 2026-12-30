@@ -25,7 +25,7 @@ type TestModelColumns struct {
 	Metadata       *column.Map[string, string]
 	Status         *column.Base[TestModelStatus]
 	UUID           *column.Base[types.UUID]
-	Location       *column.Tuple2[types.Point, float64, float64]
+	Location       *column.TupleOf[types.Point]
 	DeletedAt      *column.DateNullable[types.DateTime]
 	OptionalScores *column.ArrayNullable[int64]
 	TagGroups      *column.Array2[string]
