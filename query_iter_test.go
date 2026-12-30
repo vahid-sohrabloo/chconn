@@ -241,3 +241,19 @@ func TestQueryOneRowWithScan(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, scannedText{Text: "scanned a"}, text)
 }
+
+// What RowToLax keeps for a struct and a column is not what RowTo reads.
+func TestQueryOneValueAfterLax(t *testing.T) {
+	t.Parallel()
+	conn := getConnection(t)
+	ctx := context.Background()
+
+	for range 2 {
+		lax, err := QueryOneWith(ctx, conn, RowToLax[sql.NullString], `select 'a' as string`)
+		require.NoError(t, err)
+		assert.Equal(t, sql.NullString{String: "a"}, lax)
+		value, err := QueryOne[sql.NullString](ctx, conn, `select 'a' as string`)
+		require.NoError(t, err)
+		assert.Equal(t, sql.NullString{String: "a", Valid: true}, value)
+	}
+}

@@ -314,8 +314,8 @@ func RowTo[T any](row CollectableRow) (T, error) {
 	var value T
 	t := reflect.TypeFor[T]()
 	switch {
-	case t.Kind() == reflect.Struct && !isValueOf(t, row.Columns()):
-		err := (&namedStructRowScanner{ptrToStruct: &value}).ScanRow(row)
+	case t.Kind() == reflect.Struct:
+		err := (&namedStructRowScanner{ptrToStruct: &value, orValue: true}).ScanRow(row)
 		return value, err
 	case t == reflect.TypeFor[map[string]any]():
 		m, err := RowToMap(row)
@@ -431,14 +431,18 @@ func computeStructFields(
 type namedStructRowScanner struct {
 	ptrToStruct any
 	lax         bool
+	orValue     bool // the struct can also be the value of the only column
 }
 
 func (rs *namedStructRowScanner) ScanRow(rows CollectableRow) error {
 	typ := reflect.TypeOf(rs.ptrToStruct).Elem()
 	columns := rows.Columns()
-	namedStructFields, err := lookupNamedStructFields(typ, columns)
+	namedStructFields, err := lookupNamedStructFields(typ, columns, rs.orValue)
 	if err != nil {
 		return err
+	}
+	if rs.orValue && namedStructFields.isValue {
+		return rows.Scan(rs.ptrToStruct)
 	}
 	if !rs.lax && namedStructFields.missingField != "" {
 		return fmt.Errorf("cannot find field %s in returned row", namedStructFields.missingField)
@@ -461,11 +465,17 @@ type namedStructFields struct {
 	// missingField is the first field from the struct without a corresponding row field.
 	// This is used to construct the correct error message for non-lax queries.
 	missingField string
+	// isValue is what isValueOf returned.
+	isValue bool
 }
+
+// valueFields is for a struct that is a value. It is not kept for each column name.
+var valueFields = &namedStructFields{isValue: true}
 
 func lookupNamedStructFields(
 	t reflect.Type,
 	columns []column.ColumnCore,
+	orValue bool,
 ) (*namedStructFields, error) {
 	key := namedStructFieldsKey{
 		t:        t,
@@ -473,6 +483,10 @@ func lookupNamedStructFields(
 	}
 	if cached, ok := namedStructFieldMap.Load(key); ok {
 		return cached.(*namedStructFields), nil
+	}
+	isValue := isValueOf(t, columns)
+	if isValue && orValue {
+		return valueFields, nil
 	}
 
 	// We could probably do two-levels of caching, where we compute the key -> fields mapping
@@ -496,7 +510,7 @@ func lookupNamedStructFields(
 
 	fieldsIface, _ := namedStructFieldMap.LoadOrStore(
 		key,
-		&namedStructFields{fields: fields, missingField: missingField},
+		&namedStructFields{fields: fields, missingField: missingField, isValue: isValue},
 	)
 	return fieldsIface.(*namedStructFields), nil
 }
