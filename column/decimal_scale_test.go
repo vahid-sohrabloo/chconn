@@ -189,6 +189,9 @@ func TestNullableDecimalScan(t *testing.T) {
 	require.NoError(t, col.Scan(0, &p))
 	require.Equal(t, want, got)
 	require.Equal(t, &want, p)
+	var v any
+	require.NoError(t, col.Scan(0, &v))
+	require.Equal(t, 1.23, v) //nolint:testifylint // as from a Decimal that is not Nullable
 	require.NoError(t, col.Scan(1, &got))
 	require.NoError(t, col.Scan(1, &p))
 	require.Zero(t, got)
