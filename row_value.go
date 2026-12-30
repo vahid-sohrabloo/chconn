@@ -3,29 +3,40 @@ package chconn
 import (
 	"database/sql"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/vahid-sohrabloo/chconn/v3/column"
 	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
-// rowIsValue has for each struct type and column name what isValueOf returned.
-var rowIsValue sync.Map
+// valueTypes has for each struct type what isValue returned.
+var valueTypes sync.Map
 
 // isValueOf reports whether the struct t is the value of the only one of the columns, and
-// not a row. A struct with the fields for the columns is a row, whatever else it is.
+// not a row. A struct with one field, for that column, is a row, whatever else it is.
 func isValueOf(t reflect.Type, columns []column.ColumnCore) bool {
 	if len(columns) != 1 {
 		return false
 	}
-	key := namedStructFieldsKey{t: t, colNames: joinFieldNames(columns)}
-	if is, ok := rowIsValue.Load(key); ok {
-		return is.(bool)
+	is, ok := valueTypes.Load(t)
+	if !ok {
+		is, _ = valueTypes.LoadOrStore(t, isValue(t))
 	}
-	fields, err := lookupNamedStructFields(t, columns)
-	is := (err != nil || fields.missingField != "") && isValue(t)
-	rowIsValue.Store(key, is)
-	return is
+	if !is.(bool) {
+		return false
+	}
+	fields := lookupStructFields(t)
+	if len(fields) != 1 {
+		return true
+	}
+	field := t.FieldByIndex(fields[0].path)
+	name, tagged := field.Tag.Lookup(structTagKey)
+	name, _, _ = strings.Cut(name, ",")
+	if !tagged {
+		name = field.Name
+	}
+	return fieldPosByName(columns, name) == -1
 }
 
 // isValue reports whether the struct t can be the value of a column.
