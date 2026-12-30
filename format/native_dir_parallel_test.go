@@ -3,7 +3,7 @@ package format
 import (
 	"testing"
 
-	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/chconn-drivers/chconn/v4/column"
 )
 
 // TestWriteDirParallelExplicitConcurrency writes several columns with

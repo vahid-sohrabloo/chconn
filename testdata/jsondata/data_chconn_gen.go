@@ -3,8 +3,8 @@
 package jsondata
 
 import (
-	column "github.com/vahid-sohrabloo/chconn/v3/column"
-	types "github.com/vahid-sohrabloo/chconn/v3/types"
+	column "github.com/chconn-drivers/chconn/v4/column"
+	types "github.com/chconn-drivers/chconn/v4/types"
 	net "net"
 )
 

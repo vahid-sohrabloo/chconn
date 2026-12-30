@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/types"
+	"github.com/chconn-drivers/chconn/v4/types"
 )
 
 // Every level of nullable arrays and a nullable map can be a field, with and

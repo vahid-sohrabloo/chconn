@@ -3,7 +3,7 @@ package column_test
 import (
 	"fmt"
 
-	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/chconn-drivers/chconn/v4/column"
 )
 
 func ExampleNewTupleOf() {

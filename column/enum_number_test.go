@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/types"
+	"github.com/chconn-drivers/chconn/v4/types"
 )
 
 // An insert refuses a number that the Enum does not have. The server stores it and

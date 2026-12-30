@@ -1,9 +1,9 @@
 package format
 
 import (
-	"github.com/vahid-sohrabloo/chconn/v3"
-	"github.com/vahid-sohrabloo/chconn/v3/column"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/chconn-drivers/chconn/v4"
+	"github.com/chconn-drivers/chconn/v4/column"
+	"github.com/chconn-drivers/chconn/v4/internal/helper"
 )
 
 // JSON exports ClickHouse query results as JSON.

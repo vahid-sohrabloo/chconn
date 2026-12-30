@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chconn-drivers/chconn/v4/types"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // A field of type int or uint, or of a named number type, is read back from the

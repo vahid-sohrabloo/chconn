@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/chconn-drivers/chconn/v4/shared"
 )
 
 func IsEnum8(chType []byte) bool {

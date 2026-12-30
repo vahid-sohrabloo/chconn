@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	chconn "github.com/chconn-drivers/chconn/v4"
+	"github.com/chconn-drivers/chconn/v4/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	chconn "github.com/vahid-sohrabloo/chconn/v3"
-	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 func getTestConnection(t testing.TB) chconn.Conn {

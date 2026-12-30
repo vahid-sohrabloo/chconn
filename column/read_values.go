@@ -4,8 +4,8 @@ import (
 	"io"
 	"slices"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
+	"github.com/chconn-drivers/chconn/v4/internal/helper"
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
 )
 
 // maxValuesChunk bounds, in bytes, how much readValues allocates ahead of the

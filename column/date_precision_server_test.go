@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3"
-	"github.com/vahid-sohrabloo/chconn/v3/column"
-	"github.com/vahid-sohrabloo/chconn/v3/types"
+	"github.com/chconn-drivers/chconn/v4"
+	"github.com/chconn-drivers/chconn/v4/column"
+	"github.com/chconn-drivers/chconn/v4/types"
 )
 
 // The server has the time that was appended, or the insert is refused.

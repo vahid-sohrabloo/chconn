@@ -1,8 +1,8 @@
-module github.com/vahid-sohrabloo/chconn/v3
+module github.com/chconn-drivers/chconn/v4
 
 go 1.27.0
 
-tool github.com/vahid-sohrabloo/chconn/v3/cmd/chgen
+tool github.com/chconn-drivers/chconn/v4/cmd/chgen
 
 require (
 	github.com/go-faster/city v1.0.1

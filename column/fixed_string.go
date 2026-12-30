@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
+	"github.com/chconn-drivers/chconn/v4/internal/helper"
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
 )
 
 // FixedString is a column of FixedString(N) ClickHouse data type.

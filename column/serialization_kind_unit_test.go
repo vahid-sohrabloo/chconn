@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 )
 
 func TestReadSerializationKinds(t *testing.T) {

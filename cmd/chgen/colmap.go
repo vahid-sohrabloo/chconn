@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/chconn-drivers/chconn/v4/internal/helper"
 )
 
 // colInfo describes the column type and constructor for a given Go field + chtype.

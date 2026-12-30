@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/chconn-drivers/chconn/v4/column"
 )
 
 func TestWriteDirAndSelectiveRead(t *testing.T) {

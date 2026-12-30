@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chconn-drivers/chconn/v4/column"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3/column"
 )
 
 // The server has the same paths and types for nested objects as for their text.

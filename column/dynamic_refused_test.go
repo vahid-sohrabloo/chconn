@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
 )
 
 // A list that is refused after the header was written changes nothing, whatever

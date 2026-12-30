@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
+	"github.com/chconn-drivers/chconn/v4/shared"
 )
 
 // A column that was made wrong does not panic: all its uses return the error.

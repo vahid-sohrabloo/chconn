@@ -5,9 +5,9 @@ import (
 	"io"
 	"testing"
 
-	"github.com/vahid-sohrabloo/chconn/v3/column"
-	"github.com/vahid-sohrabloo/chconn/v3/format"
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/chconn-drivers/chconn/v4/column"
+	"github.com/chconn-drivers/chconn/v4/format"
+	"github.com/chconn-drivers/chconn/v4/shared"
 )
 
 func TestNativeRoundtrip(t *testing.T) {

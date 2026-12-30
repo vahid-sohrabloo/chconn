@@ -6,8 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
+	"github.com/chconn-drivers/chconn/v4/shared"
 )
 
 // copyRows writes src and reads it into dst.

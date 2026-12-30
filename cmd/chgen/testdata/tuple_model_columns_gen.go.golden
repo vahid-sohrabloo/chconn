@@ -2,7 +2,7 @@
 
 package testdata
 
-import "github.com/vahid-sohrabloo/chconn/v3/column"
+import "github.com/chconn-drivers/chconn/v4/column"
 
 // TupleAddressColumns holds the columns for reading/writing TupleAddress rows.
 type TupleAddressColumns struct {

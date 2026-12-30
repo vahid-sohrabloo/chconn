@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"unsafe"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
-	"github.com/vahid-sohrabloo/chconn/v3/types"
+	"github.com/chconn-drivers/chconn/v4/internal/helper"
+	"github.com/chconn-drivers/chconn/v4/types"
 )
 
 var chColumnByteSize = map[string]int{

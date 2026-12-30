@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chconn-drivers/chconn/v4/column"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3/column"
 )
 
 // Each geo type is read and written in up to three arrays, also in a Dynamic.

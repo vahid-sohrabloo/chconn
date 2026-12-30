@@ -1,7 +1,7 @@
 package chconn
 
 import (
-	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/chconn-drivers/chconn/v4/column"
 )
 
 // Profile detail of profile select query

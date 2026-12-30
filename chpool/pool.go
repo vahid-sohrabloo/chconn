@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/chconn-drivers/chconn/v4"
+	"github.com/chconn-drivers/chconn/v4/column"
 	puddle "github.com/jackc/puddle/v2"
-	"github.com/vahid-sohrabloo/chconn/v3"
-	"github.com/vahid-sohrabloo/chconn/v3/column"
 )
 
 var (

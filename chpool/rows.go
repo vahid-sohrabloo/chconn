@@ -1,8 +1,8 @@
 package chpool
 
 import (
-	"github.com/vahid-sohrabloo/chconn/v3"
-	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/chconn-drivers/chconn/v4"
+	"github.com/chconn-drivers/chconn/v4/column"
 )
 
 type errRows struct {

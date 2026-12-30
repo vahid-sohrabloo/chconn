@@ -5,7 +5,7 @@ package column
 import (
 	"io"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/chconn-drivers/chconn/v4/internal/helper"
 )
 
 func (c *Base[T]) readBufferHook() {

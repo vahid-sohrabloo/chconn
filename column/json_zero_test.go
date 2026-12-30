@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chconn-drivers/chconn/v4/types"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3/types"
 )
 
 // A field at a typed path is a value also when it is 0, false or empty. Only a

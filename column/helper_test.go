@@ -4,8 +4,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/vahid-sohrabloo/chconn/v3"
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
+	"github.com/chconn-drivers/chconn/v4"
+	"github.com/chconn-drivers/chconn/v4/shared"
 )
 
 // chVersionAtLeast returns true if the server version is >= major.minor.

@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
+	"github.com/chconn-drivers/chconn/v4/internal/helper"
 )
 
 // insertQuery is what an INSERT without its data says.

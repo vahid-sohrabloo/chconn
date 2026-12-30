@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
+	"github.com/chconn-drivers/chconn/v4/shared"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
-	"github.com/vahid-sohrabloo/chconn/v3/shared"
 )
 
 // The server writes version 4 only into the parts of a MergeTree table. Its

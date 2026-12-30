@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
 	"github.com/stretchr/testify/require"
-	"github.com/vahid-sohrabloo/chconn/v3/internal/readerwriter"
 )
 
 func TestArrayCacheMutationRegression(t *testing.T) {
