@@ -76,8 +76,8 @@ type typeColumn struct {
 // NewDynamic creates a new Dynamic column that can hold values of different types at runtime.
 //
 // If two of the columns have the same type, the Dynamic keeps that error: AppendAny
-// and ValidateInsert return it, and an insert or select fails with it before
-// any data is sent or read.
+// and ValidateInsert return it. An insert fails with it before any data is sent, and
+// a select when it has rows.
 func NewDynamic(columns ...ColumnCore) *Dynamic {
 	if len(columns) > 0 {
 		// Check for duplicate column types

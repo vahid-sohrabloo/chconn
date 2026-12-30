@@ -49,8 +49,8 @@ type Tuple struct {
 // this is actually a group of columns. it doesn't have any method for read or write data
 //
 // If there are no columns, the tuple keeps that error: AppendAny and
-// ValidateInsert return it, and an insert or select fails with it before any data
-// is sent or read.
+// ValidateInsert return it. An insert fails with it before any data is sent, and a
+// select when it has rows.
 func NewTuple(columns ...ColumnCore) *Tuple {
 	if len(columns) < 1 {
 		return &Tuple{

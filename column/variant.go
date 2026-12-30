@@ -44,8 +44,8 @@ type Variant struct {
 // NewVariant create a new Variant of Variant(T1,T2,.....,Tn) ClickHouse data type
 //
 // If there are no columns, the Variant keeps that error: AppendAny and
-// ValidateInsert return it, and an insert or select fails with it before any data
-// is sent or read.
+// ValidateInsert return it. An insert fails with it before any data is sent, and a
+// select when it has rows.
 func NewVariant(columns ...ColumnCore) *Variant {
 	return newVariant(columns, nil)
 }

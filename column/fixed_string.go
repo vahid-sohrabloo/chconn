@@ -45,7 +45,7 @@ type tooLongValue struct {
 // NewFixedString returns a new column for FixedString(size).
 //
 // If size < 1, the column keeps that error: AppendAny, AppendErr and ValidateInsert return
-// it, and an insert or select fails with it before any data is sent or read.
+// it. An insert fails with it before any data is sent, and a select when it has rows.
 func NewFixedString(size int) *FixedString {
 	if size < 1 {
 		return &FixedString{sizeErr: fmt.Errorf("column.NewFixedString: the size must be at least 1, not %d", size)}
