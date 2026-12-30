@@ -23,6 +23,8 @@ import (
 type FixedString struct {
 	column
 	size int
+	// sizeErr is for a size that no FixedString has; size is 0 then.
+	sizeErr error
 	// tooLong has the values that were cut, by row.
 	tooLong              []tooLongValue
 	tooLongKept          int // by a batch delete
@@ -40,10 +42,13 @@ type tooLongValue struct {
 	row, size int
 }
 
-// NewFixedString returns a new column for FixedString(size). It panics if size < 1.
+// NewFixedString returns a new column for FixedString(size).
+//
+// If size < 1, the column keeps that error: AppendAny, AppendErr and ValidateInsert return
+// it, and an insert or select fails with it before any data is sent or read.
 func NewFixedString(size int) *FixedString {
 	if size < 1 {
-		panic(fmt.Sprintf("column: FixedString size must be >= 1, got %d", size))
+		return &FixedString{sizeErr: fmt.Errorf("column.NewFixedString: the size must be at least 1, not %d", size)}
 	}
 	return &FixedString{size: size}
 }
@@ -247,6 +252,9 @@ func (c *FixedString) isSizedArray(v reflect.Value) bool {
 // AppendAny appends a string, []byte, a [N]byte array of the column's size, or a non-nil
 // pointer to one of them.
 func (c *FixedString) AppendAny(value any) error {
+	if c.sizeErr != nil {
+		return c.sizeErr
+	}
 	if isNilPointer(value) {
 		return fmt.Errorf("cannot append a nil %T to FixedString(%d)", value, c.size)
 	}
@@ -406,6 +414,9 @@ func (c *FixedString) SetWriteBufferSize(row int) {
 
 // ReadRaw reads raw data from the reader. It runs automatically.
 func (c *FixedString) ReadRaw(num int) error {
+	if c.sizeErr != nil {
+		return c.sizeErr
+	}
 	if c.hasKinds() {
 		return c.readKinds(c, num)
 	}
@@ -460,6 +471,9 @@ func (c *FixedString) gatherTooLong(idx []int) {
 // SetColumnHeader sets the column header and checks it is FixedString(N) of this size.
 func (c *FixedString) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
+	if c.sizeErr != nil {
+		return c.sizeErr
+	}
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 	if !helper.IsFixedString(chType) {
 		return &ErrInvalidType{
@@ -488,8 +502,12 @@ func (c *FixedString) ValidateInsert() error {
 	return c.AppendErr()
 }
 
-// AppendErr returns the error of the first value longer than N.
+// AppendErr returns the error of a size less than 1, which Reset does not clear, or of the
+// first value longer than N.
 func (c *FixedString) AppendErr() error {
+	if c.sizeErr != nil {
+		return c.sizeErr
+	}
 	if len(c.tooLong) > 0 {
 		return c.tooLongErr(c.tooLong[0])
 	}
@@ -549,6 +567,9 @@ func (c *FixedString) writeBinaryDataTo(w *readerwriter.Writer) {
 // ReadFromBytes implements ZeroCopyColumn by aliasing data. The column becomes
 // read-only; data must outlive it.
 func (c *FixedString) ReadFromBytes(num int, data []byte) (int, error) {
+	if c.sizeErr != nil {
+		return 0, c.sizeErr
+	}
 	if num < 0 {
 		return 0, fmt.Errorf("fixed string column %q: ReadFromBytes: num must be >= 0, got %d", c.columnHeader.Name, num)
 	}

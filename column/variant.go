@@ -42,14 +42,15 @@ type Variant struct {
 }
 
 // NewVariant create a new Variant of Variant(T1,T2,.....,Tn) ClickHouse data type
+//
+// If there are no columns, the Variant keeps that error: AppendAny, AppendErr and
+// ValidateInsert return it, and an insert or select fails with it before any data
+// is sent or read.
 func NewVariant(columns ...ColumnCore) *Variant {
 	return newVariant(columns, nil)
 }
 
 func newVariant(columns []ColumnCore, names [][]byte) *Variant {
-	if len(columns) < 1 {
-		panic("Variant must have at least one column")
-	}
 	v := &Variant{
 		columns:        slices.Clone(columns), // reorderColumn must not change the caller's
 		names:          names,
@@ -763,6 +764,9 @@ func (c *Variant) Columns() []ColumnCore {
 func (c *Variant) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
 	c.notVariant, c.refused = nil, c.refused[:0]
+	if len(c.columns) == 0 {
+		return c.membersErr
+	}
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 	if !helper.IsVariant(chType) {
 		c.notVariant = &ErrInvalidType{
@@ -883,12 +887,15 @@ func (c *Variant) followHeader(header []helper.ColumnData) {
 
 // Validate is validate the column  for insert and select.
 // it uses internally
+// AppendErr returns the error of members that a Variant cannot have, which Reset
+// does not clear, or of a row that was refused.
+func (c *Variant) AppendErr() error {
+	return cmp.Or(c.appendErr, c.membersErr)
+}
+
 func (c *Variant) ValidateInsert() error {
-	if c.appendErr != nil {
-		return c.appendErr
-	}
-	if c.membersErr != nil {
-		return c.membersErr
+	if err := c.AppendErr(); err != nil {
+		return err
 	}
 	if c.notVariant != nil {
 		return c.notVariant
@@ -930,6 +937,9 @@ const maxVariantMembers = 255
 
 // variantMembersErr returns an error for members the server does not allow.
 func variantMembersErr(columns []ColumnCore) error {
+	if len(columns) == 0 {
+		return errors.New("column.NewVariant: a Variant must have at least one column")
+	}
 	if len(columns) > maxVariantMembers {
 		return fmt.Errorf("a Variant or Dynamic of %d types: at most %d are allowed", len(columns), maxVariantMembers)
 	}

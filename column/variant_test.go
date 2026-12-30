@@ -515,7 +515,3 @@ func TestVariant(t *testing.T) {
 
 	assert.Equal(t, valsClickhouse, valsChconn)
 }
-
-func TestVariantNoColumn(t *testing.T) {
-	assert.Panics(t, func() { column.NewVariant() })
-}

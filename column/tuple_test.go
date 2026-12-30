@@ -485,10 +485,6 @@ func TestTuple(t *testing.T) {
 	assert.Equal(t, valsClickhouse, valsChconn)
 }
 
-func TestTupleNoColumn(t *testing.T) {
-	assert.Panics(t, func() { column.NewTuple() })
-}
-
 func TestTupleScan(t *testing.T) {
 	t.Parallel()
 

@@ -627,7 +627,7 @@ func (c *LowCardinality[T]) SetColumnHeader(ch ColumnHeader) error {
 
 func (c *LowCardinality[T]) ValidateInsert() error {
 	fixed := c.fixedDict()
-	if fixed == nil || len(fixed.tooLong) == 0 {
+	if fixed == nil || fixed.sizeErr != nil || len(fixed.tooLong) == 0 {
 		return c.dictColumn.ValidateInsert()
 	}
 	sizes := make(map[int]int, len(fixed.tooLong))
