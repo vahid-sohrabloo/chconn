@@ -418,12 +418,13 @@ func CollectExactlyOneRow[T any](rows Rows, fn RowToFunc[T]) (T, error) {
 
 // RowTo returns a T scanned from row. It auto-detects the type:
 // If T is a struct, it uses by-name scanning. If T is map[string]any, it delegates to RowToMap.
-// Otherwise it performs a single-column Scan.
+// Otherwise it performs a single-column Scan, also for a struct that is one value, such as
+// a time.Time, a types.Decimal or a sql.NullString.
 func RowTo[T any](row CollectableRow) (T, error) {
 	var value T
 	t := reflect.TypeFor[T]()
 	switch {
-	case t.Kind() == reflect.Struct:
+	case t.Kind() == reflect.Struct && !isValue(t):
 		err := (&namedStructRowScanner{ptrToStruct: &value}).ScanRow(row)
 		return value, err
 	case t == reflect.TypeFor[map[string]any]():
