@@ -41,27 +41,47 @@ Version 3 has the import path `github.com/vahid-sohrabloo/chconn/v3`. A program 
 
 Requires Go 1.27 or newer.
 
-## Breaking changes in v3.1.0
+## Moving from v3 to v4
 
-v3.1.0 makes builds much smaller and faster. A package that uses chconn columns
-now compiles only the column types it uses. To get there, a few APIs changed:
+Most programs only change the import path. The compiler finds everything else but the last two points.
 
-- **Go 1.27 is required.** `Array()`, `Nullable()`, `LC()` and `LowCardinality()`
-  are now generic methods. Calls such as `column.NewString().LowCardinality().Array()`
-  do not change.
-- **No method values for these methods.** `f := col.Nullable` does not compile.
-  Call the method, or use the constructor: `column.NewBaseNullable(col)`.
-- **These methods do not satisfy interfaces.** An interface of your own that needs
-  `Nullable()` or `Array()` no longer matches the column types.
-- **`Elem()` is removed** from the column types. It was only used inside chconn.
-- **`FixedString(N)` read with dynamic columns** (`ColumnByType`, `Query` and
-  `Rows.Scan`) is now a `*column.FixedString`, and its values are `string`, not
-  `[N]byte`. Code that type-asserts it to `*column.Base[[N]byte]`, or expects
-  `[N]byte` from `RowAny`, must change. `Scan` into `*[N]byte`, `*string` or `*[]byte`
-  still works. Typed columns from `column.New[[N]byte]()` do not change.
-- **Too-long FixedString values fail the insert.** A value longer than N makes
-  `ValidateInsert`, and so the insert, return an error. Shorter strings are padded
-  with zero bytes, as ClickHouse does.
+- **Import path.** `github.com/vahid-sohrabloo/chconn/v3` is now `github.com/chconn-drivers/chconn/v4`,
+  also for the packages in it. Run the code generator again if you use `chgen`.
+- **`Tuple1` to `Tuple5` and `NewNested1` to `NewNested5` are removed.** Use `NewTupleOf` and
+  `NewNestedOf` with the same struct and columns:
+
+  ```go
+  column.NewTuple2[Pair](column.NewString(), column.New[int64]())  // v3
+  column.NewTupleOf[Pair](column.NewString(), column.New[int64]()) // v4
+  ```
+
+  `NewTupleOf` takes a struct with any field names, and checks them: an insert or select returns an
+  error if an element has the name of another field. For `NewTuple1` use a struct with one field.
+  `NewPoint` returns a `*column.TupleOf[types.Point]`.
+- **The package `chhttp` is removed.** Use `chconn.Connect` or `chpool.New` with an `http://` or
+  `https://` address, see [HTTP](#http).
+- **These row functions are removed:**
+
+  | v3 | v4 |
+  |---|---|
+  | `CollectRows`, `AppendRows` | `QueryAll`, `QueryAllWith` |
+  | `CollectOneRow` | `QueryOne`, `QueryOneWith` |
+  | `CollectExactlyOneRow` | `QueryExactlyOne`, `QueryExactlyOneWith` |
+  | `ForEachRow` | `QueryIter`, `QueryIterWith` |
+  | `RowToStructByName` | `RowTo` |
+  | `RowToStructByNameLax` | `RowToLax` |
+  | `RowToStructByPos` | `RowToByPos` |
+  | `RowToAddrOf…` | the same without `AddrOf`, and take the address |
+
+  The new ones run the query themselves. `QueryAll` returns nil if there are no rows, where
+  `CollectRows` returned an empty slice.
+- **A decimal as an `any` is a `types.Decimal`.** It has the scale, so `1.23` is no longer the
+  `types.Decimal64` 123. This is for a Decimal of at most 18 digits from `RowAny`, `Rows.Values` and
+  `RowToMap`, and in the rows of a `Dynamic`, `Variant`, `JSON` or `Tuple`. `Scan` into an `any`
+  gives it too, and not a `float64`. A `sql.Scanner` gets the text `"1.23"`. Rows of typed columns,
+  such as `column.New[types.Decimal64]()`, do not change.
+- **A NULL in a `MapNullable` as an `any` is nil.** `RowAny`, and `Scan` into an `any`, give a
+  `map[K]*V` and not a `map[K]V` with a zero for each NULL.
 
 ## Quick Start
 
