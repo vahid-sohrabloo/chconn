@@ -26,17 +26,20 @@ func isValueOf(t reflect.Type, columns []column.ColumnCore) bool {
 	if !is.(bool) {
 		return false
 	}
-	fields := lookupStructFields(t)
-	if len(fields) != 1 {
-		return true
+	fields, matches := 0, false
+	for field := range t.Fields() {
+		name, tagged := field.Tag.Lookup(structTagKey)
+		name, _, _ = strings.Cut(name, ",")
+		if !field.IsExported() || name == "-" {
+			continue
+		}
+		if !tagged {
+			name = field.Name
+		}
+		fields++
+		matches = fieldPosByName(columns, name) != -1
 	}
-	field := t.FieldByIndex(fields[0].path)
-	name, tagged := field.Tag.Lookup(structTagKey)
-	name, _, _ = strings.Cut(name, ",")
-	if !tagged {
-		name = field.Name
-	}
-	return fieldPosByName(columns, name) == -1
+	return fields != 1 || !matches
 }
 
 // isValue reports whether the struct t can be the value of a column.

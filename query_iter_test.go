@@ -215,7 +215,10 @@ type scannedRow struct {
 
 func (*scannedRow) Scan(any) error { return errors.New("not a value") }
 
-type scannedText struct{ Text string }
+type scannedText struct {
+	Text string
+	Skip int `db:"-,omitempty"`
+}
 
 func (s *scannedText) Scan(v any) error {
 	s.Text = "scanned " + v.(string)
@@ -233,8 +236,8 @@ func TestQueryOneRowWithScan(t *testing.T) {
 	assert.Equal(t, scannedRow{1, "a"}, row)
 	text, err := QueryOne[scannedText](ctx, conn, `select 'a' as text`)
 	require.NoError(t, err)
-	assert.Equal(t, scannedText{"a"}, text)
+	assert.Equal(t, scannedText{Text: "a"}, text)
 	text, err = QueryOne[scannedText](ctx, conn, `select 'a' as other`)
 	require.NoError(t, err)
-	assert.Equal(t, scannedText{"scanned a"}, text)
+	assert.Equal(t, scannedText{Text: "scanned a"}, text)
 }
