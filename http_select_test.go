@@ -28,7 +28,13 @@ func newPool(t *testing.T, address string) chpool.Pool {
 	t.Helper()
 	pool, err := chpool.New(address)
 	require.NoError(t, err)
-	t.Cleanup(pool.Close)
+	t.Cleanup(func() {
+		if t.Failed() {
+			go pool.Close() // it waits for what a test that failed left open
+			return
+		}
+		pool.Close()
+	})
 	return pool
 }
 
@@ -539,4 +545,10 @@ func TestHTTPCredentials(t *testing.T) {
 		pool.Close()
 		require.Equal(t, []string{"someone", password}, []string{user, key})
 	}
+	config.ConnConfig.User = ""
+	pool, err := chpool.NewWithConfig(config)
+	require.NoError(t, err)
+	require.Error(t, pool.Exec(t.Context(), "SELECT 1"))
+	pool.Close()
+	require.Equal(t, "default", user)
 }

@@ -285,7 +285,7 @@ func TestHTTPInsertAnsweredEarly(t *testing.T) {
 		http.NewResponseController(w).EnableFullDuplex()
 	})
 	n := numbers(5000000)
-	require.Error(t, client.Insert(t.Context(), intoNull, n))
+	require.ErrorContains(t, client.Insert(t.Context(), intoNull, n), "answered before all of its data was read")
 	require.Equal(t, 5000000, n.NumRow())
 }
 

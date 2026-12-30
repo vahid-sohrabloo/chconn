@@ -3,6 +3,7 @@ package chconn
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -295,7 +296,7 @@ func (s *httpInsertStmt) write(ctx context.Context, columns []column.ColumnCore)
 	if rows == 0 {
 		return nil
 	}
-	if err := ctx.Err(); err != nil {
+	if err := cmp.Or(ctx.Err(), s.ctx.Err()); err != nil { // s.ctx ends with the Conn
 		return s.client.errorf("%w", err)
 	}
 	if s.body == nil {

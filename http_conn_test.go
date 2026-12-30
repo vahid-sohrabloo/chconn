@@ -279,6 +279,13 @@ func TestHTTPConn(t *testing.T) {
 	require.True(t, conn.IsClosed())
 	require.EqualError(t, conn.Exec(t.Context(), "SELECT 1"), "conn closed")
 	require.EqualError(t, conn.Ping(t.Context()), "conn closed")
+
+	conn = connectTo(t, config)
+	insert, err = conn.InsertStream(t.Context(), "INSERT INTO FUNCTION null('n UInt64') VALUES")
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	require.ErrorIs(t, insert.Write(t.Context(), one), context.Canceled)
+	require.Error(t, insert.Flush(t.Context()))
 }
 
 func TestHTTPServerError(t *testing.T) {
