@@ -62,6 +62,9 @@ func (c *SharedVariant) Scan(row int, dest any) error {
 		*d = v
 		return nil
 	case sql.Scanner:
+		if decimal, ok := v.(types.Decimal); ok {
+			v = decimal.String() // as from a column of a Decimal
+		}
 		return d.Scan(v)
 	}
 	if rv := reflect.ValueOf(dest); rv.Kind() == reflect.Pointer && !rv.IsNil() {
@@ -240,7 +243,7 @@ type sharedDecimal struct {
 // valueFor returns the value for a destination of type t.
 func (d sharedDecimal) valueFor(t reflect.Type) any {
 	switch t {
-	case scaledDecimalType:
+	case scaledDecimalType, reflect.TypeFor[any]():
 		return d.Decimal
 	case reflect.TypeFor[float64]():
 		return d.Value.Float64(d.Scale)

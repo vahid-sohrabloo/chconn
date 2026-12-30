@@ -59,15 +59,6 @@ func newClearNull(col ColumnCore, t reflect.Type) clearNull {
 		return clearFields(len(fields), func(i int) (ColumnCore, reflect.Type, uintptr) {
 			return fields[i].col, fields[i].typ, fields[i].offset
 		})
-	case interface{ Columns() []ColumnCore }: // a Tuple
-		if t.Kind() != reflect.Struct {
-			return nil
-		}
-		columns := c.Columns()
-		return clearFields(len(columns), func(i int) (ColumnCore, reflect.Type, uintptr) {
-			f := t.Field(i)
-			return columns[i], f.Type, f.Offset
-		})
 	}
 	return nil
 }

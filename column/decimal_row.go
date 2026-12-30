@@ -98,7 +98,7 @@ func (c *ArrayBase) hasDecimals() bool {
 	item := c.dataColumn
 	for range 2 { // an Array has at most three levels
 		array, ok := item.(interface{ base() *ArrayBase })
-		if !ok {
+		if !ok || isCustomColumn(item) {
 			break
 		}
 		item = array.base().dataColumn

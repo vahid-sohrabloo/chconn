@@ -78,8 +78,10 @@ Most programs only change the import path. The compiler finds everything else bu
 - **A decimal as an `any` is a `types.Decimal`.** It has the scale, so `1.23` is no longer the
   `types.Decimal64` 123. This is for a Decimal of at most 18 digits from `RowAny`, `Rows.Values` and
   `RowToMap`, and in the rows of a `Dynamic`, `Variant`, `JSON` or `Tuple`. `Scan` into an `any`
-  gives it too, and not a `float64`. A `sql.Scanner` gets the text `"1.23"`. Rows of typed columns,
-  such as `column.New[types.Decimal64]()`, do not change.
+  gives it too, and not a `float64`. A `sql.Scanner` gets the text `"1.23"`. Typed rows, such
+  as those of `Row` and `Data` of a `column.New[types.Decimal64]()`, do not change, nor does a
+  `Map[K, V]` made with a decimal type of its own. Use a `*types.Decimal` in place of a
+  `sql.Null[types.Decimal64]`.
 - **A NULL in a `MapNullable` as an `any` is nil.** `RowAny`, and `Scan` into an `any`, give a
   `map[K]*V` and not a `map[K]V` with a zero for each NULL.
 
@@ -474,7 +476,8 @@ refuses if it can't have it exactly.
 
 As an `any`, a Decimal of at most 18 digits is a `types.Decimal`: from `RowAny`, `Rows.Values` and
 `RowToMap`, from `Scan` into an `any`, and in the rows of a `Dynamic`, `Variant`, `JSON` or `Tuple`.
-The larger ones are a `types.Decimal128` or `types.Decimal256`, without the scale.
+A `Map[K, V]` that you make with a type such as `types.Decimal64`
+keeps it. The larger ones are a `types.Decimal128` or `types.Decimal256`, without the scale.
 
 ### Compression
 

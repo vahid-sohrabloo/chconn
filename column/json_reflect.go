@@ -1413,13 +1413,21 @@ func plainShared(v any) any {
 	return v
 }
 
+// scannerValue returns v for a sql.Scanner: the text of a decimal, as its column gives.
+func scannerValue(v any) any {
+	if d, ok := v.(sharedDecimal); ok {
+		return d.String()
+	}
+	return plainShared(v)
+}
+
 // assignShared sets dest to v, a decoded shared value: a scalar, an []any, a
 // map[any]any or, for a JSON object, a map[string]any. NULL sets the zero value.
 //
 //nolint:gocyclo
 func assignShared(dest reflect.Value, v any) error {
 	if scanner, ok := reflect.TypeAssert[sql.Scanner](dest.Addr()); ok {
-		return scanner.Scan(plainShared(v))
+		return scanner.Scan(scannerValue(v))
 	}
 	if v == nil {
 		dest.SetZero()

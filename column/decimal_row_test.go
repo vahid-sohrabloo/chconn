@@ -122,3 +122,48 @@ func TestDecimalScanner(t *testing.T) {
 		require.Equal(t, sql.NullString{String: "-0.05", Valid: true}, s)
 	}
 }
+
+// A decimal in the shared data is the same as one in a column of its own.
+func TestDecimalInSharedData(t *testing.T) {
+	d := types.NewDecimal(123, 2)
+	type row struct {
+		A any            `json:"a"`
+		B sql.NullString `json:"b"`
+	}
+	for _, chType := range []string{"JSON", "JSON(max_dynamic_paths=0)"} {
+		src, dst := typedJSON(t, chType), typedJSON(t, chType)
+		require.NoError(t, src.AppendAny(map[string]any{"a": d, "b": d}))
+		roundTripDynamicJSON(t, src, dst)
+		requireScan(t, dst, row{d, sql.NullString{String: "1.23", Valid: true}})
+		requireScan(t, dst, map[string]any{"a": d, "b": d})
+		requireScan(t, dst, map[string]sql.NullString{"a": {String: "1.23", Valid: true}, "b": {String: "1.23", Valid: true}})
+	}
+
+	const decimal = "\x1a\x12\x02" // of 18 digits, 2 of them after the point
+	const value = "\x7b\x00\x00\x00\x00\x00\x00\x00"
+	c := NewSharedVariant()
+	c.AppendMulti(decimal+value, "\x1e"+decimal+"\x01"+value, "\x27"+decimal+decimal+"\x01"+value+value)
+	var text sql.NullString
+	require.NoError(t, c.Scan(0, &text))
+	require.Equal(t, "1.23", text.String)
+	var list []any
+	require.NoError(t, c.Scan(1, &list))
+	require.Equal(t, []any{d}, list)
+	var m map[any]any
+	require.NoError(t, c.Scan(2, &m))
+	require.Equal(t, map[any]any{d: d}, m)
+	var digits []types.Decimal64
+	require.NoError(t, c.Scan(1, &digits))
+	require.Equal(t, []types.Decimal64{123}, digits)
+}
+
+type ownArray struct{ *Array[types.Decimal64] }
+
+func (ownArray) Row(int) []types.Decimal64 { return []types.Decimal64{777} }
+
+// The rows of an array of the user are its own.
+func TestDecimalInCustomArray(t *testing.T) {
+	c := NewArray[[]types.Decimal64](ownArray{New[types.Decimal64]().Array()})
+	withType(t, c, "Array(Array(Decimal(18, 2)))", [][]types.Decimal64{{5}})
+	require.Equal(t, [][]types.Decimal64{{777}}, c.RowAny(0))
+}
