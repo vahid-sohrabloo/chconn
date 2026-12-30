@@ -249,7 +249,7 @@ for user, err := range chconn.QueryIter[User](ctx, conn, "SELECT id, name, email
 ```
 
 Scanning options:
-- `RowTo[T]` — auto-detect: struct by name (case-insensitive), `map[string]any`, or the value of a single column
+- `RowTo[T]` — auto-detect: struct by name (case-insensitive), `map[string]any`, or else what `Scan` takes, such as the value of a single column
 - `RowToLax[T]` — struct by name, which can have fields without a column
 - `RowToByPos[T]` — struct by column position
 
