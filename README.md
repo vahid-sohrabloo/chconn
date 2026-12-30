@@ -154,6 +154,20 @@ for i := range 1_000_000 {
 err := conn.Insert(ctx, "INSERT INTO table (id, name, value) VALUES", col1, col2, col3)
 ```
 
+`Append` has no error to return. A value that its column cannot hold, such as 5 bytes for a
+`FixedString(4)` or a type that a `Variant` does not have, makes the insert fail before any
+data is sent. `ValidateInsert` returns that error earlier, and `Reset` clears it:
+
+```go
+code := column.NewFixedString(4)
+code.Append("12345")
+if err := code.ValidateInsert(); err != nil {
+    code.Reset() // value of 5 bytes does not fit FixedString(4) at row 0
+}
+```
+
+It looks at all the rows of some columns, so call it for a batch and not for each value.
+
 ### Column-Oriented Select
 
 Read data block by block for maximum throughput:
@@ -233,10 +247,9 @@ for user, err := range chconn.QueryIter[User](ctx, conn, "SELECT id, name, email
 ```
 
 Scanning options:
-- `RowToStructByName[T]` — match columns to struct fields by name (case-insensitive)
-- `RowToStructByNameLax[T]` — same, but tolerates extra/missing fields
-- `RowToStructByPos[T]` — match by column position
-- `RowTo[T]` — auto-detect: struct by name, `map[string]any`, or scalar
+- `RowTo[T]` — auto-detect: struct by name (case-insensitive), `map[string]any`, or scalar
+- `RowToLax[T]` — struct by name, which can have fields without a column
+- `RowToByPos[T]` — struct by column position
 
 ### Streaming Insert
 

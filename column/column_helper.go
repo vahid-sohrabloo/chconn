@@ -449,6 +449,8 @@ func tryCustom(col ColumnCore, n int, add func() error) error {
 	return err
 }
 
+// AppendErr returns the error of a row that this column refused, and nil if a column
+// inside of it did. ValidateInsert has the errors of all of them.
 func (c *column) AppendErr() error {
 	return c.appendErr
 }
