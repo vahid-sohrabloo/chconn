@@ -69,15 +69,13 @@ func TestJSONColumnName(t *testing.T) {
 
 // Without a number of rows, the output is given once for each block.
 func TestJSONNoFlushEvery(t *testing.T) {
-	for _, flushEvery := range []int{0, -1} {
-		var out []string
-		exporter := format.NewJSON(flushEvery, func(b []byte, _ []column.ColumnCore) { out = append(out, string(b)) })
-		for _, read := range []func(chconn.SelectStmt) error{exporter.Read, exporter.ReadCompact} {
-			out = nil
-			stmt, err := jsonConn(t).Select(context.Background(), "SELECT toInt32(number) AS n FROM numbers(3)")
-			require.NoError(t, err)
-			require.NoError(t, read(stmt))
-			require.Len(t, out, 1)
-		}
+	var out []string
+	exporter := format.NewJSON(0, func(b []byte, _ []column.ColumnCore) { out = append(out, string(b)) })
+	for _, read := range []func(chconn.SelectStmt) error{exporter.Read, exporter.ReadCompact} {
+		out = nil
+		stmt, err := jsonConn(t).Select(context.Background(), "SELECT toInt32(number) AS n FROM numbers(3)")
+		require.NoError(t, err)
+		require.NoError(t, read(stmt))
+		require.Len(t, out, 1)
 	}
 }

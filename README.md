@@ -610,8 +610,8 @@ selectStmt, err := conn.Select(ctx, "SELECT * FROM table", cols...)
 if err != nil {
     return err
 }
-// Read gives JSON objects, ReadCompact gives JSON arrays, and ReadEachRow gives
-// one JSON object for each call. Use one of them for a select.
+// Read gives JSON objects with commas between them, and ReadCompact JSON arrays: put
+// [ and ] around the output. ReadEachRow gives one JSON object for each call.
 if err := exporter.Read(selectStmt); err != nil {
     return err // the output is not complete
 }

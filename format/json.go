@@ -13,8 +13,8 @@ import (
 // already have some of the rows then.
 type JSON struct {
 	out []byte
-	// FlushEvery is the number of rows for each call of onData, which is also called at
-	// the end of a block. If it is not positive, it is only called then.
+	// FlushEvery is the number of rows for each call of onData by Read and ReadCompact,
+	// which also call it at the end of a block, and only then if it is 0.
 	FlushEvery int
 	onData     func([]byte, []column.ColumnCore)
 }
@@ -60,7 +60,7 @@ func (j *JSON) Read(stmt chconn.SelectStmt) error {
 			}
 			j.out = append(j.out, '}')
 			i++
-			if j.FlushEvery > 0 && i%j.FlushEvery == 0 {
+			if j.FlushEvery != 0 && i%j.FlushEvery == 0 {
 				j.onData(j.out, columns)
 				j.out = j.out[:0]
 			}
@@ -103,7 +103,7 @@ func (j *JSON) ReadCompact(stmt chconn.SelectStmt) error {
 			}
 			j.out = append(j.out, ']')
 			i++
-			if j.FlushEvery > 0 && i%j.FlushEvery == 0 {
+			if j.FlushEvery != 0 && i%j.FlushEvery == 0 {
 				j.onData(j.out, columns)
 				j.out = j.out[:0]
 			}
