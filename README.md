@@ -352,8 +352,6 @@ Parameters, settings and the query of an `Insert` are in the address of the requ
 into the logs of a proxy. A proxy in `HTTP_PROXY` is not used: `Config.DialFunc` says how the server
 is reached.
 
-The package `chhttp` is an older client for HTTP. It still works, and is deprecated.
-
 ### Supported Types
 
 | ClickHouse Type | Go Column |

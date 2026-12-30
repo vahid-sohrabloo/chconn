@@ -12,11 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/chconn-drivers/chconn/v4/column"
 	"github.com/chconn-drivers/chconn/v4/internal/helper"
-	"github.com/chconn-drivers/chconn/v4/internal/httphook"
 	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
 )
 
@@ -27,41 +25,46 @@ const httpRevision = helper.DbmsMinRevisionWithStringSizeStream - 1
 
 const databaseParam = "database"
 
-// httpClient sends queries over HTTP. It is that of an httpConn, or of a chhttp.Client,
-// which is safe for concurrent use.
+// httpClient sends the queries of an httpConn.
 type httpClient struct {
-	config  httphook.Config
-	conn    *httpConn // nil for a chhttp.Client
-	closed  atomic.Bool
+	config  httpClientConfig
+	conn    *httpConn
 	writers sync.Pool // the bodyWriters of inserts, as their buffers are large
 }
 
-func init() { //nolint:gochecknoinits // the package chhttp can't use what is not exported
-	httphook.New = func(config *httphook.Config) (any, error) { return newHTTPClient(config) }
+type httpClientConfig struct {
+	url            *url.URL
+	database       string
+	user, password string
+	quotaKey       string
+	userAgent      string
+	compress       CompressMethod
+	settings       map[string]string // of every query
+	http           *http.Client
 }
 
-func newHTTPClient(config *httphook.Config) (*httpClient, error) {
+func newHTTPClient(config *httpClientConfig) (*httpClient, error) {
 	c := &httpClient{config: *config}
-	c.config.Settings = maps.Clone(config.Settings)
-	for name := range c.config.Settings {
+	c.config.settings = maps.Clone(config.settings)
+	for name := range c.config.settings {
 		if err := c.checkSetting(name); err != nil {
 			return nil, err
 		}
 	}
-	switch CompressMethod(config.Compress) {
+	switch config.compress {
 	case CompressNone, CompressChecksum, CompressLZ4, CompressZSTD:
 	default:
-		return nil, c.errorf("unknown compression method %#x", config.Compress)
+		return nil, c.errorf("unknown compression method %#x", config.compress)
 	}
-	client := *config.HTTP
+	client := *config.http
 	// Another host would get the password.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	c.config.HTTP = &client
+	c.config.http = &client
 	return c, nil
 }
 
 func (c *httpClient) errorf(format string, args ...any) error {
-	return fmt.Errorf(c.config.Name+": "+format, args...)
+	return fmt.Errorf("http: "+format, args...)
 }
 
 // misuseError is an error of a query that was not sent, so its connection is as before.
@@ -73,25 +76,13 @@ func (c *httpClient) misuse(format string, args ...any) error {
 	return &misuseError{c.errorf(format, args...)}
 }
 
-// Close closes the idle connections. It doesn't stop the queries that are running, and
-// no new one can start.
-func (c *httpClient) Close() {
-	c.closed.Store(true)
-	if !c.config.Shared {
-		c.config.HTTP.CloseIdleConnections()
-	}
-}
-
 // Ping checks that the server can be reached. It doesn't check the user.
 func (c *httpClient) Ping(ctx context.Context) error {
-	if c.closed.Load() {
-		return httphook.ErrClosed
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.config.URL.JoinPath("ping").String(), http.NoBody) //nolint:gosec // as in do
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.config.url.JoinPath("ping").String(), http.NoBody) //nolint:gosec // as in do
 	if err != nil {
 		return c.requestError(err)
 	}
-	resp, err := c.config.HTTP.Do(req) //nolint:gosec // as in do
+	resp, err := c.config.http.Do(req) //nolint:gosec // as in do
 	if err != nil {
 		return c.requestError(err)
 	}
@@ -202,13 +193,10 @@ func (c *httpClient) send(ctx context.Context, query string, options *QueryOptio
 func (c *httpClient) request(
 	ctx context.Context, query string, data io.Reader, options *QueryOptions,
 ) (*http.Request, error) {
-	if c.closed.Load() {
-		return nil, httphook.ErrClosed
-	}
 	if options.OnProfile != nil || options.OnProfileEvent != nil {
 		return nil, c.misuse("the server sends no profile over HTTP: OnProfile and OnProfileEvent can't be set")
 	}
-	u := *c.config.URL
+	u := *c.config.url
 	params, err := c.params(query, options)
 	if err != nil {
 		return nil, err
@@ -219,7 +207,7 @@ func (c *httpClient) request(
 	} else {
 		params.Set("query", query)
 	}
-	if c.config.Compress != byte(CompressNone) {
+	if c.config.compress != CompressNone {
 		params.Set("compress", "1")
 		if data != nil {
 			params.Set("decompress", "1")
@@ -236,14 +224,14 @@ func (c *httpClient) request(
 
 // do returns the response to req when it is not an error.
 func (c *httpClient) do(req *http.Request) (*http.Response, error) {
-	resp, err := c.config.HTTP.Do(req) //nolint:gosec // the address is that of the config
+	resp, err := c.config.http.Do(req) //nolint:gosec // the address is that of the config
 	if err != nil {
 		return nil, c.requestError(err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorText)) // what came of it says enough
-		if c.config.Compress != byte(CompressNone) {
+		if c.config.compress != CompressNone {
 			// An error that comes while the query runs is compressed, after what there was of the result.
 			text, _ := io.ReadAll(io.LimitReader(readerwriter.NewCompressReader(bytes.NewReader(body)), 8*maxErrorText))
 			if serverError(text) != nil {
@@ -268,21 +256,21 @@ func isHeaderValue(s string) bool {
 }
 
 func (c *httpClient) authorize(req *http.Request) {
-	req.Header.Set("User-Agent", c.config.UserAgent)
-	if c.config.QuotaKey != "" {
-		req.Header.Set("X-ClickHouse-Quota", c.config.QuotaKey)
+	req.Header.Set("User-Agent", c.config.userAgent)
+	if c.config.quotaKey != "" {
+		req.Header.Set("X-ClickHouse-Quota", c.config.quotaKey)
 	}
-	user := c.config.User
+	user := c.config.user
 	if user == "" {
 		user = "default"
 	}
-	if !isHeaderValue(user) || !isHeaderValue(c.config.Password) {
-		req.SetBasicAuth(user, c.config.Password)
+	if !isHeaderValue(user) || !isHeaderValue(c.config.password) {
+		req.SetBasicAuth(user, c.config.password)
 		return
 	}
 	req.Header.Set("X-ClickHouse-User", user)
-	if c.config.Password != "" {
-		req.Header.Set("X-ClickHouse-Key", c.config.Password)
+	if c.config.password != "" {
+		req.Header.Set("X-ClickHouse-Key", c.config.password)
 	}
 }
 
@@ -292,7 +280,7 @@ func (c *httpClient) params(query string, options *QueryOptions) (url.Values, er
 		"default_format":          {"Native"},
 		"client_protocol_version": {fmt.Sprint(httpRevision)},
 	}
-	for name, value := range c.config.Settings {
+	for name, value := range c.config.settings {
 		params.Set(name, value)
 	}
 	for _, s := range options.Settings {
@@ -301,8 +289,8 @@ func (c *httpClient) params(query string, options *QueryOptions) (url.Values, er
 		}
 		params.Set(s.Name, s.Value)
 	}
-	if c.config.Database != "" {
-		params.Set(databaseParam, c.config.Database)
+	if c.config.database != "" {
+		params.Set(databaseParam, c.config.database)
 	}
 	if options.QueryID != "" {
 		params.Set("query_id", options.QueryID)

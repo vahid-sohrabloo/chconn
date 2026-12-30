@@ -136,7 +136,7 @@ type rowsStmt interface {
 
 type baseRows struct {
 	selectStmt rowsStmt
-	conn       Conn // nil for a chhttp.Client
+	conn       Conn
 	failed     bool
 	columns    []column.ColumnCore // of the current block, not to ask selectStmt for each row
 	totalRow   int

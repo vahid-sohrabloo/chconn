@@ -79,7 +79,7 @@ func (c *httpClient) responseError(status int, body []byte) error {
 	if len(text) >= maxForeignText {
 		text = append(text[:maxForeignText:maxForeignText], "..."...)
 	}
-	return c.config.StatusError(status, strings.ToValidUTF8(string(text), "?"))
+	return &HTTPStatusError{StatusCode: status, Body: strings.ToValidUTF8(string(text), "?")}
 }
 
 // requestError leaves the address out of err, as it has the parameters of the query.
@@ -122,7 +122,7 @@ func (c *httpClient) newBodyReader(resp *http.Response, cancel context.CancelFun
 		}
 		b.r = io.TeeReader(b.r, (*headWriter)(b))
 	}
-	if c.config.Compress != byte(CompressNone) {
+	if c.config.compress != CompressNone {
 		b.r = uncompressed{readerwriter.NewCompressReader(bufio.NewReader(b.r))}
 	}
 	return b
