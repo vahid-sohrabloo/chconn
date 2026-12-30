@@ -2,6 +2,7 @@ package column
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -59,6 +60,9 @@ type Dynamic struct {
 	pathRow int
 	// object is, for a path of a JSON column that is appended to, that column.
 	object *JSON
+
+	// sameType is the error of a Dynamic made with two columns of one type.
+	sameType error
 }
 
 const maxFirstAppend = 4
@@ -70,17 +74,22 @@ type typeColumn struct {
 }
 
 // NewDynamic creates a new Dynamic column that can hold values of different types at runtime.
+//
+// If two of the columns have the same type, the Dynamic keeps that error: AppendAny
+// and ValidateInsert return it. An insert fails with it before any data is sent, and
+// a select when it has rows.
 func NewDynamic(columns ...ColumnCore) *Dynamic {
 	if len(columns) > 0 {
 		// Check for duplicate column types
+		var sameType error
 		seen := make(map[string]struct{}, len(columns))
 		for _, col := range columns {
 			if _, ok := col.(*SharedVariant); ok {
 				continue
 			}
 			ft := string(helper.ServerType([]byte(col.FullType())))
-			if _, exists := seen[ft]; exists {
-				panic("Dynamic column has duplicate column type: " + ft)
+			if _, exists := seen[ft]; exists && sameType == nil {
+				sameType = fmt.Errorf("column.NewDynamic: two columns have the type %s", ft)
 			}
 			seen[ft] = struct{}{}
 		}
@@ -97,9 +106,12 @@ func NewDynamic(columns ...ColumnCore) *Dynamic {
 		} else {
 			sharedVariant = columns[sharedIndex].(*SharedVariant)
 		}
+		variant := NewVariant(columns...)
+		variant.membersErr = cmp.Or(sameType, variant.membersErr)
 		return &Dynamic{
-			variant:       NewVariant(columns...),
+			variant:       variant,
 			sharedVariant: sharedVariant,
+			sameType:      sameType,
 		}
 	}
 	sharedVariant := NewSharedVariant()
@@ -594,6 +606,9 @@ func (c *Dynamic) Scan(row int, dest any) error {
 
 func (c *Dynamic) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
+	if c.sameType != nil {
+		return c.sameType
+	}
 	if !helper.IsDynamic(c.columnHeader.ChType) {
 		return &ErrInvalidType{
 			chType:     string(c.columnHeader.ChType),

@@ -2,6 +2,7 @@ package column
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -27,9 +28,12 @@ type TupleStruct[T any] interface {
 // this is actually a group of columns. it doesn't have any method for read or write data
 type Tuple struct {
 	column
-	isNamed bool
-	isEmpty bool
-	refusal refusal
+	// noColumns is the error of a tuple made without columns. It has one that is
+	// not used, so that the methods that need the first are safe.
+	noColumns error
+	isNamed   bool
+	isEmpty   bool
+	refusal   refusal
 	// escapeNames is set when JSON needs one of the names escaped.
 	escapeNames bool
 	columns     []ColumnCore
@@ -43,9 +47,16 @@ type Tuple struct {
 // NewTuple create a new tuple of Tuple(T1,T2,.....,Tn) ClickHouse data type
 //
 // this is actually a group of columns. it doesn't have any method for read or write data
+//
+// If there are no columns, the tuple keeps that error: AppendAny and
+// ValidateInsert return it. An insert fails with it before any data is sent, and a
+// select when it has rows.
 func NewTuple(columns ...ColumnCore) *Tuple {
 	if len(columns) < 1 {
-		panic("tuple must have at least one column")
+		return &Tuple{
+			columns:   []ColumnCore{New[uint8]()},
+			noColumns: errors.New("column.NewTuple: a tuple must have at least one column"),
+		}
 	}
 	return &Tuple{
 		columns: columns,
@@ -93,6 +104,9 @@ func (c *Tuple) gather(idx []int) {
 
 // ReadRaw read raw data from the reader. it runs automatically
 func (c *Tuple) ReadRaw(num int) error {
+	if c.noColumns != nil {
+		return c.noColumns
+	}
 	if c.hasKinds() {
 		return c.readKinds(c, num)
 	}
@@ -111,6 +125,9 @@ func (c *Tuple) ReadRaw(num int) error {
 // ReadHeader reads header data from reader.
 // it uses internally
 func (c *Tuple) ReadHeader(r *readerwriter.Reader, serverInfo *shared.ServerInfo) error {
+	if c.noColumns != nil {
+		return c.noColumns
+	}
 	err := c.column.ReadHeader(r, serverInfo)
 	if err != nil {
 		return err
@@ -146,6 +163,9 @@ func (c *Tuple) Scan(row int, dest any) error {
 }
 
 func (c *Tuple) ScanValue(row int, dest reflect.Value) error {
+	if c.noColumns != nil {
+		return c.noColumns
+	}
 	if dest.Kind() != reflect.Pointer {
 		return fmt.Errorf("scan dest should be a pointer")
 	}
@@ -293,6 +313,9 @@ func getStructFieldValue(field reflect.Value, name string) (reflect.Value, bool)
 
 // Column returns the all sub columns
 func (c *Tuple) Columns() []ColumnCore {
+	if c.noColumns != nil {
+		return nil
+	}
 	return c.columns
 }
 
@@ -302,6 +325,9 @@ var emptyTypeColumns = []helper.ColumnData{
 
 func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
+	if c.noColumns != nil {
+		return c.noColumns
+	}
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 	if helper.IsPoint(chType) {
 		chType = helper.PointMainTypeStr
@@ -375,6 +401,9 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 }
 
 func (c *Tuple) ValidateInsert() error {
+	if c.noColumns != nil {
+		return c.noColumns
+	}
 	for _, col := range c.columns {
 		if err := col.ValidateInsert(); err != nil {
 			if !isInvalidType(err) {
@@ -535,6 +564,9 @@ func elementSizes(columns []ColumnCore, values ...any) (size int, ok bool) {
 }
 
 func (c *Tuple) canAppend(value any) bool {
+	if c.noColumns != nil {
+		return false
+	}
 	sliceVal := reflect.ValueOf(value)
 	if sliceVal.Kind() != reflect.Slice {
 		return false
@@ -555,6 +587,9 @@ func (c *Tuple) canAppend(value any) bool {
 }
 
 func (c *Tuple) AppendAny(value any) error {
+	if c.noColumns != nil {
+		return c.noColumns
+	}
 	sliceVal := reflect.ValueOf(value)
 	if sliceVal.Kind() != reflect.Slice {
 		return fmt.Errorf("value is not a slice")
@@ -666,6 +701,9 @@ func (c *Tuple) FullType() string {
 		chType = "Tuple("
 	} else {
 		chType = string(c.columnHeader.Name) + " Tuple("
+	}
+	if c.noColumns != nil {
+		return chType + ")"
 	}
 	for _, col := range c.columns {
 		elem, name := col.FullType(), string(col.Name())

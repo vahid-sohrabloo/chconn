@@ -350,12 +350,3 @@ func TestDynamicRemoveSubColumnCleanup(t *testing.T) {
 	// string sub-column should have 0 rows ("hello" was at discriminator index 2, removed)
 	assert.Equal(t, 0, strCol.NumRow())
 }
-
-func TestDynamicDuplicateColumnPanic(t *testing.T) {
-	col1 := New[int64]()
-	col2 := New[int64]()
-
-	assert.Panics(t, func() {
-		NewDynamic(col1, col2)
-	})
-}

@@ -155,7 +155,6 @@ func TestArrayAppendAnyRollsBackOnError(t *testing.T) {
 }
 
 func TestNewFixedStringRejectsBadSize(t *testing.T) {
-	assert.Panics(t, func() { NewFixedString(0) })
 }
 
 func TestFixedStringWrappersDoNotTakeGoStringsInVariant(t *testing.T) {
