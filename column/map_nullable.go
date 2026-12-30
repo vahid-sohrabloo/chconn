@@ -1,6 +1,7 @@
 package column
 
 import (
+	"database/sql"
 	"fmt"
 	"reflect"
 )
@@ -73,6 +74,26 @@ func (c *MapNullable[T, V]) RowP(row int) map[T]*V {
 		val[hashable(keyColumn.Row(int(i)))] = c.valueColumn.RowP(int(i))
 	}
 	return val
+}
+
+// RowAny returns the row as RowP does: a NULL is a nil *V, and not the zero value.
+func (c *MapNullable[K, V]) RowAny(row int) any {
+	return c.RowP(row)
+}
+
+// Scan scans a row. An any gets a map[K]*V, as from RowAny.
+func (c *MapNullable[K, V]) Scan(row int, dest any) error {
+	switch d := dest.(type) {
+	case *map[K]*V:
+		*d = c.scanRowPAny(row).(map[K]*V)
+		return nil
+	case *any:
+		*d = c.scanRowPAny(row)
+		return nil
+	case sql.Scanner:
+		return d.Scan(c.scanRowPAny(row))
+	}
+	return c.Map.Scan(row, dest)
 }
 
 // scanRowPAny is RowP, with the zero value for a NULL inside a key.
