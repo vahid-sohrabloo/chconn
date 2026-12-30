@@ -79,7 +79,7 @@ func TestRefusalStartsLater(t *testing.T) {
 			}
 		},
 		"list of tuples": func(t *testing.T, inner *swapped) func() {
-			c := column.NewArray[pair](column.NewTuple2[pair](column.NewString(), column.NewArray[any](inner)))
+			c := column.NewArray[pair](column.NewTupleOf[pair](column.NewString(), column.NewArray[any](inner)))
 			c.Append([]pair{{"a", []any{"a"}}})
 			return func() {
 				c.Reset()

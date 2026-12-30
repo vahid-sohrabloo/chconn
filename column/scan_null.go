@@ -12,11 +12,7 @@ type clearNull func(p unsafe.Pointer, row int)
 // newClearNull returns the clearNull of col for values of type t, or nil if they need
 // none. A column of the user has its own Row, and that is not changed.
 func newClearNull(col ColumnCore, t reflect.Type) clearNull {
-	if isNilColumn(col) {
-		return nil
-	}
-	col = unwrapTuple1(col)
-	if isNilColumn(col) || isCustomType(col) || t.Kind() == reflect.Pointer {
+	if isNilColumn(col) || isCustomColumn(col) || t.Kind() == reflect.Pointer {
 		return nil
 	}
 	switch c := col.(type) {

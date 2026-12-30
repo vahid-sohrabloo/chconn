@@ -393,7 +393,7 @@ func TestColMapping_Point(t *testing.T) {
 	t.Run("types.Point/Point", func(t *testing.T) {
 		info, err := colMapping("types.Point", "Point")
 		require.NoError(t, err)
-		assert.Equal(t, "*column.Tuple2[types.Point, float64, float64]", info.fieldType)
+		assert.Equal(t, "*column.TupleOf[types.Point]", info.fieldType)
 		assert.Equal(t, "column.NewPoint()", info.constructor)
 		assert.Equal(t, "Append", info.appendMethod)
 		assert.Equal(t, "Row", info.rowMethod)

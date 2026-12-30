@@ -15,10 +15,10 @@ func TestTuple5AppendAny(t *testing.T) {
 		Col4 int64
 		Col5 uint64
 	}
-	c := NewTuple5[row](New[int8](), New[int16](), New[int32](), New[int64](), New[uint64]())
+	c := NewTupleOf[row](New[int8](), New[int16](), New[int32](), New[int64](), New[uint64]())
 	require.NoError(t, c.AppendAny([]any{int8(1), int16(2), int32(3), int64(4), uint64(5)}))
 	assert.Equal(t, []row{{1, 2, 3, 4, 5}}, c.Data())
-	require.ErrorContains(t, c.AppendAny([]any{int8(1), int16(2), int32(3), int64(4), "x"}), "col5")
+	require.ErrorContains(t, c.AppendAny([]any{int8(1), int16(2), int32(3), int64(4), "x"}), "4th item")
 	assert.Equal(t, 1, c.NumRow())
 	require.NoError(t, c.ValidateInsert())
 }

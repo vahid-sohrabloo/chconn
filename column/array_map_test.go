@@ -362,8 +362,8 @@ func TestMapKeysOfTypedTuples(t *testing.T) {
 		Col1 any
 		Col2 []int64
 	}
-	newPair := func() *column.Tuple2[pair, any, []int64] {
-		return column.NewTuple2[pair](column.NewDynamic(), column.New[int64]().Array())
+	newPair := func() *column.TupleOf[pair] {
+		return column.NewTupleOf[pair](column.NewDynamic(), column.New[int64]().Array())
 	}
 	p := pair{[]string{"a"}, []int64{1, 2}}
 	keys := newPair()
@@ -381,8 +381,6 @@ func TestMapKeysOfTypedTuples(t *testing.T) {
 	}{
 		{newPair(), p, pairKey},
 		{newPair().Array(), []pair{p}, [1]listKey{{pairKey}}},
-		{column.NewTuple1(column.New[int64]().Array()), []int64{1}, [1]int64{1}},
-		{column.NewTuple1(column.NewDynamic()), []int64{1, 2}, [2]int64{1, 2}},
 	} {
 		require.NoError(t, tc.col.AppendAny(tc.value))
 		col := column.NewMapBase(tc.col, column.New[int64]())
@@ -463,7 +461,7 @@ func TestMapKeysOfStructWithAny(t *testing.T) {
 	}
 	newColumn := func() *column.Map[pair, int64] {
 		list := column.NewDynamic(column.New[int64](), column.NewString().Array())
-		return column.NewMap[pair, int64](column.NewTuple2[pair, any, int64](list, column.New[int64]()), column.New[int64]())
+		return column.NewMap[pair, int64](column.NewTupleOf[pair](list, column.New[int64]()), column.New[int64]())
 	}
 	want := map[pair]int64{{Col1: [1]string{"a"}, Col2: 1}: 5, {Col1: int64(7), Col2: 2}: 6, {Col2: 3}: 8}
 	c := newColumn()

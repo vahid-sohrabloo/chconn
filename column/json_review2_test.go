@@ -219,7 +219,7 @@ func TestMapListKeyWithRefusableValue(t *testing.T) {
 		Col1 any
 		Col2 int64
 	}
-	key := NewTuple2[pair, any, int64](NewDynamic(New[int64](), NewString().Array()), New[int64]())
+	key := NewTupleOf[pair](NewDynamic(New[int64](), NewString().Array()), New[int64]())
 	col := NewMap[pair, any](key, NewDynamic())
 	want := map[pair]any{{Col1: [1]string{"a"}, Col2: 1}: int64(5)}
 	require.NoError(t, col.AppendAny(want))

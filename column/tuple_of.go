@@ -49,7 +49,6 @@ type brokenTuple struct {
 // tupleField is a field of the struct of a TupleOf and its column.
 type tupleField struct {
 	fieldAccess
-	// col is the column in a Tuple1, which has the same values.
 	col  ColumnCore
 	name string
 	// element is the name of the element in ClickHouse: the db tag, or name.
@@ -65,8 +64,6 @@ type tupleField struct {
 	canRefuse, hasSize bool
 	// scans is set when the field can hold an any.
 	scans bool
-	// elements are the fields of a Tuple2 to Tuple5 that can hold an any.
-	elements []tupleField
 }
 
 // NewTupleOf create a new tuple of Tuple(T1,T2,.....,Tn) ClickHouse data type
@@ -159,8 +156,7 @@ func (c *TupleOf[T]) setFields() error {
 			wrong = append(wrong, fmt.Sprintf("the column of field %s has the same column twice", f.Name))
 			continue
 		}
-		inner := unwrapTuple1(col)
-		field := newTupleField(inner, f)
+		field := newTupleField(col, f)
 		c.onHeap = c.onHeap || field.reflected
 		if field.read == nil {
 			wrong = append(wrong, fmt.Sprintf("field %s is %s, but its column %T has values of type %s",
@@ -234,9 +230,7 @@ func (f *tupleField) setChecks(t reflect.Type) {
 	f.canRefuse = t.Kind() == reflect.Interface || refusalOf(f.col) != refusesNever
 }
 
-// setScans finds out whether Scan needs that of the column. A Tuple2 to Tuple5 is
-// scanned by its elements: its own Scan goes by their names when those are Col1 to ColN,
-// and Row does not.
+// setScans finds out whether Scan needs that of the column.
 func (f *tupleField) setScans() {
 	if f.reflected {
 		return // Scan can be that of the column inside, for another type
@@ -246,17 +240,6 @@ func (f *tupleField) setScans() {
 		return
 	}
 	f.scans = holdsInterface(f.typ)
-	tuple, ok := f.col.(interface{ Columns() []ColumnCore })
-	if !ok || f.custom || f.typ.Kind() != reflect.Struct {
-		return
-	}
-	for i, col := range tuple.Columns() {
-		sf := f.typ.Field(i)
-		element := newTupleField(unwrapTuple1(col), &sf)
-		element.setScans()
-		f.elements = append(f.elements, element)
-		f.scans = f.scans || element.scans
-	}
 }
 
 // hasFixedString reports whether there is a FixedString in col.
@@ -450,8 +433,6 @@ func scanFields(fields []tupleField, p unsafe.Pointer, row int) error {
 		switch {
 		case !f.scans:
 			f.rowField(p, row)
-		case f.elements != nil:
-			err = scanFields(f.elements, p, row)
 		default:
 			err = f.col.Scan(row, reflect.NewAt(f.typ, p).Interface())
 		}

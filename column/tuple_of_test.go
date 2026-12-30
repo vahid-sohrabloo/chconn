@@ -186,10 +186,9 @@ func TestTupleOfFieldKinds(t *testing.T) {
 	testTupleField(t, "Point", "Point", func() ColumnCore { return NewPoint() }, types.Point{Col1: 1, Col2: 2}, types.Point{})
 	testTupleField(t, "Polygon", "Polygon",
 		func() ColumnCore { return NewPoint().Array().Array() }, [][]types.Point{{{Col1: 1, Col2: 2}}, nil})
-	testTupleField(t, "Tuple1", "Tuple(String)", func() ColumnCore { return NewTuple1(NewString()) }, "a", "b")
 	type pair types.Tuple2[string, int64]
 	testTupleField(t, "Tuple2", "Tuple(String, Int64)",
-		func() ColumnCore { return NewTuple2[pair](NewString(), New[int64]()) }, pair{"a", 1}, pair{"b", 2})
+		func() ColumnCore { return NewTupleOf[pair](NewString(), New[int64]()) }, pair{"a", 1}, pair{"b", 2})
 	testTupleField(t, "Tuple", "Tuple(String, Int64)",
 		func() ColumnCore { return NewTuple(NewString(), New[int64]()) }, any([]any{"a", int64(1)}), any([]any{"b", int64(2)}))
 	testTupleField(t, "ArrayBase", "Array(Int64)",

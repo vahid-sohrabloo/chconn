@@ -68,7 +68,7 @@ var typedColumns = map[string]func() ColumnCore{
 	"Array(Map(String, UInt64))": func() ColumnCore { return NewMap(NewString(), New[uint64]()).Array() },
 	"Map(Dynamic, UInt64)":       func() ColumnCore { return NewMap(NewDynamic(), New[uint64]()) },
 	"Tuple(UInt64, String)": func() ColumnCore {
-		return NewTuple2[struct {
+		return NewTupleOf[struct {
 			Col1 uint64
 			Col2 string
 		}](New[uint64](), NewString())

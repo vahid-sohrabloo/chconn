@@ -48,7 +48,7 @@ func TestMapToJSONKeys(t *testing.T) {
 		Col1 string
 		Col2 int64
 	}
-	unnamed := NewMap(NewTuple2[tuple](NewString(), New[int64]()), NewString())
+	unnamed := NewMap(NewTupleOf[tuple](NewString(), New[int64]()), NewString())
 	unnamed.Append(map[tuple]string{{`a"b\`, 1}: "v"})
 	requireJSON(t, `{"[a\"b\\,1]":"v"}`, unnamed, 0)
 

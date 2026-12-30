@@ -291,26 +291,6 @@ func (c *Tuple) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
 	return anyField(self, t)
 }
 
-func (c *Tuple1[T]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
-	return valueField[T](self, t)
-}
-
-func (c *Tuple2[T, T1, T2]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
-	return valueField[T](self, t)
-}
-
-func (c *Tuple3[T, T1, T2, T3]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
-	return valueField[T](self, t)
-}
-
-func (c *Tuple4[T, T1, T2, T3, T4]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
-	return valueField[T](self, t)
-}
-
-func (c *Tuple5[T, T1, T2, T3, T4, T5]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
-	return valueField[T](self, t)
-}
-
 func (c *TupleOf[T]) fieldAccessFor(self ColumnCore, t reflect.Type) fieldAccess {
 	return valueField[T](self, t)
 }

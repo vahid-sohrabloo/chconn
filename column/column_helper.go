@@ -46,8 +46,6 @@ type ColumnCore interface {
 	// hidesNull reports whether Row can have a value that the server has below a
 	// NULL, as its type has no NULL.
 	hidesNull() bool
-	// onlyColumn is the column in a Tuple1, and nil for another column.
-	onlyColumn() ColumnCore
 	// appendsExactly tells a value of the column's own Go type from one it only
 	// converts.
 	appendsExactly(value any) bool
@@ -332,8 +330,6 @@ func (c *column) canRefuse() bool {
 
 func (c *column) hidesNull() bool { return false }
 
-func (c *column) onlyColumn() ColumnCore { return nil }
-
 // refusal is what canRefuse of a column with other columns in it answers, so that
 // it does not ask them for each row.
 type refusal uint8
@@ -382,9 +378,8 @@ type tryAppender[T any] interface {
 	tryAppend(v T) error
 }
 
-// innerColumn is a column inside of an Array, Map or Tuple1 to Tuple5 as the Column
-// that it is, with what tryAppend looks for in it: all of these take a while to
-// find for each row.
+// innerColumn is a column inside of an Array or Map as the Column that it is, with what
+// tryAppend looks for in it: all of these take a while to find for each row.
 type innerColumn[T any] struct {
 	col    Column[T]
 	custom bool
@@ -421,7 +416,6 @@ func (c *innerColumn[T]) tryAppend(v T) error {
 // tryCustom calls add, which appends n values to a column of another package. If
 // that refuses one, the rows and the error it keeps are taken out again.
 func tryCustom(col ColumnCore, n int, add func() error) error {
-	col = unwrapTuple1(col) // a Tuple1 does not have the error of its column
 	c, _ := col.(interface {
 		AppendErr() error
 		clearAppendErr()

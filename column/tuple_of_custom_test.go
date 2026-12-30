@@ -304,8 +304,7 @@ func TestCustomColumnRefusedInListAndMap(t *testing.T) {
 	assert.Equal(t, []map[string]any{{"k": "label a"}}, m.Data())
 }
 
-// A Tuple1 has the values of its column, and so its Scan and its errors.
-func TestTupleOfTuple1(t *testing.T) {
+func TestTupleOfCustomColumnAndDecimal(t *testing.T) {
 	type row struct {
 		ID    int64
 		Value any
@@ -314,8 +313,8 @@ func TestTupleOfTuple1(t *testing.T) {
 	price := column.NewVariant(column.New[types.Decimal64](), column.NewString())
 	require.NoError(t, price.SetColumnHeader(column.ColumnHeader{ChType: []byte("Variant(Decimal(18, 2), String)")}))
 	c := column.NewTupleOf[row](column.New[int64](),
-		column.NewTuple1(column.NewTuple1(price)),
-		column.NewTuple1[any](labels{column.NewVariant(column.NewString())}))
+		price,
+		labels{column.NewVariant(column.NewString())})
 	want := row{1, 1.23, "label a"}
 	require.NoError(t, c.AppendAny(row{1, types.Decimal64(123), "a"}))
 	for _, bad := range []row{{2, 1.5, "a"}, {2, "b", 1.5}} {
@@ -328,10 +327,10 @@ func TestTupleOfTuple1(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-// A list or map takes back a value refused by a custom column in a Tuple1.
-func TestCustomColumnInTuple1Refused(t *testing.T) {
+// A list or map takes back a value refused by a custom column.
+func TestCustomColumnInListRefused(t *testing.T) {
 	newLabels := func() column.Column[any] {
-		return column.NewTuple1[any](labels{column.NewVariant(column.NewString())})
+		return labels{column.NewVariant(column.NewString())}
 	}
 	list := column.NewArray(newLabels())
 	require.NoError(t, list.AppendAny([]any{"a"}))

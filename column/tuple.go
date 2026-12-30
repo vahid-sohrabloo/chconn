@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unsafe"
 
 	"github.com/chconn-drivers/chconn/v4/internal/helper"
 	"github.com/chconn-drivers/chconn/v4/internal/readerwriter"
@@ -274,9 +273,6 @@ func (c *Tuple) scanByOrder(row int, dest reflect.Value) error {
 		if field.Kind() != reflect.Struct {
 			field.SetZero() // Scan of a NULL does not change it
 		}
-		if col.onlyColumn() != nil {
-			col = tuple1ColumnFor(col, field.Type())
-		}
 		if err := col.Scan(row, field.Addr().Interface()); err != nil {
 			return fmt.Errorf("tuple: scan %d: %w", i, err)
 		}
@@ -503,39 +499,16 @@ func isTypesTuple(t reflect.Type) bool {
 	return t.PkgPath() == reflect.TypeFor[types.Point]().PkgPath()
 }
 
-// scanElement scans the element of a typed tuple into its field. One that can
-// hold an any goes by Scan, which converts the values and has their errors.
-func scanElement[T any](c *innerColumn[T], row int, dest *T) error {
-	if t1, ok := c.col.(*Tuple1[T]); ok {
-		return scanElement(&t1.col1, row, dest) // its values are those of its column
-	}
-	if t := reflect.TypeFor[T](); (t.Kind() == reflect.Struct || holdsInterface(t)) && !c.custom {
-		if t.Kind() != reflect.Struct {
-			*dest = *new(T) // Scan of a NULL does not change it
-		}
-		return c.col.Scan(row, dest)
-	}
-	*dest = c.col.Row(row)
-	if c.nulls != nil {
-		c.nulls(unsafe.Pointer(dest), row)
-	}
-	return nil
-}
-
 // isCustomColumn reports whether the type of col is not one of this package. Its
 // values can have another type than those of the column that it embeds.
 func isCustomColumn(col ColumnCore) bool {
-	return isCustomType(unwrapTuple1(col))
-}
-
-func isCustomType(col ColumnCore) bool {
 	t := reflect.TypeOf(col)
 	return t != nil && (t.Kind() != reflect.Pointer || t.Elem().PkgPath() != reflect.TypeFor[Tuple]().PkgPath())
 }
 
 // holdsCustomColumn reports whether there is one in an Array or Map.
 func holdsCustomColumn(col ColumnCore) bool {
-	switch c := unwrapTuple1(col).(type) {
+	switch c := col.(type) {
 	case interface{ Column() ColumnCore }: // an Array
 		return isCustomColumn(c.Column()) || holdsCustomColumn(c.Column())
 	case interface {
@@ -545,22 +518,6 @@ func holdsCustomColumn(col ColumnCore) bool {
 		return isCustomColumn(key) || isCustomColumn(value) || holdsCustomColumn(key) || holdsCustomColumn(value)
 	}
 	return false
-}
-
-// elementSizes is fixedStringSize of the elements of a typed tuple: a Dynamic or
-// FixedString can refuse the value of its field.
-func elementSizes(columns []ColumnCore, values ...any) (size int, ok bool) {
-	for i, col := range columns {
-		if isCustomColumn(col) {
-			continue
-		}
-		n, ok := fixedStringSize(col, values[i])
-		if !ok && !holdsCustomColumn(col) {
-			return 0, false
-		}
-		size = max(size, n)
-	}
-	return size, true
 }
 
 func (c *Tuple) canAppend(value any) bool {

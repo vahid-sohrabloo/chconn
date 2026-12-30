@@ -51,33 +51,23 @@ func TestTuples(t *testing.T) {
 
 	require.NoError(t, err)
 
-	col1 := column.NewTuple1[int64](column.New[int64]())
-	col1Array := column.NewTuple1[int64](column.New[int64]()).Array()
+	type Tuple1 struct{ Col1 int64 }
+	col1 := column.NewTupleOf[Tuple1](column.New[int64]())
+	col1Array := column.NewTupleOf[Tuple1](column.New[int64]()).Array()
 	type Tuple2 types.Tuple2[int64, int64]
-	col2 := column.NewTuple2[Tuple2, int64, int64](column.New[int64](), column.New[int64]())
-	col2Array := column.NewTuple2[Tuple2, int64, int64](column.New[int64](), column.New[int64]()).Array()
+	col2 := column.NewTupleOf[Tuple2](column.New[int64](), column.New[int64]())
+	col2Array := column.NewTupleOf[Tuple2](column.New[int64](), column.New[int64]()).Array()
 	type Tuple3 types.Tuple3[int64, int64, int64]
-	col3 := column.NewTuple3[Tuple3, int64, int64, int64](column.New[int64](), column.New[int64](), column.New[int64]())
-	col3Array := column.NewTuple3[Tuple3, int64, int64, int64](column.New[int64](), column.New[int64](), column.New[int64]()).Array()
+	col3 := column.NewTupleOf[Tuple3](column.New[int64](), column.New[int64](), column.New[int64]())
+	col3Array := column.NewTupleOf[Tuple3](column.New[int64](), column.New[int64](), column.New[int64]()).Array()
 	type Tuple4 types.Tuple4[int64, int64, int64, int64]
-	col4 := column.NewTuple4[
-		Tuple4,
-		int64,
-		int64,
-		int64,
-		int64](
+	col4 := column.NewTupleOf[Tuple4](
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 	)
-	col4Array := column.NewTuple4[
-		Tuple4,
-		int64,
-		int64,
-		int64,
-		int64,
-	](
+	col4Array := column.NewTupleOf[Tuple4](
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
@@ -90,28 +80,14 @@ func TestTuples(t *testing.T) {
 		int64,
 		int64,
 	]
-	col5 := column.NewTuple5[
-		Tuple5,
-		int64,
-		int64,
-		int64,
-		int64,
-		int64,
-	](
+	col5 := column.NewTupleOf[Tuple5](
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 	)
-	col5Array := column.NewTuple5[
-		Tuple5,
-		int64,
-		int64,
-		int64,
-		int64,
-		int64,
-	](
+	col5Array := column.NewTupleOf[Tuple5](
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
@@ -119,8 +95,8 @@ func TestTuples(t *testing.T) {
 		column.New[int64](),
 	).Array()
 
-	var col1Insert []int64
-	var col1ArrayInsert [][]int64
+	var col1Insert []Tuple1
+	var col1ArrayInsert [][]Tuple1
 	var col2Insert []Tuple2
 	var col2ArrayInsert [][]Tuple2
 	var col3Insert []Tuple3
@@ -133,10 +109,10 @@ func TestTuples(t *testing.T) {
 	for range 2 {
 		rows := 10
 		for i := range rows {
-			col1.Append(int64(i))
-			col1Insert = append(col1Insert, int64(i))
-			col1Array.Append([]int64{int64(i), int64(i + 1)})
-			col1ArrayInsert = append(col1ArrayInsert, []int64{int64(i), int64(i + 1)})
+			col1.Append(Tuple1{int64(i)})
+			col1Insert = append(col1Insert, Tuple1{int64(i)})
+			col1Array.Append([]Tuple1{{int64(i)}, {int64(i + 1)}})
+			col1ArrayInsert = append(col1ArrayInsert, []Tuple1{{int64(i)}, {int64(i + 1)}})
 			col2.Append(Tuple2{int64(i), int64(i + 1)})
 			col2Insert = append(col2Insert, Tuple2{int64(i), int64(i + 1)})
 			col2Array.Append([]Tuple2{{int64(i), int64(i + 1)}, {int64(i + 2), int64(i + 3)}})
@@ -193,76 +169,40 @@ func TestTuples(t *testing.T) {
 	}
 
 	// example read all
-	col1Read := column.NewTuple1[int64](column.New[int64]())
-	col1ArrayRead := column.NewTuple1[int64](column.New[int64]()).Array()
-	col2Read := column.NewTuple2[Tuple2, int64, int64](column.New[int64](), column.New[int64]())
-	col2ArrayRead := column.NewTuple2[Tuple2, int64, int64](column.New[int64](), column.New[int64]()).Array()
-	col3Read := column.NewTuple3[
-		Tuple3,
-		int64,
-		int64,
-		int64,
-	](
+	col1Read := column.NewTupleOf[Tuple1](column.New[int64]())
+	col1ArrayRead := column.NewTupleOf[Tuple1](column.New[int64]()).Array()
+	col2Read := column.NewTupleOf[Tuple2](column.New[int64](), column.New[int64]())
+	col2ArrayRead := column.NewTupleOf[Tuple2](column.New[int64](), column.New[int64]()).Array()
+	col3Read := column.NewTupleOf[Tuple3](
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 	)
-	col3ArrayRead := column.NewTuple3[
-		Tuple3,
-		int64,
-		int64,
-		int64,
-	](
+	col3ArrayRead := column.NewTupleOf[Tuple3](
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 	).Array()
-	col4Read := column.NewTuple4[
-		Tuple4,
-		int64,
-		int64,
-		int64,
-		int64,
-	](
+	col4Read := column.NewTupleOf[Tuple4](
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 	)
-	col4ArrayRead := column.NewTuple4[
-		Tuple4,
-		int64,
-		int64,
-		int64,
-		int64,
-	](
+	col4ArrayRead := column.NewTupleOf[Tuple4](
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 	).Array()
-	col5Read := column.NewTuple5[
-		Tuple5,
-		int64,
-		int64,
-		int64,
-		int64,
-		int64,
-	](
+	col5Read := column.NewTupleOf[Tuple5](
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
 	)
-	col5ArrayRead := column.NewTuple5[
-		Tuple5,
-		int64,
-		int64,
-		int64,
-		int64,
-		int64,
-	](
+	col5ArrayRead := column.NewTupleOf[Tuple5](
 		column.New[int64](),
 		column.New[int64](),
 		column.New[int64](),
@@ -287,8 +227,8 @@ func TestTuples(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, conn.IsBusy())
 
-	var col1ReadData []int64
-	var col1ArrayReadData [][]int64
+	var col1ReadData []Tuple1
+	var col1ArrayReadData [][]Tuple1
 	var col2ReadData []Tuple2
 	var col2ArrayReadData [][]Tuple2
 	var col3ReadData []Tuple3

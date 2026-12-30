@@ -30,21 +30,16 @@ func TestTupleScanValueBelowNull(t *testing.T) {
 		"Tuple(Nullable(Int64), Int64)", "Tuple(Col1 Nullable(Int64), Col2 Int64)", "Tuple(a Nullable(Int64), b Int64)",
 	} {
 		null := newNull()
-		c := withType(t, NewTuple2[pair](null, New[int64]()), chType, row)
+		c := withType(t, NewTupleOf[pair](null, New[int64]()), chType, row)
 		putBelowNull(t, null)
 		got := pair{Col1: 5, Col2: 5}
 		require.NoError(t, c.Scan(0, &got))
 		assert.Equal(t, pair{Col2: 7}, got, chType)
 	}
 
-	null := newNull()
-	one := withType(t, NewTuple2[pair](NewTuple1(null), New[int64]()), "Tuple(Tuple(Nullable(Int64)), Int64)", row)
-	putBelowNull(t, null)
-	requireScan(t, one, pair{Col2: 7})
-
 	type outer = types.Tuple2[pair, int64]
-	null = newNull()
-	two := withType(t, NewTuple2[outer](NewTuple2[pair](null, New[int64]()), New[int64]()),
+	null := newNull()
+	two := withType(t, NewTupleOf[outer](NewTupleOf[pair](null, New[int64]()), New[int64]()),
 		"Tuple(Tuple(Nullable(Int64), Int64), Int64)", []any{row, int64(1)})
 	putBelowNull(t, null)
 	requireScan(t, two, outer{Col1: pair{Col2: 7}, Col2: 1})
@@ -58,7 +53,7 @@ func TestTupleScanValueBelowNull(t *testing.T) {
 		M    map[string]int64
 	}
 	nulls := []*BaseNullable[int64]{newNull(), newNull(), newNull(), newNull(), newNull()}
-	of := NewTupleOf[fields](nulls[0], nulls[1], NewTuple2[pair](nulls[2], New[int64]()), nulls[3].Array(),
+	of := NewTupleOf[fields](nulls[0], nulls[1], NewTupleOf[pair](nulls[2], New[int64]()), nulls[3].Array(),
 		NewMap[string, int64](NewString(), nulls[4]))
 	withType(t, of, "Tuple(Nullable(Int64), Nullable(Int64), Tuple(Nullable(Int64), Int64), "+
 		"Array(Nullable(Int64)), Map(String, Nullable(Int64)))",
@@ -90,23 +85,23 @@ func TestListScanValueBelowNull(t *testing.T) {
 			func(t *testing.T, c ColumnCore) { requireScan(t, c, []int64{0}); requireScan[any](t, c, []int64{0}) },
 		},
 		{
-			"Nested", func(n *BaseNullable[int64]) ColumnCore { return NewNested2[pair](n, New[int64]()) },
+			"Nested", func(n *BaseNullable[int64]) ColumnCore { return NewNestedOf[pair](n, New[int64]()) },
 			"Array(" + chPair + ")", []any{row},
 			func(t *testing.T, c ColumnCore) { requireScan(t, c, []pair{want}) },
 		},
 		{
-			"Array2", func(n *BaseNullable[int64]) ColumnCore { return NewNested2[pair](n, New[int64]()).Array() },
+			"Array2", func(n *BaseNullable[int64]) ColumnCore { return NewNestedOf[pair](n, New[int64]()).Array() },
 			"Array(Array(" + chPair + "))", []any{[]any{row}},
 			func(t *testing.T, c ColumnCore) { requireScan(t, c, [][]pair{{want}}) },
 		},
 		{
-			"Array3", func(n *BaseNullable[int64]) ColumnCore { return NewNested2[pair](n, New[int64]()).Array().Array() },
+			"Array3", func(n *BaseNullable[int64]) ColumnCore { return NewNestedOf[pair](n, New[int64]()).Array().Array() },
 			"Array(Array(Array(" + chPair + ")))", []any{[]any{[]any{row}}},
 			func(t *testing.T, c ColumnCore) { requireScan(t, c, [][][]pair{{{want}}}) },
 		},
 		{
 			"Map", func(n *BaseNullable[int64]) ColumnCore {
-				return NewMap[string, pair](NewString(), NewTuple2[pair](n, New[int64]()))
+				return NewMap[string, pair](NewString(), NewTupleOf[pair](n, New[int64]()))
 			},
 			"Map(String, " + chPair + ")", map[string]any{"k": row},
 			func(t *testing.T, c ColumnCore) {
@@ -121,33 +116,13 @@ func TestListScanValueBelowNull(t *testing.T) {
 			func(t *testing.T, c ColumnCore) { requireScan(t, c, map[string]int64{"k": 0}) },
 		},
 		{
-			"Tuple into a slice", func(n *BaseNullable[int64]) ColumnCore { return NewTuple(NewTuple2[pair](n, New[int64]())) },
+			"Tuple into a slice", func(n *BaseNullable[int64]) ColumnCore { return NewTuple(NewTupleOf[pair](n, New[int64]())) },
 			"Tuple(" + chPair + ")", []any{row},
 			func(t *testing.T, c ColumnCore) { requireScan(t, c, []pair{want}) },
 		},
 		{
-			"Tuple1 in a Tuple into a slice", func(n *BaseNullable[int64]) ColumnCore { return NewTuple(NewTuple1(n)) },
-			"Tuple(Tuple(Nullable(Int64)))", []any{nil},
-			func(t *testing.T, c ColumnCore) { requireScan(t, c, []int64{0}); requireScan(t, c, []any{int64(0)}) },
-		},
-		{
-			"Tuple1 of an Array in a Tuple into a slice", func(n *BaseNullable[int64]) ColumnCore {
-				return NewTuple(NewTuple1(n.Array()))
-			},
-			"Tuple(Tuple(Array(Nullable(Int64))))", []any{[]*int64{nil}},
-			func(t *testing.T, c ColumnCore) { requireScan(t, c, [][]int64{{0}}) },
-		},
-		{
-			"Tuple1 in a Map", func(n *BaseNullable[int64]) ColumnCore { return NewMap[string, int64](NewString(), NewTuple1(n)) },
-			"Map(String, Tuple(Nullable(Int64)))", map[string]any{"k": nil},
-			func(t *testing.T, c ColumnCore) {
-				type named map[string]int64
-				requireScan(t, c, named{"k": 0})
-			},
-		},
-		{
 			"Nested in Tuple2", func(n *BaseNullable[int64]) ColumnCore {
-				return NewTuple2[types.Tuple2[[]pair, int64]](NewNested2[pair](n, New[int64]()), New[int64]())
+				return NewTupleOf[types.Tuple2[[]pair, int64]](NewNestedOf[pair](n, New[int64]()), New[int64]())
 			},
 			"Tuple(Array(" + chPair + "), Int64)", []any{[]any{row}, int64(1)},
 			func(t *testing.T, c ColumnCore) {
@@ -172,8 +147,8 @@ func TestMapScanKeyBelowNull(t *testing.T) {
 		outer = types.Tuple2[map[pair]string, int64]
 	)
 	null := New[int64]().Nullable()
-	m := NewMap[pair, string](NewTuple2[pair](null, New[int64]()), NewString())
-	c := withType(t, NewTuple2[outer](m, New[int64]()), "Tuple(Map(Tuple(Nullable(Int64), Int64), String), Int64)")
+	m := NewMap[pair, string](NewTupleOf[pair](null, New[int64]()), NewString())
+	c := withType(t, NewTupleOf[outer](m, New[int64]()), "Tuple(Map(Tuple(Nullable(Int64), Int64), String), Int64)")
 	require.NoError(t, m.KeyColumn().AppendAny([]any{nil, int64(7)}))
 	m.ValueColumn().Append("v")
 	m.AppendLen(1)
@@ -194,7 +169,7 @@ func TestMapNullableScanKeyBelowNull(t *testing.T) {
 		fields struct{ M map[pair]*int64 }
 	)
 	null, values := New[int64]().Nullable(), New[int64]().Nullable()
-	m := NewMapNullable[pair, int64](NewTuple2[pair](null, New[int64]()), values)
+	m := NewMapNullable[pair, int64](NewTupleOf[pair](null, New[int64]()), values)
 	c := withType(t, NewTupleOf[fields](m), "Tuple(Map(Tuple(Nullable(Int64), Int64), Nullable(Int64)))")
 	require.NoError(t, m.KeyColumn().AppendAny([]any{nil, int64(7)}))
 	putBelowNull(t, null)
@@ -222,7 +197,7 @@ func TestScanLowCardinalityNullInside(t *testing.T) {
 	}
 
 	null := newNull()
-	tuple := withType(t, NewTuple2[pair](null, New[int64]()), "Tuple(LowCardinality(Nullable(Int64)), Int64)", []any{nil, value})
+	tuple := withType(t, NewTupleOf[pair](null, New[int64]()), "Tuple(LowCardinality(Nullable(Int64)), Int64)", []any{nil, value})
 	putBelow(null)
 	requireScan(t, tuple, pair{Col2: 7})
 	requireScan(t, tuple, []int64{0, 7})
@@ -236,7 +211,7 @@ func TestScanLowCardinalityNullInside(t *testing.T) {
 	requireScan(t, list, []*int64{nil, &value})
 
 	null = newNull()
-	nested := withType(t, NewNested2[pair](null, New[int64]()),
+	nested := withType(t, NewNestedOf[pair](null, New[int64]()),
 		"Array(Tuple(LowCardinality(Nullable(Int64)), Int64))", []any{[]any{nil, value}})
 	putBelow(null)
 	requireScan(t, nested, []pair{{Col2: 7}})
@@ -266,7 +241,7 @@ func TestMapScanEntriesOwnTheirValues(t *testing.T) {
 
 	type pair = types.Tuple2[int64, []int64]
 	nulls = New[int64]().Nullable()
-	tuples := withType(t, NewMap[string, pair](NewString(), NewTuple2[pair](nulls, New[int64]().Array())),
+	tuples := withType(t, NewMap[string, pair](NewString(), NewTupleOf[pair](nulls, New[int64]().Array())),
 		"Map(String, Tuple(Nullable(Int64), Array(Int64)))",
 		map[string]any{"a": []any{nil, []int64{1, 2}}, "b": []any{int64(7), []int64{3}}})
 	for i := range nulls.NumRow() {

@@ -249,7 +249,7 @@ func TestAppendRefusedInMapAndNested(t *testing.T) {
 	testNestedRefused(t, NewMap(New[int8](), newTuple()).Array(), []values{{1: {"a"}}}, []values{{1: {"a"}}, {2: {1.5}}})
 
 	type nested = types.Tuple2[int8, any]
-	testNestedRefused(t, NewNested2[nested](New[int8](), NewVariant(NewString())),
+	testNestedRefused(t, NewNestedOf[nested](New[int8](), NewVariant(NewString())),
 		[]nested{{Col1: 1, Col2: "a"}, {Col1: 2}}, []nested{{Col1: 1, Col2: "a"}, {Col1: 2, Col2: 1.5}, {Col1: 3}})
 
 	c := NewMapNullable(NewVariant(NewString()), New[int8]().Nullable())
