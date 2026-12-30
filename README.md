@@ -1,5 +1,5 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/vahid-sohrabloo/chconn/v3.svg)](https://pkg.go.dev/github.com/vahid-sohrabloo/chconn/v3)
-[![codecov](https://codecov.io/gh/vahid-sohrabloo/chconn/branch/master/graph/badge.svg?token=K3JN6XWFVV)](https://codecov.io/gh/vahid-sohrabloo/chconn)
+[![codecov](https://codecov.io/gh/chconn-drivers/chconn/branch/main/graph/badge.svg)](https://codecov.io/gh/chconn-drivers/chconn)
 [![Go Report Card](https://goreportcard.com/badge/github.com/vahid-sohrabloo/chconn/v3)](https://goreportcard.com/report/github.com/vahid-sohrabloo/chconn/v3)
 [![Actions Status](https://github.com/chconn-drivers/chconn/workflows/CI/badge.svg)](https://github.com/chconn-drivers/chconn/actions)
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fvahid-sohrabloo%2Fchconn.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2Fvahid-sohrabloo%2Fchconn?ref=badge_shield)
