@@ -52,9 +52,6 @@ func TestSetupError(t *testing.T) {
 				t.Helper()
 				require.ErrorContains(t, tt.col.ValidateInsert(), tt.want)
 				require.ErrorContains(t, tt.col.SetColumnHeader(ColumnHeader{ChType: []byte(tt.chType)}), tt.want)
-				if c, ok := tt.col.(interface{ AppendErr() error }); ok && c.AppendErr() != nil {
-					require.ErrorContains(t, c.AppendErr(), tt.want)
-				}
 			}
 			check()
 			tt.col.SetWriteBufferSize(4)
@@ -86,11 +83,14 @@ func TestSetupError(t *testing.T) {
 	for want, col := range map[string]ColumnCore{
 		sizeErr + "0": NewFixedString(0), tupleErr: NewTuple(), variantErr: NewVariant(), dynamicErr: twoInts(),
 	} {
-		require.EqualError(t, col.(interface{ AppendErr() error }).AppendErr(), want)
+		require.EqualError(t, col.ValidateInsert(), want)
 		require.EqualError(t, col.AppendAny([]any{uint8(1)}), want)
 	}
 	require.EqualError(t, NewTuple().ScanValue(0, reflect.ValueOf(new(any))), tupleErr)
 	require.Empty(t, NewTuple().Columns())
+	require.Equal(t, "Tuple()", NewTuple().FullType())
+	require.Equal(t, "Variant()", NewVariant().FullType())
+	require.EqualError(t, NewFixedString(0).AppendErr(), sizeErr+"0")
 	r := readerwriter.NewReader(&bytes.Buffer{})
 	require.EqualError(t, NewTuple().ReadHeader(r, shared.EmptyServerInfo()), tupleErr)
 	for want, col := range map[string]ColumnCore{sizeErr + "0": NewFixedString(0), tupleErr: NewTuple()} {

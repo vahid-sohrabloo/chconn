@@ -95,7 +95,7 @@ func TestMemberNamesOfColumns(t *testing.T) {
 	}
 	for _, chType := range []string{"Tuple(UInt8, String)", "Tuple(UInt8,String)"} {
 		c := NewDynamic(byType(t, "Tuple(UInt8, String)", 0, false, false), byType(t, chType, 0, false, false))
-		assert.EqualError(t, c.AppendErr(), "column.NewDynamic: two columns have the type Tuple(UInt8, String)")
+		assert.EqualError(t, c.ValidateInsert(), "column.NewDynamic: two columns have the type Tuple(UInt8, String)")
 	}
 }
 

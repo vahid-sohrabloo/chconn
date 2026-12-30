@@ -75,8 +75,8 @@ type typeColumn struct {
 
 // NewDynamic creates a new Dynamic column that can hold values of different types at runtime.
 //
-// If two of the columns have the same type, the Dynamic keeps that error: AppendAny,
-// AppendErr and ValidateInsert return it, and an insert or select fails with it before
+// If two of the columns have the same type, the Dynamic keeps that error: AppendAny
+// and ValidateInsert return it, and an insert or select fails with it before
 // any data is sent or read.
 func NewDynamic(columns ...ColumnCore) *Dynamic {
 	if len(columns) > 0 {
@@ -617,15 +617,6 @@ func (c *Dynamic) SetColumnHeader(ch ColumnHeader) error {
 		}
 	}
 	return nil
-}
-
-// AppendErr returns the error of columns that a Dynamic cannot have, which Reset
-// does not clear, or of a row that was refused.
-func (c *Dynamic) AppendErr() error {
-	if c.appendErr == nil && !c.withDynamicColumn {
-		return c.variant.AppendErr()
-	}
-	return c.appendErr
 }
 
 // Validate is validate the column for insert and select.

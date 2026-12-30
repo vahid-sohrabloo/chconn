@@ -43,7 +43,7 @@ type Variant struct {
 
 // NewVariant create a new Variant of Variant(T1,T2,.....,Tn) ClickHouse data type
 //
-// If there are no columns, the Variant keeps that error: AppendAny, AppendErr and
+// If there are no columns, the Variant keeps that error: AppendAny and
 // ValidateInsert return it, and an insert or select fails with it before any data
 // is sent or read.
 func NewVariant(columns ...ColumnCore) *Variant {
@@ -887,15 +887,12 @@ func (c *Variant) followHeader(header []helper.ColumnData) {
 
 // Validate is validate the column  for insert and select.
 // it uses internally
-// AppendErr returns the error of members that a Variant cannot have, which Reset
-// does not clear, or of a row that was refused.
-func (c *Variant) AppendErr() error {
-	return cmp.Or(c.appendErr, c.membersErr)
-}
-
 func (c *Variant) ValidateInsert() error {
-	if err := c.AppendErr(); err != nil {
-		return err
+	if c.appendErr != nil {
+		return c.appendErr
+	}
+	if c.membersErr != nil {
+		return c.membersErr
 	}
 	if c.notVariant != nil {
 		return c.notVariant
@@ -1174,6 +1171,9 @@ func (c *Variant) FullType() string {
 		chType = "Variant("
 	} else {
 		chType = string(c.columnHeader.Name) + " Variant("
+	}
+	if len(c.columns) == 0 {
+		return chType + ")"
 	}
 	for i := range c.columns {
 		chType += c.memberName(i) + ", "

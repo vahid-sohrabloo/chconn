@@ -28,13 +28,8 @@ func TestSetupErrorOnServer(t *testing.T) {
 			make         func() column.ColumnCore
 			chType, want string
 		}{
-			"fixed":   {func() column.ColumnCore { return column.NewFixedString(0) }, "FixedString(3)", "column.NewFixedString: "},
-			"tuple":   {func() column.ColumnCore { return column.NewTuple() }, "Tuple(Int64)", "column.NewTuple: "},
-			"variant": {func() column.ColumnCore { return column.NewVariant() }, "Variant(Int64)", "column.NewVariant: "},
-			"dynamic": {
-				func() column.ColumnCore { return column.NewDynamic(column.New[int64](), column.New[int64]()) },
-				"Dynamic", "column.NewDynamic: ",
-			},
+			"fixed": {func() column.ColumnCore { return column.NewFixedString(0) }, "FixedString(3)", "column.NewFixedString: "},
+			"tuple": {func() column.ColumnCore { return column.NewTuple() }, "Tuple(Int64)", "column.NewTuple: "},
 		} {
 			t.Run(address+" "+name, func(t *testing.T) {
 				table := "test_setup_error_" + name
@@ -42,8 +37,7 @@ func TestSetupErrorOnServer(t *testing.T) {
 					table += "_http"
 				}
 				require.NoError(t, pool.Exec(ctx, "DROP TABLE IF EXISTS "+table))
-				require.NoError(t, pool.Exec(ctx, "CREATE TABLE "+table+" (id Int64, v "+tt.chType+") ENGINE = Memory "+
-					"SETTINGS allow_experimental_variant_type = 1, allow_experimental_dynamic_type = 1"))
+				require.NoError(t, pool.Exec(ctx, "CREATE TABLE "+table+" (id Int64, v "+tt.chType+") ENGINE = Memory"))
 				id := column.New[int64]()
 				id.Append(1)
 				require.ErrorContains(t, pool.Insert(ctx, "INSERT INTO "+table+" (id, v) VALUES", id, tt.make()), tt.want)

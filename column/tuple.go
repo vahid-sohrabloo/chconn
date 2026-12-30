@@ -48,7 +48,7 @@ type Tuple struct {
 //
 // this is actually a group of columns. it doesn't have any method for read or write data
 //
-// If there are no columns, the tuple keeps that error: AppendAny, AppendErr and
+// If there are no columns, the tuple keeps that error: AppendAny and
 // ValidateInsert return it, and an insert or select fails with it before any data
 // is sent or read.
 func NewTuple(columns ...ColumnCore) *Tuple {
@@ -398,15 +398,6 @@ func (c *Tuple) SetColumnHeader(ch ColumnHeader) error {
 		}
 	}
 	return nil
-}
-
-// AppendErr returns the error of a tuple made without columns, which Reset does
-// not clear, or of a row that was refused.
-func (c *Tuple) AppendErr() error {
-	if c.noColumns != nil {
-		return c.noColumns
-	}
-	return c.appendErr
 }
 
 func (c *Tuple) ValidateInsert() error {
