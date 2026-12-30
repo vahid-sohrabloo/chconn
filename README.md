@@ -621,10 +621,15 @@ Export query results as JSON:
 exporter := format.NewJSON(1000, func(data []byte, cols []column.ColumnCore) {
     os.Stdout.Write(data)
 })
-selectStmt, _ := conn.Select(ctx, "SELECT * FROM table", cols...)
-exporter.Read(selectStmt)        // JSON objects
-exporter.ReadCompact(selectStmt) // JSON arrays (compact)
-exporter.ReadEachRow(selectStmt) // One JSON object per row
+selectStmt, err := conn.Select(ctx, "SELECT * FROM table", cols...)
+if err != nil {
+    return err
+}
+// Read gives JSON objects with commas between them, and ReadCompact JSON arrays: put
+// [ and ] around the output. ReadEachRow gives one JSON object for each call.
+if err := exporter.Read(selectStmt); err != nil {
+    return err // the output is not complete
+}
 ```
 
 ### Native Files and chDB

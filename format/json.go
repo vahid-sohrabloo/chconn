@@ -3,17 +3,22 @@ package format
 import (
 	"github.com/vahid-sohrabloo/chconn/v3"
 	"github.com/vahid-sohrabloo/chconn/v3/column"
+	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 )
 
 // JSON exports ClickHouse query results as JSON.
 // It processes column data row by row and calls onData with the serialized JSON bytes.
+//
+// If the query fails, Read, ReadCompact and ReadEachRow return its error. onData can
+// already have some of the rows then.
 type JSON struct {
-	out        []byte
+	out []byte
+	// FlushEvery is the number of rows for each call of onData by Read and ReadCompact,
+	// which also call it at the end of a block, and only then if it is 0.
 	FlushEvery int
 	onData     func([]byte, []column.ColumnCore)
 }
 
-const doubleQuoteJSON = '"'
 const semiColonJSON = ','
 
 // NewJSON returns a new JSON exporter.
@@ -49,14 +54,13 @@ func (j *JSON) Read(stmt chconn.SelectStmt) error {
 					j.out = append(j.out, semiColonJSON)
 				}
 				addCommaColumn = true
-				j.out = append(j.out, doubleQuoteJSON)
-				j.out = append(j.out, col.Name()...)
-				j.out = append(j.out, doubleQuoteJSON, ':')
+				j.out = helper.AppendJSONSting(j.out, false, col.Name())
+				j.out = append(j.out, ':')
 				j.out = col.ToJSON(i, false, j.out)
 			}
 			j.out = append(j.out, '}')
 			i++
-			if i%j.FlushEvery == 0 {
+			if j.FlushEvery != 0 && i%j.FlushEvery == 0 {
 				j.onData(j.out, columns)
 				j.out = j.out[:0]
 			}
@@ -67,7 +71,7 @@ func (j *JSON) Read(stmt chconn.SelectStmt) error {
 			j.out = j.out[:0]
 		}
 	}
-	return nil
+	return stmt.Err()
 }
 
 // ReadCompact reads all rows and serializes them as compact JSON arrays (no column names).
@@ -99,7 +103,7 @@ func (j *JSON) ReadCompact(stmt chconn.SelectStmt) error {
 			}
 			j.out = append(j.out, ']')
 			i++
-			if i%j.FlushEvery == 0 {
+			if j.FlushEvery != 0 && i%j.FlushEvery == 0 {
 				j.onData(j.out, columns)
 				j.out = j.out[:0]
 			}
@@ -110,7 +114,7 @@ func (j *JSON) ReadCompact(stmt chconn.SelectStmt) error {
 			j.out = j.out[:0]
 		}
 	}
-	return nil
+	return stmt.Err()
 }
 
 // ReadEachRow reads all rows and calls onData for each individual row as a JSON object.
@@ -133,9 +137,8 @@ func (j *JSON) ReadEachRow(stmt chconn.SelectStmt) error {
 					j.out = append(j.out, semiColonJSON)
 				}
 				addCommaColumn = true
-				j.out = append(j.out, doubleQuoteJSON)
-				j.out = append(j.out, col.Name()...)
-				j.out = append(j.out, doubleQuoteJSON, ':')
+				j.out = helper.AppendJSONSting(j.out, false, col.Name())
+				j.out = append(j.out, ':')
 				j.out = col.ToJSON(i, false, j.out)
 			}
 			j.out = append(j.out, '}')
@@ -145,5 +148,5 @@ func (j *JSON) ReadEachRow(stmt chconn.SelectStmt) error {
 			j.out = j.out[:0]
 		}
 	}
-	return nil
+	return stmt.Err()
 }
