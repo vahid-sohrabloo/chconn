@@ -15,6 +15,9 @@ jobs:
   test-coverage:
     name: Test Coverage
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the upload to Codecov
     env:
       VERBOSE: 1
       GOFLAGS: -mod=readonly
@@ -41,7 +44,7 @@ jobs:
       uses: codecov/codecov-action@v7
       with:
         files: coverage.out
-        token: ${{ secrets.CODECOV_TOKEN }}
+        use_oidc: true
 
   test:
     name: Test

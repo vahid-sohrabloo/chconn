@@ -192,6 +192,9 @@ func TestNullableDecimalScan(t *testing.T) {
 	require.NoError(t, col.Scan(0, &p))
 	require.Equal(t, want, got)
 	require.Equal(t, &want, p)
+	var v any
+	require.NoError(t, col.Scan(0, &v))
+	require.Equal(t, want, v)
 	require.NoError(t, col.Scan(1, &got))
 	require.NoError(t, col.Scan(1, &p))
 	require.Zero(t, got)
