@@ -24,6 +24,7 @@ func NewArray[T any](dataColumn Column[T]) *Array[T] {
 		items: newInnerColumn[T](dataColumn),
 		ArrayBase: ArrayBase{
 			dataColumn:      dataColumn,
+			decimalItems:    decimalItemsOf(dataColumn),
 			offsetColumn:    New[uint64](),
 			arrayChconnType: "column.Array[" + rtype.String() + "]",
 		},

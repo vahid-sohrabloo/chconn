@@ -37,10 +37,10 @@ type decimalType int
 
 const (
 	decimalTypeNone decimalType = iota
-	decimal32Type
-	decimal64Type
 	decimal128Type
 	decimal256Type
+	decimal32Type // this and the next are those of isShort
+	decimal64Type
 )
 
 // Column use for most (fixed size) ClickHouse Columns type
@@ -55,6 +55,7 @@ type Base[T BaseType] struct {
 	aliased              bool // values is memory of the caller of ReadFromBytes
 	params               []any
 	decimalType          decimalType
+	decimalScale         int
 	inVariant            bool // see markInVariant
 	isEnum8              bool
 	isEnum16             bool
@@ -102,10 +103,10 @@ func (c *Base[T]) Row(row int) T {
 //
 // A Decimal of at most 18 digits is a types.Decimal, which has its scale.
 func (c *Base[T]) RowAny(row int) any {
-	if c.isDecimal() {
-		return c.decimalAt(row)
+	if c.decimalType >= decimal32Type { // isShort, for a function that is small enough to be inlined
+		return c.decimalAny(row)
 	}
-	return c.Row(row)
+	return c.values[row]
 }
 
 // Append value for insert

@@ -76,9 +76,5 @@ func (c *Base[T]) Scan(row int, dest any) error {
 }
 
 func (c *Base[T]) getDecimalScale() int {
-	scale := 0
-	if len(c.params) >= 2 {
-		scale = c.params[1].(int)
-	}
-	return scale
+	return c.decimalScale
 }
