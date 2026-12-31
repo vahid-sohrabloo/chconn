@@ -7,15 +7,13 @@ tool github.com/vahid-sohrabloo/chconn/v3/cmd/chgen
 require (
 	github.com/go-faster/city v1.0.1
 	github.com/jackc/puddle/v2 v2.2.4
-	github.com/kelindar/bitmap v1.6.1
+	github.com/kelindar/bitmap v1.7.0
 	github.com/stretchr/testify v1.12.1
 	github.com/vahid-sohrabloo/fastcompress v0.5.0
 	golang.org/x/tools v0.54.0
 )
 
 require (
-	github.com/kelindar/simd v1.2.0 // indirect
-	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
