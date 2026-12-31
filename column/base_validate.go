@@ -95,7 +95,7 @@ func (c *Base[T]) setColumnHeader(ch ColumnHeader) error {
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 
 	c.isEnum8, c.isEnum16, c.enumType = false, false, ch.ChType
-	c.params, c.decimalType = nil, decimalTypeNone
+	c.params, c.decimalType, c.decimalScale = nil, decimalTypeNone, 0
 	if byteSize, ok := chColumnByteSize[string(chType)]; ok {
 		if c.strict {
 			if goTypeToChType[c.kind.String()] != string(chType) && goTypeToChType[c.rtype.String()] != string(chType) {
@@ -344,7 +344,7 @@ func (c *Base[T]) checkDecimal(chType []byte) (bool, error) {
 		if scale < 0 || scale > precision {
 			return true, fmt.Errorf("invalid scale: %d. it should be between 0 and the precision %d", scale, precision)
 		}
-		c.params = []any{precision, scale}
+		c.params, c.decimalScale = []any{precision, scale}, scale
 		var size int
 		switch {
 		case precision >= 1 && precision <= 9:

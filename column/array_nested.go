@@ -47,6 +47,7 @@ func newNestedArray(inner ColumnCore, value, row, item reflect.Type, levels int)
 			alike:      alike,
 			ArrayBase: ArrayBase{
 				dataColumn:      inner,
+				decimalItems:    decimalItemsOf(inner),
 				offsetColumn:    New[uint64](),
 				arrayChconnType: fmt.Sprintf("column.Array%d%s[%s]", level+2, nullable, item),
 			},

@@ -12,14 +12,23 @@ import (
 // decimalColumn is a column that can be of a Decimal of at most 18 digits, whose rows
 // are types.Decimal as an any: their digits alone do not say what the value is.
 type decimalColumn interface {
-	isDecimal() bool
+	// decimalKind points to the type of the column, which its header can change.
+	decimalKind() *decimalType
 	// decimalAt returns a row with its scale, and the zero value for a NULL.
 	decimalAt(row int) types.Decimal
 }
 
-func (c *Base[T]) isDecimal() bool {
-	return c.decimalType == decimal32Type || c.decimalType == decimal64Type
-}
+// isShort reports whether it is a Decimal of at most 18 digits.
+func (t decimalType) isShort() bool { return t >= decimal32Type }
+
+func (c *Base[T]) isDecimal() bool { return c.decimalType.isShort() }
+
+func (c *Base[T]) decimalKind() *decimalType { return &c.decimalType }
+
+// decimalAny is decimalAt for RowAny, which is faster for other types without it.
+//
+//go:noinline
+func (c *Base[T]) decimalAny(row int) any { return c.decimalAt(row) }
 
 func (c *Base[T]) decimalAt(row int) types.Decimal {
 	v := c.Row(row)
@@ -30,6 +39,13 @@ func (c *Base[T]) decimalAt(row int) types.Decimal {
 }
 
 func (c *BaseNullable[T]) isDecimal() bool { return c.dataColumn.isDecimal() }
+
+func (c *BaseNullable[T]) decimalKind() *decimalType {
+	if c.dataColumn == nil {
+		return nil
+	}
+	return &c.dataColumn.decimalType
+}
 
 func (c *BaseNullable[T]) decimalAt(row int) types.Decimal {
 	if c.RowIsNil(row) {
@@ -93,19 +109,30 @@ func pow10(n int) int64 {
 
 func (c *ArrayBase) base() *ArrayBase { return c }
 
-// hasDecimals reports whether decimalList returns a list.
-func (c *ArrayBase) hasDecimals() bool {
-	item := c.dataColumn
+// decimalItemsOf returns the decimalKind of the values in the Arrays of a column, or nil
+// if they can't be a types.Decimal. A row is not the time to look for it.
+func decimalItemsOf(item ColumnCore) *decimalType {
+	if isNilColumn(item) {
+		return nil
+	}
 	for range 2 { // an Array has at most three levels
 		array, ok := item.(interface{ base() *ArrayBase })
 		if !ok || isCustomColumn(item) {
 			break
 		}
 		item = array.base().dataColumn
+		if isNilColumn(item) {
+			return nil
+		}
 	}
-	col, ok := item.(decimalColumn)
-	return ok && col.isDecimal() && !isCustomColumn(item)
+	if col, ok := item.(decimalColumn); ok && !isCustomColumn(item) {
+		return col.decimalKind()
+	}
+	return nil
 }
+
+// hasDecimals reports whether decimalList returns a list.
+func (c *ArrayBase) hasDecimals() bool { return c.decimalItems != nil && c.decimalItems.isShort() }
 
 // decimalList returns the row of an Array of a Decimal as a list of types.Decimal, or of
 // *types.Decimal with nullable. ok is false for an Array of anything else.
@@ -113,6 +140,10 @@ func (c *ArrayBase) decimalList(row int, nullable bool) (list any, ok bool) {
 	if !c.hasDecimals() {
 		return nil, false
 	}
+	return c.listOfDecimals(row, nullable), true
+}
+
+func (c *ArrayBase) listOfDecimals(row int, nullable bool) any {
 	arrays := [3]*ArrayBase{c}
 	levels := 1
 	item := c.dataColumn
@@ -127,9 +158,9 @@ func (c *ArrayBase) decimalList(row int, nullable bool) (list any, ok bool) {
 	}
 	col := item.(decimalColumn)
 	if col, ok := col.(interface{ decimalAtP(row int) *types.Decimal }); ok && nullable {
-		return listIn(arrays[:levels], row, col.decimalAtP), true
+		return listIn(arrays[:levels], row, col.decimalAtP)
 	}
-	return listIn(arrays[:levels], row, col.decimalAt), true
+	return listIn(arrays[:levels], row, col.decimalAt)
 }
 
 // listIn returns the row of an Array in as many arrays as there are, of what item returns.

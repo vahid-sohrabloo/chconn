@@ -23,6 +23,7 @@ func NewArray2[T any](array *Array[T]) *Array2[T] {
 		items: newInnerColumn[[]T](array),
 		ArrayBase: ArrayBase{
 			dataColumn:      array,
+			decimalItems:    decimalItemsOf(array),
 			offsetColumn:    New[uint64](),
 			arrayChconnType: "column.Array2[" + rtype.String() + "]",
 		},

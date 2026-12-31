@@ -23,6 +23,7 @@ type ArrayBase struct {
 	column
 	offsetColumn     *Base[uint64]
 	dataColumn       ColumnCore
+	decimalItems     *decimalType // see decimalItemsOf
 	offset           uint64
 	arrayChconnType  string
 	refusal          refusal
@@ -35,6 +36,7 @@ type ArrayBase struct {
 func NewArrayBase(dataColumn ColumnCore) *ArrayBase {
 	a := &ArrayBase{
 		dataColumn:      dataColumn,
+		decimalItems:    decimalItemsOf(dataColumn),
 		offsetColumn:    New[uint64](),
 		arrayChconnType: "column.ArrayBase",
 	}

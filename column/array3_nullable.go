@@ -22,6 +22,7 @@ func NewArray3Nullable[T any](dataColumn *Array2Nullable[T]) *Array3Nullable[T] 
 			items: newInnerColumn[[][]T](dataColumn),
 			ArrayBase: ArrayBase{
 				dataColumn:      dataColumn,
+				decimalItems:    decimalItemsOf(dataColumn),
 				offsetColumn:    New[uint64](),
 				arrayChconnType: "column.Array3Nullable[" + rtype.String() + "]",
 			},
