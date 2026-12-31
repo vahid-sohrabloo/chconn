@@ -2,7 +2,6 @@
 [![codecov](https://codecov.io/gh/chconn-drivers/chconn/branch/main/graph/badge.svg)](https://codecov.io/gh/chconn-drivers/chconn)
 [![Go Report Card](https://goreportcard.com/badge/github.com/chconn-drivers/chconn/v4)](https://goreportcard.com/report/github.com/chconn-drivers/chconn/v4)
 [![Actions Status](https://github.com/chconn-drivers/chconn/workflows/CI/badge.svg)](https://github.com/chconn-drivers/chconn/actions)
-[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fvahid-sohrabloo%2Fchconn.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2Fvahid-sohrabloo%2Fchconn?ref=badge_shield)
 
 # chconn - ClickHouse Native Protocol Driver for Go
 
@@ -745,4 +744,4 @@ For more information, please see the [documentation](https://github.com/chconn-d
 
 ## License
 
-[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fvahid-sohrabloo%2Fchconn.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2Fvahid-sohrabloo%2Fchconn?ref=badge_large)
+chconn is released under the [MIT License](LICENSE).
