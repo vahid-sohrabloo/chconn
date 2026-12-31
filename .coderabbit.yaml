@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  auto_review:
+    # The default branch is always reviewed. These are the version branches, such as v4.
+    base_branches:
+      - '^v\d+$'
