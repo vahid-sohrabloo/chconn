@@ -200,3 +200,20 @@ func TestNullableDecimalScan(t *testing.T) {
 	require.Zero(t, got)
 	require.Nil(t, p)
 }
+
+// A Decimal of another size is refused, and the column does not read its values as one.
+func TestDecimalRefusedHeader(t *testing.T) {
+	t.Parallel()
+	col := New[types.Decimal32]()
+	col.Append(-125)
+	col.Append(7)
+	require.NoError(t, col.SetColumnHeader(ColumnHeader{ChType: []byte("Decimal(9, 2)")}))
+	require.Error(t, col.SetColumnHeader(ColumnHeader{ChType: []byte("Decimal(18, 3)")}))
+
+	var d types.Decimal
+	require.Error(t, col.Scan(0, &d))
+	var v any
+	require.NoError(t, col.Scan(0, &v))
+	require.Equal(t, types.Decimal32(-125), v)
+	require.Equal(t, "-125", string(col.ToJSON(0, false, nil)))
+}
