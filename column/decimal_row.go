@@ -40,7 +40,12 @@ func (c *Base[T]) decimalAt(row int) types.Decimal {
 
 func (c *BaseNullable[T]) isDecimal() bool { return c.dataColumn.isDecimal() }
 
-func (c *BaseNullable[T]) decimalKind() *decimalType { return &c.dataColumn.decimalType }
+func (c *BaseNullable[T]) decimalKind() *decimalType {
+	if c.dataColumn == nil {
+		return nil
+	}
+	return &c.dataColumn.decimalType
+}
 
 func (c *BaseNullable[T]) decimalAt(row int) types.Decimal {
 	if c.RowIsNil(row) {
@@ -107,12 +112,18 @@ func (c *ArrayBase) base() *ArrayBase { return c }
 // decimalItemsOf returns the decimalKind of the values in the Arrays of a column, or nil
 // if they can't be a types.Decimal. A row is not the time to look for it.
 func decimalItemsOf(item ColumnCore) *decimalType {
+	if isNilColumn(item) {
+		return nil
+	}
 	for range 2 { // an Array has at most three levels
 		array, ok := item.(interface{ base() *ArrayBase })
 		if !ok || isCustomColumn(item) {
 			break
 		}
 		item = array.base().dataColumn
+		if isNilColumn(item) {
+			return nil
+		}
 	}
 	if col, ok := item.(decimalColumn); ok && !isCustomColumn(item) {
 		return col.decimalKind()

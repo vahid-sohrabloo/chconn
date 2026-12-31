@@ -45,3 +45,16 @@ func TestArrayDecimalHeaderChanges(t *testing.T) {
 	wide.Append([]types.Decimal128{{}})
 	require.Equal(t, []types.Decimal128{{}}, wide.RowAny(0))
 }
+
+// A list of no column can be created, as before it looked for decimals.
+func TestArrayOfNilColumn(t *testing.T) {
+	t.Parallel()
+	require.NotPanics(t, func() {
+		NewArray[types.Decimal64]((*Base[types.Decimal64])(nil))
+		NewArrayBase((*Base[int64])(nil))
+		NewArrayBase(NewArrayBase(nil))
+		NewArray2[types.Decimal64](nil)
+		NewArrayNullable[types.Decimal64]((*BaseNullable[types.Decimal64])(nil))
+		NewBaseNullable[types.Decimal64](nil).Array()
+	})
+}
