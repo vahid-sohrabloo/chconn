@@ -344,20 +344,20 @@ func (c *Base[T]) checkDecimal(chType []byte) (bool, error) {
 		if scale < 0 || scale > precision {
 			return true, fmt.Errorf("invalid scale: %d. it should be between 0 and the precision %d", scale, precision)
 		}
-		c.params = []any{precision, scale}
 		var size int
+		var decimal decimalType
 		switch {
 		case precision >= 1 && precision <= 9:
-			c.decimalType = decimal32Type
+			decimal = decimal32Type
 			size = 4
 		case precision >= 10 && precision <= 18:
-			c.decimalType = decimal64Type
+			decimal = decimal64Type
 			size = 8
 		case precision >= 19 && precision <= 38:
-			c.decimalType = decimal128Type
+			decimal = decimal128Type
 			size = 16
 		case precision >= 39 && precision <= 76:
-			c.decimalType = decimal256Type
+			decimal = decimal256Type
 			size = 32
 		default:
 			return true, fmt.Errorf("invalid precision: %d. it should be between 1 and 76", precision)
@@ -369,6 +369,7 @@ func (c *Base[T]) checkDecimal(chType []byte) (bool, error) {
 				chconnType: c.chconnType(),
 			}
 		}
+		c.params, c.decimalType = []any{precision, scale}, decimal
 		return true, nil
 	}
 	return false, nil
