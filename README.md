@@ -666,6 +666,11 @@ Reading chDB's `Native` output this way is about as fast as reading its columnar
 5M rows of an integer and a string took about 120 ms here, against about 120 ms for `Arrow` and about
 2.0 s through the driver.
 
+Prefer it to `Arrow` when you want chconn's own columns — the same types a live query returns — kept
+in ClickHouse's type system rather than remapped onto Arrow's: each column's exact ClickHouse type
+(`LowCardinality`, `Enum`, `Decimal`, `UUID`, `Map`, `Tuple`) travels with the data, where an Arrow
+export maps it to an Arrow equivalent.
+
 chDB is not a dependency of chconn. It needs its own library (`libchdb.so`), about 480 MB.
 
 ### Progress and Profile Callbacks
