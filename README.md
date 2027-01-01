@@ -661,8 +661,10 @@ for {
 }
 ```
 
-Reading chDB's `Native` output this way is much faster than its own row driver: 5M rows of an integer
-and a string took about 120 ms here, against about 2.1 s through chDB's `database/sql` driver.
+Reading chDB's `Native` output this way is about as fast as reading its columnar `Arrow` output with
+`apache/arrow/go`, and far faster than its row-by-row `database/sql` driver — with no Arrow dependency:
+5M rows of an integer and a string took about 120 ms here, against about 120 ms for `Arrow` and about
+2.0 s through the driver.
 
 chDB is not a dependency of chconn. It needs its own library (`libchdb.so`), about 480 MB.
 
