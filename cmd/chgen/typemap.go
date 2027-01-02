@@ -60,6 +60,10 @@ func chTypeToGo(chType string, timeAsUint bool) (goTypeInfo, error) { //nolint:g
 		return chTypeToGo(inner, timeAsUint)
 	}
 
+	if strings.HasPrefix(chType, "AggregateFunction(") && strings.HasSuffix(chType, ")") {
+		return goTypeInfo{goType: "string"}, nil
+	}
+
 	if strings.HasPrefix(chType, "Map(") && strings.HasSuffix(chType, ")") {
 		args := chType[len("Map(") : len(chType)-1]
 		comma := findTopLevelComma(args)
