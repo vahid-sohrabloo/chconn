@@ -126,6 +126,38 @@ func TestAggregateStateNotOneState(t *testing.T) {
 	assert.ErrorContains(t, arr.ValidateInsert(), "an empty value is not a state of uniq")
 }
 
+func TestAggregateStateCorrupt(t *testing.T) {
+	zeros := strings.Repeat("00", 8)
+	for _, tc := range []struct{ chType, state string }{
+		{"AggregateFunction(count)", strings.Repeat("80", 10)},
+		{"AggregateFunction(count)", strings.Repeat("ff", 9) + "02"},
+		{"AggregateFunction(avg, UInt64)", zeros + strings.Repeat("80", 10)},
+		{"AggregateFunction(avg, Nullable(UInt64))", "01" + zeros + strings.Repeat("80", 10)},
+		{"AggregateFunction(min, String)", "ffffff7f"},
+		{"AggregateFunction(min, Nullable(String))", "01ffffff7f"},
+	} {
+		data := unhex(t, tc.state)[0]
+		col := stateColumn(t, tc.chType)
+		col.Append(data)
+		require.Error(t, col.ValidateInsert(), tc)
+		_, err := stateColumn(t, tc.chType).ReadFromBytes(1, []byte(data))
+		require.Error(t, err, tc)
+		col = stateColumn(t, tc.chType)
+		require.NoError(t, col.ReadHeader(readerwriter.NewReader(iotestReader(data)), shared.EmptyServerInfo()))
+		require.Error(t, col.ReadRaw(1), tc)
+	}
+	// The largest count.
+	col := stateColumn(t, "AggregateFunction(count)")
+	col.AppendMulti(unhex(t, strings.Repeat("ff", 9)+"01")...)
+	require.NoError(t, col.ValidateInsert())
+
+	for _, n := range []string{"16777216", "9223372036854775807", "9223372036854775808"} {
+		col := stateColumn(t, "AggregateFunction(min, FixedString("+n+"))")
+		_, err := col.ReadFromBytes(1, []byte("\x01abc"))
+		require.ErrorContains(t, err, "can't read a state", n)
+	}
+}
+
 func TestAggregateStateOfUnknownSize(t *testing.T) {
 	for _, chType := range []string{
 		"AggregateFunction(uniq, UInt64)", "AggregateFunction(quantiles(0.5, 0.9), UInt64)",
@@ -135,6 +167,7 @@ func TestAggregateStateOfUnknownSize(t *testing.T) {
 	} {
 		col := stateColumn(t, chType)
 		require.NoError(t, col.ReadHeader(readerwriter.NewReader(strings.NewReader("abcd")), shared.EmptyServerInfo()))
+		require.NoError(t, col.ReadRaw(0), chType)
 		require.ErrorContains(t, col.ReadRaw(1), "CAST(column AS String)", chType)
 		_, err := col.ReadFromBytes(1, []byte("abcd"))
 		require.ErrorContains(t, err, "finalizeAggregation", chType)
@@ -161,7 +194,7 @@ func TestAggregateStateOfUnknownSize(t *testing.T) {
 func TestAggregateStateCorruptLength(t *testing.T) {
 	col := stateColumn(t, "AggregateFunction(any, String)")
 	require.NoError(t, col.ReadHeader(readerwriter.NewReader(iotestReader("\xff\xff\xff\x7fabc")), shared.EmptyServerInfo()))
-	require.ErrorIs(t, col.ReadRaw(1), io.ErrUnexpectedEOF)
+	require.Error(t, col.ReadRaw(1))
 }
 
 func TestAggregateStateServer(t *testing.T) {

@@ -190,13 +190,19 @@ func hasSize(chType []byte, size int) bool {
 	return n > 0 && n == size
 }
 
+// maxFixedString is the largest N of a FixedString(N) in ClickHouse.
+const maxFixedString = 0xFFFFFF
+
 // valueSize returns the size of the values of a type, or 0 when that is not fixed.
 func valueSize(chType []byte) int {
 	name, params, _ := bytes.Cut(chType, []byte("("))
 	switch string(name) {
 	case "FixedString":
 		n, _ := strconv.Atoi(string(bytes.Trim(params, " )")))
-		return max(n, 0)
+		if n < 0 || n > maxFixedString {
+			return 0
+		}
+		return n
 	case "Decimal32", "Decimal64", "Decimal128", "Decimal256":
 		bits, _ := strconv.Atoi(string(name[len("Decimal"):]))
 		return bits / 8

@@ -5,12 +5,17 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 
 	"github.com/vahid-sohrabloo/chconn/v3/internal/helper"
 )
 
 const aggregateFunctionStr = "AggregateFunction("
+
+// notState is the size of bytes that no state starts with. It stays negative
+// with the sizes of the parts before it added.
+const notState = math.MinInt32
 
 // aggregateState is how a String column reads and writes the states of an
 // AggregateFunction type, each of them a value. The server writes them one
@@ -19,7 +24,7 @@ const aggregateFunctionStr = "AggregateFunction("
 type aggregateState struct {
 	function string
 	// size returns how many bytes the state that starts with b has at least. b
-	// is whole when that is len(b). It is nil for a function that is not known.
+	// is whole when that is len(b), and not a state when that is negative. It is nil for a function that is not known.
 	size func(b []byte) int
 }
 
@@ -98,7 +103,10 @@ func afterFlag(size func(b []byte) int) func(b []byte) int {
 
 func uvarintSize(b []byte) int {
 	for i, v := range b {
-		if v < 0x80 || i == binary.MaxVarintLen64-1 {
+		switch {
+		case i == binary.MaxVarintLen64-1 && v > 1:
+			return notState // more than 64 bits
+		case v < 0x80:
 			return i + 1
 		}
 	}
@@ -110,7 +118,12 @@ func stringStateSize(b []byte) int {
 	if len(b) < 4 {
 		return 4
 	}
-	return 4 + int(max(0, int32(binary.LittleEndian.Uint32(b))))
+	n := int64(max(0, int32(binary.LittleEndian.Uint32(b))))
+	// The flag of a Nullable is added to it.
+	if 1+4+n > math.MaxInt {
+		return notState
+	}
+	return 4 + int(n)
 }
 
 // sumSize returns the size of a sum of values of chType, or 0.
@@ -141,6 +154,9 @@ func (s *aggregateState) checkInsert(v []byte) error {
 		if size == n {
 			break
 		}
+		if size < 0 {
+			return s.errNotState()
+		}
 		if size > len(v) {
 			//nolint:err113
 			return fmt.Errorf("a state of %s has at least %d bytes, got %d", s.function, size, len(v))
@@ -154,6 +170,11 @@ func (s *aggregateState) checkInsert(v []byte) error {
 	return nil
 }
 
+func (s *aggregateState) errNotState() error {
+	//nolint:err113
+	return fmt.Errorf("the value is not a state of %s", s.function)
+}
+
 func (s *aggregateState) errUnknownSize() error {
 	//nolint:err113
 	return fmt.Errorf("can't read a state of %s: select CAST(column AS String) for the state,"+
@@ -162,7 +183,7 @@ func (s *aggregateState) errUnknownSize() error {
 
 // readStates reads num states.
 func (c *StringBase[T]) readStates(num int) error {
-	if c.state.size == nil {
+	if c.state.size == nil && num > 0 {
 		return c.state.errUnknownSize()
 	}
 	c.bareNext = true
@@ -178,6 +199,9 @@ func (c *StringBase[T]) readStates(num int) error {
 			size := c.state.size(c.vals[start:])
 			if size == n {
 				break
+			}
+			if size < 0 {
+				return fmt.Errorf("error read aggregate state: %w", c.state.errNotState())
 			}
 			if err := c.r.CheckLen(size-n, 1); err != nil {
 				return fmt.Errorf("error read aggregate state: %w", err)
@@ -214,6 +238,9 @@ func (c *StringBase[T]) statesFromBytes(num int, data []byte) (int, error) {
 			size := c.state.size(data[off : off+n])
 			if size == n {
 				break
+			}
+			if size < 0 {
+				return 0, fmt.Errorf("aggregate state column %q: row %d: %w", c.columnHeader.Name, i, c.state.errNotState())
 			}
 			if size > len(data)-off {
 				return 0, fmt.Errorf("aggregate state column %q: row %d: %w", c.columnHeader.Name, i, io.ErrUnexpectedEOF)
