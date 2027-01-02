@@ -385,6 +385,8 @@ The package `chhttp` is an older client for HTTP. It still works, and is depreca
 | Polygon, MultiLineString | `column.NewPoint().Array().Array()` |
 | MultiPolygon | `column.NewPoint().Array().Array().Array()` |
 | Nothing | `column.NewNothing()` |
+| SimpleAggregateFunction(f, T) | the column of `T` |
+| AggregateFunction(f, T...) | `column.NewString()`, see [Aggregate States](#aggregate-states) |
 
 `Array()`, `Nullable()`, `LC()` and `LowCardinality()` are generic methods. Call them without type arguments, for example `column.NewString().LowCardinality().Array()`. Go builds a wrapper type only in the packages that call these methods, so a package that uses `column.New[uint64]()` does not also compile the nullable, array and low-cardinality types of `uint64`.
 
@@ -417,6 +419,28 @@ An embedded struct is one field, for one `NewTupleOf` column. If a field does no
 type of its column, `NewTupleOf` does not panic: the insert or select returns the error.
 
 `NewTuple1` to `NewTuple5` and `NewNested1` to `NewNested5` are deprecated, and will be removed in v4.
+
+### Aggregate States
+
+A `String` column holds the states of an `AggregateFunction` column as bytes: those of `CAST(state AS String)`. So states can be copied or backed up, and inserted again:
+
+```go
+day, state := column.NewDate[types.Date](), column.NewString()
+stmt, err := conn.Select(ctx, "SELECT day, CAST(users AS String) AS users FROM daily", day, state)
+if err != nil {
+    return err
+}
+defer stmt.Close()
+for stmt.Next() {
+    // otherConn, as conn is busy until the rows are read.
+    if err := otherConn.Insert(ctx, "INSERT INTO daily_copy (day, users) VALUES", day, state); err != nil {
+        return err
+    }
+}
+return stmt.Err()
+```
+
+The server sends states without their lengths. A `SELECT` of the column itself works for `count`, `sum`, `avg`, `min`, `max`, `any` and `anyLast` of numbers, dates and strings. For any other function it returns an error: select `CAST(state AS String)` for the state, or `finalizeAggregation(state)` for its result. To make states from values, use `INSERT ... SELECT uniqState(x)` or another `-State` function on the server. Only insert states that came from the same function and types: the server can't check them.
 
 ### JSON Rows
 

@@ -160,6 +160,24 @@ func TestChTypeToGo_SimpleAggregateFunction(t *testing.T) {
 	})
 }
 
+func TestAggregateFunctionIsString(t *testing.T) {
+	const chType = "AggregateFunction(uniq, UInt64)"
+	info, err := chTypeToGo(chType, false)
+	require.NoError(t, err)
+	assert.Equal(t, "string", info.goType)
+
+	col, err := colMapping("string", chType)
+	require.NoError(t, err)
+	assert.Equal(t, "*column.String", col.fieldType)
+
+	col, err = colMapping("[]string", "Array("+chType+")")
+	require.NoError(t, err)
+	assert.Equal(t, "column.NewString().Array()", col.constructor)
+
+	_, err = colMapping("uint64", chType)
+	require.Error(t, err)
+}
+
 // TestChTypeToGo_Map covers Map(K, V) including nested LowCardinality wrappers.
 func TestChTypeToGo_Map(t *testing.T) {
 	t.Run("Map(String,String)", func(t *testing.T) {
