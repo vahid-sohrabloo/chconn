@@ -265,10 +265,11 @@ func TestAggregateStateServer(t *testing.T) {
 			require.NoError(t, err, typ)
 			var got []string
 			for stmt.Next() {
-				got = append(got, stmt.Columns()[0].(*column.String).Data()...)
-				for i := range stmt.Columns()[1].NumRow() {
-					assert.Equal(t, []string{got[i], got[i]}, stmt.Columns()[1].RowAny(i), typ)
+				block := stmt.Columns()[0].(*column.String).Data()
+				for i, v := range block {
+					assert.Equal(t, []string{v, v}, stmt.Columns()[1].RowAny(i), typ)
 				}
+				got = append(got, block...)
 			}
 			if tc.unknown {
 				require.ErrorContains(t, stmt.Err(), "CAST(column AS String)", typ)
