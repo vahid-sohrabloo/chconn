@@ -458,7 +458,7 @@ func parseMapGoType(goType string) (string, string, error) { //nolint:gocritic
 func baseColMapping(goType string, chType string) (colInfo, error) { //nolint:gocyclo,funlen,gocritic
 	// Special case: string
 	if goType == "string" {
-		if chType == "String" {
+		if chType == "String" || strings.HasPrefix(chType, "AggregateFunction(") {
 			return colInfo{
 				fieldType:    "*column.String",
 				constructor:  "column.NewString()",

@@ -37,6 +37,8 @@ type StringBase[T ~string] struct {
 	sizes                []byte
 	writeBuf             []byte
 	indexRemoveKeepIndex int
+	// state is set for the states of an AggregateFunction.
+	state *aggregateState
 }
 
 // NewString is a column of String ClickHouse data type with generic type
@@ -517,6 +519,9 @@ func (c *StringBase[T]) ReadRaw(num int) error {
 	if c.hasKinds() {
 		return c.readKinds(c, num)
 	}
+	if c.state != nil {
+		return c.readStates(num)
+	}
 	c.bareNext = c.r.Revision() >= helper.DbmsMinRevisionWithStringSizeStream
 	c.Reset()
 	c.numRow = num
@@ -697,6 +702,12 @@ func (c *StringBase[T]) readValue() error {
 
 func (c *StringBase[T]) SetColumnHeader(ch ColumnHeader) error {
 	c.columnHeader = ch
+	c.state = nil
+	if isAggregateFunction(ch.ChType) {
+		var err error
+		c.state, err = newAggregateState(ch.ChType)
+		return err
+	}
 	chType := helper.FilterSimpleAggregate(c.columnHeader.ChType)
 	if !helper.IsString(chType) {
 		return &ErrInvalidType{
@@ -709,6 +720,14 @@ func (c *StringBase[T]) SetColumnHeader(ch ColumnHeader) error {
 }
 
 func (c *StringBase[T]) ValidateInsert() error {
+	if c.state == nil {
+		return nil
+	}
+	for i := range c.pos {
+		if err := c.state.checkInsert(c.rowBytes(i)); err != nil {
+			return fmt.Errorf("row %d: %w", i, err)
+		}
+	}
 	return nil
 }
 
@@ -723,6 +742,9 @@ func (c *StringBase[T]) structType() string {
 // WriteTo write data to ClickHouse.
 // it uses internally
 func (c *StringBase[T]) WriteTo(w io.Writer) (int64, error) {
+	if c.state != nil {
+		return c.writeStates(w)
+	}
 	bare := readerwriter.Revision(w) >= helper.DbmsMinRevisionWithStringSizeStream
 	c.bareNext = bare
 	if !bare {
@@ -776,10 +798,14 @@ func (c *StringBase[T]) appendEmpty() {
 }
 
 func (c *StringBase[T]) FullType() string {
-	if len(c.columnHeader.Name) == 0 {
-		return "String"
+	chType := helper.StringStr
+	if c.state != nil {
+		chType = string(c.columnHeader.ChType)
 	}
-	return string(c.columnHeader.Name) + " String"
+	if len(c.columnHeader.Name) == 0 {
+		return chType
+	}
+	return string(c.columnHeader.Name) + " " + chType
 }
 
 // ToJSON
@@ -797,9 +823,12 @@ func (c *StringBase[T]) ReadFromBytes(num int, data []byte) (int, error) {
 	if num < 0 {
 		return 0, fmt.Errorf("string column %q: ReadFromBytes: num must be >= 0, got %d", c.columnHeader.Name, num)
 	}
-	// Each value takes at least the byte of its length.
+	// Each value takes at least a byte: that of its length, if it has one.
 	if num > len(data) {
 		return 0, fmt.Errorf("string column %q: %d rows do not fit %d bytes", c.columnHeader.Name, num, len(data))
+	}
+	if c.state != nil {
+		return c.statesFromBytes(num, data)
 	}
 	c.bareNext = false
 	c.Reset()

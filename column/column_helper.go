@@ -833,7 +833,7 @@ func ColumnByType(chType []byte, arrayLevel int, nullable, lc bool, serverTimeZo
 		c := elemOfBase(New[float64](), arrayLevel, nullable, lc)
 		c.SetType(chType)
 		return c, nil
-	case string(chType) == "String":
+	case string(chType) == "String", isAggregateFunction(chType):
 		c := NewString().Elem(arrayLevel, nullable, lc)
 		c.SetType(chType)
 		return c, nil
